@@ -56,6 +56,7 @@ function captureResult(overrides: Partial<ConversationCaptureSweepResult> = {}):
     unchanged: 0,
     unreliable: 0,
     protectedOnly: 0,
+    linkedNoteDeleted: 0,
     evaluated: 1,
     notValuable: 0,
     fullyCovered: 0,

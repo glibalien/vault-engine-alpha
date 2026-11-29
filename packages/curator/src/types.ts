@@ -129,6 +129,9 @@ export interface ChangedNodeRef {
   file_path: string;
   /** Epoch ms, as query-nodes reports it; absent when the engine omits it. */
   file_mtime?: number;
+  /** Epoch ms when the Engine first indexed the note, as query-nodes reports it; absent when the
+   *  engine omits it. */
+  created_at?: number;
 }
 
 /** One row of the engine's schema catalog (org-sweep routing table). */

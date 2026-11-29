@@ -287,7 +287,7 @@ describe('createConsolidator', () => {
     );
 
     await expect(consolidator.consolidate(input)).resolves.toMatchObject({ operation: 'add' });
-    expect(CONSOLIDATION_MAX_TOKENS).toBeGreaterThanOrEqual(4096);
+    expect(CONSOLIDATION_MAX_TOKENS).toBeGreaterThanOrEqual(8192);
     expect(requests[0]).toMatchObject({ max_tokens: CONSOLIDATION_MAX_TOKENS });
   });
 

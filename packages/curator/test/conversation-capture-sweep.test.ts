@@ -388,7 +388,7 @@ function expectCompletePreviewResult(result: ConversationCaptureSweepResult): vo
   expect(result.ran).toBe(true);
   expect(result.dryRun).toBe(true);
   for (const key of [
-    'scanned', 'settled', 'belowFloor', 'unchanged', 'unreliable', 'protectedOnly',
+    'scanned', 'settled', 'belowFloor', 'unchanged', 'unreliable', 'protectedOnly', 'linkedNoteDeleted',
     'evaluated', 'notValuable', 'fullyCovered', 'partiallyCovered', 'ungrounded',
     'coverageCalls', 'uncoveredArtifacts', 'partiallyCoveredArtifacts', 'fullyCoveredArtifacts',
     'wouldCreate', 'created', 'wouldAppend', 'appended', 'deferred', 'errors',
@@ -1084,6 +1084,33 @@ describe('evaluateConversationCaptureCandidate routing and grouping seam', () =>
       evaluationInput({ linkedNodeReads: [failedRead] }),
     );
     expect(failedResult).toMatchObject({ status: 'deferred', reasonCode: 'linked-read-failure', modelEvaluated: false });
+    expect(llm.calls).toEqual([]);
+  });
+
+  it('skips a chat linked to a deleted note without the model, and defers when another read failed', async () => {
+    const llm = scriptedLlm([]);
+    const deletedRead: ConversationCaptureLinkedNodeRead = {
+      nodeId: 'linked-1', ok: false, error: 'engine NOT_FOUND: Node not found', deleted: true,
+    };
+    const deleted = await evaluateConversationCaptureCandidate(
+      { llm: llm.llm, config: config() },
+      evaluationInput({ linkedNodeReads: [deletedRead] }),
+    );
+    expect(deleted).toMatchObject({ status: 'skip', reasonCode: 'linked-note-deleted', modelEvaluated: false });
+    expect(deleted.reason).toContain('linked-1');
+
+    // A read that may succeed next run wins: the chat is retried, not recorded as skipped.
+    const mixed = await evaluateConversationCaptureCandidate(
+      { llm: llm.llm, config: config() },
+      evaluationInput({
+        conversation: {
+          id: 'conversation-1', title: 'Captured chat',
+          updatedAt: '2026-08-26T06:00:00.000Z', linkedDocs: ['linked-1', 'linked-2'],
+        },
+        linkedNodeReads: [deletedRead, { nodeId: 'linked-2', ok: false, error: 'read timed out' }],
+      }),
+    );
+    expect(mixed).toMatchObject({ status: 'deferred', reasonCode: 'linked-read-failure', modelEvaluated: false });
     expect(llm.calls).toEqual([]);
   });
 
@@ -4753,5 +4780,99 @@ describe('conversation capture detail log', () => {
 
     expect(result.detail).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('a chat linked to a deleted note', () => {
+  const notFound = () => new EngineError('NOT_FOUND', 'Node not found');
+
+  it('is skipped and recorded once, with no error, so the watermark moves on', async () => {
+    const db = captureDb();
+    const conversation = meta({ linked_docs: ['linked-1'] });
+    const engine = fakeEngine([conversation], { [conversation.id]: messages() }, { 'linked-1': notFound() });
+    const llm = scriptedLlm([]);
+
+    const result = await runConversationCaptureSweep(liveDeps(engine, llm.llm, db), {
+      dryRun: false, trigger: 'scheduled', now: NOW,
+    });
+
+    expect(result).toMatchObject({ linkedNoteDeleted: 1, evaluated: 0, deferred: 0, errors: 0 });
+    expect(result.detail).toContain(`${conversation.id}: skipped: linked-1: the linked note no longer exists`);
+    expect(llm.calls).toEqual([]);
+    expect(engine.createCalls).toEqual([]);
+    expect(engine.appendCalls).toEqual([]);
+    expect(getConversationCaptureLedger(db, conversation.id)).toMatchObject({ outcome: 'linked-note-deleted' });
+    expect(lastConversationCaptureAt(db)).not.toBeNull();
+  });
+
+  it('is unchanged on a later run while the chat stays as it was', async () => {
+    const db = captureDb();
+    const conversation = meta({ linked_docs: ['linked-1'] });
+    const engine = fakeEngine([conversation], { [conversation.id]: messages() }, { 'linked-1': notFound() });
+    const llm = scriptedLlm([]);
+    await runConversationCaptureSweep(liveDeps(engine, llm.llm, db), { dryRun: false, trigger: 'scheduled', now: NOW });
+    // Reopen the window so the chat is a candidate again.
+    setLastConversationCaptureAt(db, '2026-08-01T00:00:00.000Z');
+
+    const again = await runConversationCaptureSweep(liveDeps(engine, llm.llm, db), {
+      dryRun: false, trigger: 'scheduled', now: NOW,
+    });
+
+    expect(again).toMatchObject({ unchanged: 1, linkedNoteDeleted: 0, deferred: 0, errors: 0 });
+    expect(llm.calls).toEqual([]);
+  });
+
+  it('is skipped in a preview too, and nothing is recorded', async () => {
+    const db = captureDb();
+    const conversation = meta({ linked_docs: ['linked-1'] });
+    const engine = fakeEngine([conversation], { [conversation.id]: messages() }, { 'linked-1': notFound() });
+    const llm = scriptedLlm([]);
+
+    const result = await runConversationCaptureSweep(deps(engine, llm.llm, { db }), {
+      dryRun: true, trigger: 'scheduled', now: NOW,
+    });
+
+    expect(result).toMatchObject({ linkedNoteDeleted: 1, deferred: 0, errors: 0, proposals: [] });
+    expect(getConversationCaptureLedger(db, conversation.id)).toBeUndefined();
+    expect(lastConversationCaptureAt(db)).toBeNull();
+  });
+
+  it('defers without an error when the note exists again before the skip is recorded', async () => {
+    const db = captureDb();
+    const conversation = meta({ linked_docs: ['linked-1'] });
+    const harness = fakeEngine([conversation], { [conversation.id]: messages() }, { 'linked-1': notFound() });
+    const getNode = harness.engine.getNode.bind(harness.engine);
+    let reads = 0;
+    harness.engine.getNode = (async (id: string, options?: Record<string, unknown>) => {
+      reads += 1;
+      if (reads === 2) harness.nodeMap['linked-1'] = linkedEngineNode();
+      return getNode(id, options as never);
+    }) as Engine['getNode'];
+    const llm = scriptedLlm([]);
+
+    const result = await runConversationCaptureSweep(liveDeps(harness, llm.llm, db), {
+      dryRun: false, trigger: 'scheduled', now: NOW,
+    });
+
+    expect(result).toMatchObject({ linkedNoteDeleted: 0, deferred: 1, errors: 0 });
+    expect(result.detail).toContain('linked destination exists again after model (linked-1)');
+    expect(getConversationCaptureLedger(db, conversation.id)).toBeUndefined();
+  });
+
+  it('still defers with an error when a linked read fails for another reason', async () => {
+    const db = captureDb();
+    const conversation = meta({ linked_docs: ['linked-1'] });
+    const engine = fakeEngine([conversation], { [conversation.id]: messages() }, {
+      'linked-1': new Error('Engine request timed out'),
+    });
+    const llm = scriptedLlm([]);
+
+    const result = await runConversationCaptureSweep(liveDeps(engine, llm.llm, db), {
+      dryRun: false, trigger: 'scheduled', now: NOW,
+    });
+
+    expect(result).toMatchObject({ linkedNoteDeleted: 0, deferred: 1, errors: 1 });
+    expect(getConversationCaptureLedger(db, conversation.id)).toBeUndefined();
+    expect(lastConversationCaptureAt(db)).toBeNull();
   });
 });

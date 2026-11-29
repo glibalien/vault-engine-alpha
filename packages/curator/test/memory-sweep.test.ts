@@ -3,7 +3,7 @@ import { ProviderSpendLimitError } from '../src/provider-limits.js';
 import { EXTRACT_TOOL, EXTRACT_SYSTEM_PROMPT, parseExtractedFacts, parseUnsupportedIds, buildExtractionUser, noteDate, noteDateLine } from '../src/memory-sweep.js';
 import type { Memory } from '../src/types.js';
 import Database from 'better-sqlite3';
-import { ENGINE_KEY_SPENT_STOP, runMemorySweep, SWEEP_EXTRACTION_CAP, type MemorySweepDeps } from '../src/memory-sweep.js';
+import { ENGINE_KEY_SPENT_STOP, newestNotesFirst, runMemorySweep, SWEEP_EXTRACTION_CAP, type MemorySweepDeps } from '../src/memory-sweep.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { upsertLedger, ledgerHash, lastSweepAt } from '../src/db/memory-sweep.js';
 import { CurationQueue } from '../src/queue.js';
@@ -176,7 +176,7 @@ describe('EXTRACT_TOOL schema', () => {
 
 const USAGE = { input: 1, output: 1, cacheWrite: 0, cacheRead: 0 };
 
-interface FakeNote { id: string; title: string; file_path: string; body: string; hash: string; facts: string[]; mtime?: number; fields?: Record<string, unknown> }
+interface FakeNote { id: string; title: string; file_path: string; body: string; hash: string; facts: string[]; mtime?: number; created?: number; fields?: Record<string, unknown> }
 
 function sweepConfig(over: Partial<Config> = {}): Config {
   return {
@@ -210,7 +210,11 @@ function fakes(
   let llmCallCount = 0;
   const engine = {
     listChangedNodes: async () => ({
-      nodes: notes.map(({ id, title, file_path, mtime }) => ({ id, title, file_path, ...(mtime !== undefined ? { file_mtime: mtime } : {}) })),
+      nodes: notes.map(({ id, title, file_path, mtime, created }) => ({
+        id, title, file_path,
+        ...(mtime !== undefined ? { file_mtime: mtime } : {}),
+        ...(created !== undefined ? { created_at: created } : {}),
+      })),
       truncated: opts.truncated ?? false,
     }),
     listMemoriesWithTotal: async () => ({ memories: [], total: 5 }),
@@ -464,6 +468,37 @@ describe('runMemorySweep', () => {
     expect(f.llmCalls()).toBe(2);            // B was extracted (that's how we learned it overflows) but not persisted
     expect(ledgerHash(d, 'b')).toBeUndefined(); // deferred → unledgered → retried next run
     expect(lastSweepAt(d)).toBeNull();    // incomplete pass → watermark not advanced
+  });
+
+  it('reads the newest notes first by when the vault first saw them, so a just-touched old note waits', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.parse('2026-11-29T10:00:00.000Z');
+    // An old note a link was just added to: touched last, but first seen months ago.
+    const oldTouched: FakeNote = {
+      id: 'old', title: 'Old', file_path: 'Meetings/Old.md', body: 'old body', hash: 'h-old',
+      facts: ['Fact from Old'], mtime: now, created: now - 200 * day,
+    };
+    const recent: FakeNote = {
+      id: 'recent', title: 'Recent', file_path: 'Meetings/Recent.md', body: 'recent body', hash: 'h-recent',
+      facts: ['Fact from Recent'], mtime: now - 2 * day, created: now - 2 * day,
+    };
+    const f = fakes([oldTouched, recent]);
+    const d = db();
+    const res = await runMemorySweep(deps(f.engine, f.llm, sweepConfig({ memorySweepCap: 1 }), d), { dryRun: false, trigger: 'scheduled' });
+    expect(f.writes.map(w => w.content)).toEqual(['Fact from Recent']);
+    expect(res.deferred).toBe(1);
+    expect(ledgerHash(d, 'recent')).toBe('h-recent');
+    expect(ledgerHash(d, 'old')).toBeUndefined();
+  });
+
+  it('orders by file time when the Engine gives no created_at, newest first', () => {
+    const refs = [
+      { id: 'a', title: 'A', file_path: 'A.md', file_mtime: 1 },
+      { id: 'b', title: 'B', file_path: 'B.md', file_mtime: 3 },
+      { id: 'c', title: 'C', file_path: 'C.md', file_mtime: 2, created_at: 2 },
+      { id: 'd', title: 'D', file_path: 'D.md', file_mtime: 5, created_at: 0 },
+    ];
+    expect([...refs].sort(newestNotesFirst).map(r => r.id)).toEqual(['b', 'c', 'a', 'd']);
   });
 
   it('re-verify: a run-cap-deferred note still expires its unsupported priors (expiry precedes the cap check)', async () => {

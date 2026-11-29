@@ -22,7 +22,7 @@ import {
   type ConversationCaptureLedgerRow,
 } from './db/conversation-capture.js';
 import type { RunTrigger } from './db/runs.js';
-import type { Engine } from './engine.js';
+import { EngineError, type Engine } from './engine.js';
 import type { ActionRecorder } from './journal/recorder.js';
 import { StructuredCallFailure, type LlmClient, type StructuredCallFailureReason } from './llm/types.js';
 import {
@@ -99,6 +99,8 @@ export interface ConversationCaptureSweepResult {
   unchanged: number;
   unreliable: number;
   protectedOnly: number;
+  /** Chats skipped because a note they are linked to was deleted. */
+  linkedNoteDeleted: number;
   evaluated: number;
   notValuable: number;
   fullyCovered: number;
@@ -136,7 +138,9 @@ export interface ConversationCaptureLinkedNodeSnapshot {
  */
 export type ConversationCaptureLinkedNodeRead =
   | { nodeId: string; ok: true; node: ConversationCaptureLinkedNodeSnapshot }
-  | { nodeId: string; ok: false; error: string };
+  /** `deleted`: the Engine answered that the note does not exist, so no later read will find it
+   *  either. Any other failed read may succeed next run. */
+  | { nodeId: string; ok: false; error: string; deleted?: true };
 
 export interface EvaluateConversationCaptureCandidateInput {
   conversation: {
@@ -162,6 +166,7 @@ export type ConversationCaptureEvaluationReason =
   | CapturePlanReason
   | 'fully-covered'
   | 'protected-only'
+  | 'linked-note-deleted'
   | 'linked-read-failure'
   | 'unreliable-inspection'
   | 'below-floor'
@@ -196,6 +201,7 @@ function emptyResult(dryRun: boolean, detail?: string): ConversationCaptureSweep
     unchanged: 0,
     unreliable: 0,
     protectedOnly: 0,
+    linkedNoteDeleted: 0,
     evaluated: 0,
     notValuable: 0,
     fullyCovered: 0,
@@ -224,6 +230,7 @@ function captureSummaryStats(result: ConversationCaptureSweepResult): Record<str
     unchanged: result.unchanged,
     unreliable: result.unreliable,
     protectedOnly: result.protectedOnly,
+    linkedNoteDeleted: result.linkedNoteDeleted,
     evaluated: result.evaluated,
     notValuable: result.notValuable,
     fullyCovered: result.fullyCovered,
@@ -246,6 +253,7 @@ function captureSummaryStats(result: ConversationCaptureSweepResult): Record<str
 
 function captureSummaryLine(result: ConversationCaptureSweepResult): string {
   return `Conversation capture — scanned ${result.scanned}, evaluated ${result.evaluated}, created ${result.created}, appended ${result.appended}, deferred ${result.deferred}, errors ${result.errors}`
+    + (result.linkedNoteDeleted === 0 ? '' : `, skipped ${result.linkedNoteDeleted} linked to a deleted note`)
     + (result.stopped === undefined ? '' : `; ${result.stopped}`);
 }
 
@@ -672,8 +680,13 @@ function eligibleLinkedNodes(
   }
 
   const snapshots: ConversationCaptureLinkedNodeSnapshot[] = [];
+  let deletedNodeId: string | undefined;
   for (const nodeId of linkedDocs) {
     const read = byId.get(nodeId);
+    if (read !== undefined && !read.ok && read.deleted === true) {
+      deletedNodeId ??= nodeId;
+      continue;
+    }
     if (read === undefined || !read.ok) {
       const reason = read === undefined ? 'missing read outcome' : read.error;
       return { ok: false, result: deferredEvaluation('linked-read-failure', `${nodeId}: ${reason}`) };
@@ -682,6 +695,12 @@ function eligibleLinkedNodes(
       return { ok: false, result: deferredEvaluation('linked-read-failure', `${nodeId}: invalid linked-node snapshot`) };
     }
     snapshots.push(read.node);
+  }
+  // A deleted destination never comes back by waiting, so retrying would only defer the chat (and
+  // hold the sweep's watermark) every night. Skipped, it is recorded and not read again until the
+  // chat or its links change. Every other note it links to read fine, or it was deferred above.
+  if (deletedNodeId !== undefined) {
+    return { ok: false, result: skippedEvaluation('linked-note-deleted', `${deletedNodeId}: the linked note no longer exists`) };
   }
 
   const eligible = snapshots.filter((node) => !isProtected(node, settingsPrefix));
@@ -1067,7 +1086,9 @@ async function readLinkedNodes(
       if (snapshot === null) reads.push({ nodeId, ok: false, error: 'linked-node response lacks file_path' });
       else reads.push({ nodeId, ok: true, node: snapshot });
     } catch (error) {
-      reads.push({ nodeId, ok: false, error: diagnostic(error) });
+      reads.push(error instanceof EngineError && error.code === 'NOT_FOUND'
+        ? { nodeId, ok: false, error: diagnostic(error), deleted: true }
+        : { nodeId, ok: false, error: diagnostic(error) });
     }
   }
   return reads;
@@ -1099,6 +1120,23 @@ async function checkLinkedNodeSnapshots(args: {
   const fresh = await readLinkedNodes(args.engine, args.initial.map((read) => read.nodeId));
   const freshById = new Map(fresh.map((read) => [read.nodeId, read]));
   for (const expected of args.initial) {
+    const actual = freshById.get(expected.nodeId);
+    if (!expected.ok && expected.deleted === true) {
+      // Still deleted: the skip it led to stands.
+      if (actual !== undefined && !actual.ok && actual.deleted === true) continue;
+      if (actual?.ok === true) {
+        return {
+          ok: false,
+          error: `linked destination exists again ${args.boundary} (${expected.nodeId})`,
+          countError: false,
+        };
+      }
+      return {
+        ok: false,
+        error: `linked destination reread failed ${args.boundary} (${expected.nodeId}): ${actual?.error ?? 'missing read outcome'}`,
+        countError: true,
+      };
+    }
     if (!expected.ok) {
       return {
         ok: false,
@@ -1106,7 +1144,6 @@ async function checkLinkedNodeSnapshots(args: {
         countError: true,
       };
     }
-    const actual = freshById.get(expected.nodeId);
     if (actual === undefined || !actual.ok) {
       return {
         ok: false,
@@ -1679,6 +1716,7 @@ async function refreshConversationRecovery(args: {
 function countSkip(result: ConversationCaptureSweepResult, reason: ConversationCaptureEvaluationReason): void {
   if (reason === 'not-valuable' || reason === 'no-fitting-destination') result.notValuable += 1;
   else if (reason === 'fully-covered') result.fullyCovered += 1;
+  else if (reason === 'linked-note-deleted') result.linkedNoteDeleted += 1;
   else if (reason === 'ungrounded-factual') result.ungrounded += 1;
 }
 
@@ -2773,6 +2811,7 @@ async function runConversationCapturePass(
     if (evaluation.status === 'skip') {
       if (evaluation.reasonCode === 'protected-only') result.protectedOnly += 1;
       countSkip(result, evaluation.reasonCode);
+      if (evaluation.reasonCode === 'linked-note-deleted') appendDetail(result, `${meta.id}: skipped: ${evaluation.reason}`);
       if (!result.dryRun) {
         try {
           persistConversationCompletion({

@@ -1264,7 +1264,7 @@ export class Engine {
     const overlap = Math.min(20, Math.floor(pageSize / 2));
   const base = {
     modified_since: args.modifiedSince,
-    select: ['id', 'file_path', 'title', 'file_mtime'],
+    select: ['id', 'file_path', 'title', 'file_mtime', 'created_at'],
     without_fields: ['vault_engine_projection'],
     sort_by: 'file_mtime',
     sort_order: 'desc',
@@ -1281,13 +1281,14 @@ export class Engine {
       for (let page = 0; ; page++) {
         if (page === maxPages) { truncated = true; break; }
         const offset = lastId === undefined ? 0 : consumed - overlap;
-        const data = await this.call<{ nodes: Array<{ id: string; title: string; file_path: string; file_mtime?: unknown }> }>(
+        const data = await this.call<{ nodes: Array<{ id: string; title: string; file_path: string; file_mtime?: unknown; created_at?: unknown }> }>(
           'query-nodes', { ...q, offset });
         if (lastId !== undefined && !data.nodes.some(n => n.id === lastId)) truncated = true;
         for (const n of data.nodes) {
           if (!seen.has(n.id)) {
             seen.set(n.id, { id: n.id, title: n.title, file_path: n.file_path,
-              ...(typeof n.file_mtime === 'number' ? { file_mtime: n.file_mtime } : {}) });
+              ...(typeof n.file_mtime === 'number' ? { file_mtime: n.file_mtime } : {}),
+              ...(typeof n.created_at === 'number' ? { created_at: n.created_at } : {}) });
           }
         }
         const last = data.nodes.at(-1);

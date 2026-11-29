@@ -193,6 +193,19 @@ export interface MemorySweepResult {
 
 const SWEEP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * The order the sweep reads its candidates in: newest note first, by when the Engine first saw
+ * it (`created_at`), then by file time. The caps leave the tail for a later run, so the order is
+ * which notes wait. By file time alone, an old note that a small edit just touched (the link sweep
+ * adds links to older notes every night) went ahead of recent meetings still waiting. A note the
+ * Engine gives no `created_at` (an older Engine) counts by its file time. A full tie keeps the
+ * listing's order (the sort is stable).
+ */
+export function newestNotesFirst(a: ChangedNodeRef, b: ChangedNodeRef): number {
+  const firstSeen = (ref: ChangedNodeRef): number => ref.created_at ?? ref.file_mtime ?? 0;
+  return firstSeen(b) - firstSeen(a) || (b.file_mtime ?? 0) - (a.file_mtime ?? 0);
+}
+
 /** No provider text: only the match on it leaves the failure (#342, #346). */
 export const ENGINE_KEY_SPENT_STOP = "memory sweep stopped: the Engine's consolidation key is out of budget, so new memories "
   + 'would not be merged; the rest is retried next run, and memories already added unmerged wait for replay-memory-consolidation';
@@ -265,7 +278,7 @@ async function sweep(deps: MemorySweepDeps, db: Database.Database, dryRun: boole
   });
   // The curator's own journal is a log of its runs, not a source of facts, and
   // it changes every night.
-  const candidates = changed.filter(ref => !isJournalNoteTitle(ref.title));
+  const candidates = changed.filter(ref => !isJournalNoteTitle(ref.title)).sort(newestNotesFirst);
 
   // One fetch for both jobs: the extraction prompt's ALREADY KNOWN block and the
   // live-stock report line. Best-effort — extraction still works with no context.

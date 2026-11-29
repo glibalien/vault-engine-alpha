@@ -40,7 +40,7 @@ describe('CLI conversation capture reporting', () => {
     const proposalBody = '## Captured idea\n\nKeep **exact Markdown** and  two spaces.\n';
     const preview: ConversationCaptureSweepResult = {
       ran: true, dryRun: true, scanned: 1, settled: 1, belowFloor: 0, unchanged: 0,
-      unreliable: 0, protectedOnly: 0, evaluated: 1, notValuable: 0, fullyCovered: 0,
+      unreliable: 0, protectedOnly: 0, linkedNoteDeleted: 0, evaluated: 1, notValuable: 0, fullyCovered: 0,
       partiallyCovered: 0, ungrounded: 0, coverageCalls: 0, uncoveredArtifacts: 1,
       partiallyCoveredArtifacts: 0, fullyCoveredArtifacts: 0, wouldCreate: 0, created: 0,
       wouldAppend: 1, appended: 0, deferred: 0, errors: 0,

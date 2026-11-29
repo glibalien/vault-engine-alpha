@@ -618,6 +618,11 @@ Capture routing is intentionally narrow:
 - A conversation bound to eligible linked nodes can only append a provenance-marked block
   to one of those exact nodes. It never replaces, deletes, field-mutates, or creates a
   fallback node when no link fits.
+- A conversation linked to a note that has since been deleted (the Engine answers that it does
+  not exist) is skipped without a model call and recorded as `linked-note-deleted`, so it is not
+  read again until the conversation or its links change. It neither captures to its other links
+  nor falls back to a new note. The summary says how many were skipped this way; any other failed
+  read of a linked note still defers the conversation, with an error, for the next run.
 - An unbound conversation creates one or more granular standalone `note` nodes; it never
   searches for or adopts a similar existing node.
 - A malformed or unsupported possible content-writer record defers the conversation rather
@@ -1119,7 +1124,9 @@ job), stopping and continuing, and the journal all hold. What is its own:
 
 The nightly memory sweep reads the notes that changed, at most 50 a night, and keeps at
 most 25 facts (`memorySweepExtractionCap`, `memorySweepCap`): sized for a vault that is
-caught up. A newly organized vault of a few thousand notes would take months, and the only
+caught up. It reads the newest notes first, by when the vault first saw each note, so what the
+caps leave for a later night is the oldest: an old note that a small edit (a link the link sweep
+added, say) just touched waits behind recent meetings. A newly organized vault of a few thousand notes would take months, and the only
 way round it was raising those caps by hand. `extract-memories` (#659) reads a set of
 notes the caller chooses, with the sweep's model and instructions.
 

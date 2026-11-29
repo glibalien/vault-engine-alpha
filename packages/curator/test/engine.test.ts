@@ -1230,11 +1230,32 @@ describe('listChangedNodes (v1.6)', () => {
     // multi-type allowlist MUST fan out to one single-type query each.
     expect(calls).toHaveLength(3);
     expect(calls[0]).toMatchObject({
-      types: ['meeting'], modified_since: '2026-07-01T00:00:00.000Z', select: ['id', 'file_path', 'title', 'file_mtime'],
+      types: ['meeting'], modified_since: '2026-07-01T00:00:00.000Z', select: ['id', 'file_path', 'title', 'file_mtime', 'created_at'],
       sort_by: 'file_mtime', sort_order: 'desc', offset: 0,
     });
     expect(calls[1]).toMatchObject({ types: ['daily-note'], modified_since: '2026-07-01T00:00:00.000Z' });
     expect(calls[2]).toMatchObject({ path_prefix: 'Clippings/', modified_since: '2026-07-01T00:00:00.000Z' });
+  });
+
+  it('carries each note\'s created_at when the Engine gives one', async () => {
+    const factory: EngineClientFactory = () => ({
+      transport: { close: async () => {} },
+      client: {
+        connect: async () => {},
+        callTool: async () => ({ content: [{ type: 'text', text: JSON.stringify({ ok: true, data: { nodes: [
+          { id: 'n1', title: 'A', file_path: 'Meetings/A.md', file_mtime: 2000, created_at: 1000 },
+          { id: 'n2', title: 'B', file_path: 'Meetings/B.md', file_mtime: 1500 },
+        ] } }) }] }),
+      },
+    });
+    const engine = new Engine(config, factory);
+    const { nodes } = await engine.listChangedNodes({
+      types: ['meeting'], pathPrefixes: [], modifiedSince: '2026-07-01T00:00:00.000Z',
+    });
+    expect(nodes).toEqual([
+      { id: 'n1', title: 'A', file_path: 'Meetings/A.md', file_mtime: 2000, created_at: 1000 },
+      { id: 'n2', title: 'B', file_path: 'Meetings/B.md', file_mtime: 1500 },
+    ]);
   });
 
   type Row = { id: string; file_mtime: number };

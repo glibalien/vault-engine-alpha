@@ -7,8 +7,11 @@ import { calendarDate, hostTimeZone } from '../../wiki/today.js';
 export const DEFAULT_CONSOLIDATION_MODEL = 'accounts/fireworks/models/qwen3p7-plus';
 /** Room for a reasoning model to think before its one-line JSON verdict. At 256
  *  tokens, routed reasoning models spent the whole budget and returned no JSON
- *  on about half of prod calls (Oct 2026). Only the tokens used are billed. */
-export const CONSOLIDATION_MAX_TOKENS = 4096;
+ *  on about half of prod calls (Oct 2026). At 4096, Qwen 3.7 Plus still reasoned
+ *  past the cap on a few calls a week (Nov 2026; calls averaged about 1,060
+ *  output tokens), and each such memory was added without merging. Only the
+ *  tokens used are billed. */
+export const CONSOLIDATION_MAX_TOKENS = 8192;
 
 /** A model id may be resolved lazily so next-use settings take effect. */
 export type ModelRef = string | (() => string);

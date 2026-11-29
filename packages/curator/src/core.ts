@@ -168,6 +168,7 @@ function captureSweepFailureResult(dryRun: boolean, error: unknown): Conversatio
     unchanged: 0,
     unreliable: 0,
     protectedOnly: 0,
+    linkedNoteDeleted: 0,
     evaluated: 0,
     notValuable: 0,
     fullyCovered: 0,
