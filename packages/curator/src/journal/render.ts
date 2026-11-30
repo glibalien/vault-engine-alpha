@@ -1,5 +1,6 @@
 import type { JournalEventRow, JournalFunction } from '../db/journal.js';
 import type { TopicRefreshAdmissionWarning, TopicRefreshTrigger } from '../topic-refresh-admission.js';
+import { fallbackServiceLabel } from '@vault/contract';
 
 const FN_LABELS: Record<JournalFunction, string> = {
   'wiki-curation': 'Wiki curation',
@@ -119,11 +120,52 @@ function closedWarning(value: unknown): TopicRefreshAdmissionWarning | null {
   switch (value) {
     case 'source_baseline_not_ready': case 'source_read_unavailable':
     case 'web_baseline_not_ready': case 'web_probe_unavailable':
-    case 'web_probe_overflow': case 'assessment_cap_exhausted':
+    case 'web_probe_overflow': case 'web_probe_other_provider': case 'assessment_cap_exhausted':
     case 'assessment_failed': case 'refresh_state_persist_failed':
       return value;
     default: return null;
   }
+}
+
+/** Most lines an entry gives fallbacks one by one; every one needing attention is listed anyway. */
+export const JOURNAL_FALLBACK_LINES = 20;
+
+/** An entry's part on silent fallbacks (#757): a line per group, those that won't fix themselves
+ *  marked, all of them and up to `JOURNAL_FALLBACK_LINES` in all; then one line counting the rest
+ *  and one for groups the Engine left out, so nothing the entry covers goes unsaid (Codex, #768);
+ *  then a line when the Engine's record could not be read. Empty when there is nothing. */
+export function renderFallbacks(
+  groups: ReadonlyArray<{ line: string; attention: boolean; service: string; count: number }>,
+  engineError: string | null, engineOmitted = 0,
+): string {
+  const loud = groups.filter((group) => group.attention);
+  const quiet = groups.filter((group) => !group.attention);
+  const room = Math.max(JOURNAL_FALLBACK_LINES - loud.length, 0);
+  const rest = quiet.slice(room);
+  const lines = [...loud, ...quiet.slice(0, room)].map((group) => `- ${group.attention ? '**Needs attention:** ' : ''}${group.line}`);
+  if (rest.length > 0) {
+    const byService = new Map<string, number>();
+    for (const group of rest) {
+      const label = fallbackServiceLabel(group.service);
+      byService.set(label, (byService.get(label) ?? 0) + group.count);
+    }
+    const total = rest.reduce((sum, group) => sum + group.count, 0);
+    lines.push(`- ${rest.length} more kinds of fallback, ${total} in all (${[...byService].map(([label, n]) => `${label} ${n}`).join(', ')}), not listed one by one; curator-status shows the most frequent.`);
+  }
+  if (engineOmitted > 0) {
+    lines.push(`- The Engine recorded ${engineOmitted} more kinds of fallback than it reports at once; usage-report over a shorter time lists them.`);
+  }
+  if (engineError !== null) {
+    lines.push(`- The Engine's record of its fallbacks could not be read (${engineError}); a later entry will report them.`);
+  }
+  return lines.length === 0 ? '' : ['**Service problems**', ...lines].join('\n');
+}
+
+/** The entry's first paragraph when a fallback needs attention, ahead of the lede, so no model
+ *  lede can leave it out; null when none does. */
+export function attentionLede(groups: ReadonlyArray<{ line: string; attention: boolean }>): string | null {
+  const lines = groups.filter((group) => group.attention).map((group) => group.line);
+  return lines.length === 0 ? null : `Needs attention: ${lines.join(' ')}`;
 }
 
 /** The no-LLM lede: used for small clean entries and as the fallback whenever

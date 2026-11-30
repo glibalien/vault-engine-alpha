@@ -8,6 +8,7 @@ import { StructuredCallFailure, type LlmClient } from '../llm/types.js';
 import { withoutRulesSection } from '../page-rules.js';
 import { addUsage, ZERO_USAGE, estimateCostByModel, pricingFor, type PricingLookup } from '../pricing.js';
 import { buildDossierRequest, parseDossierLines } from '../prompts/dossier.js';
+import { WEB_SECTION, withWebSection, type DossierWebSearch } from '../dossier/web.js';
 import type { TokenUsage } from '../types.js';
 import { memoryDay } from '../wiki-memories.js';
 import { bindWikiStageClient, type ResolvedWikiStagePolicy } from '../wiki-output-policy.js';
@@ -41,11 +42,17 @@ export async function runDossierCase(llm: LlmClient, policy: ResolvedWikiStagePo
   const cost = (): number | null => usage === ZERO_USAGE ? null : estimateCostByModel([[policy.model, usage]], pricing);
   try {
     const inputs = goldenDossierInputs(c);
-    const rendered = renderDossierEvidence({ ...inputs, owner: DOSSIER_GOLDEN_OWNER, meetingReads: 5, timeZone });
+    // The pages a search kept (#745), as a build shows them.
+    const web: DossierWebSearch | null = c.web ? { query: c.web.query, found: c.web.pages.length + (c.web.leftOut ?? 0), leftOut: c.web.leftOut ?? 0,
+      failed: null, trimmed: 0, results: c.web.pages.map((page, index) => ({ ref: `w${index + 1}`, title: page.title, url: page.url,
+        published: page.published ?? null, text: page.text, truncated: false, originalChars: null })) } : null;
+    const rendered = renderDossierEvidence({ ...inputs, owner: DOSSIER_GOLDEN_OWNER, meetingReads: 5, timeZone, web });
     // The real chooser over the default vault map, so a case runs the built-in list a build would.
-    const shape = dossierSectionsFor(undefined, vaultSettingsFrom(undefined), inputs.subject.types);
+    const base = dossierSectionsFor(undefined, vaultSettingsFrom(undefined), inputs.subject.types);
+    const webPrompt = web ? { section: WEB_SECTION, who: c.subject.company ? `${c.subject.title} at ${c.subject.company}` : c.subject.title } : null;
+    const shape = webPrompt ? withWebSection(base, c.kind) : base;
     const request = buildDossierRequest({ shape, owner: DOSSIER_GOLDEN_OWNER, evidence: rendered.text, model: policy.model,
-      maxTokens: policy.maxTokens, generatedAt: DOSSIER_GOLDEN_NOW, timeZone });
+      maxTokens: policy.maxTokens, generatedAt: DOSSIER_GOLDEN_NOW, timeZone, web: webPrompt });
     calls += 1;
     const result = await bound.structuredCall(request);
     usage = addUsage(usage, result.usage);
@@ -53,7 +60,8 @@ export async function runDossierCase(llm: LlmClient, policy: ResolvedWikiStagePo
     if (lines === null) throw new Error('the model returned no lines');
     const memoryById = new Map([...rendered.memories.owner, ...rendered.memories.rules, ...rendered.memories.facts, ...rendered.memories.past].map(m => [m.id, m]));
     const lineInput = { kind: c.kind, sections: shape.sections.map(section => section.name), memories: memoryById, refs: rendered.refs, sourceTitles: inputs.sourceTitles,
-      day: memoryDay(timeZone), today: localDate(DOSSIER_GOLDEN_NOW, timeZone) };
+      day: memoryDay(timeZone), today: localDate(DOSSIER_GOLDEN_NOW, timeZone), web: rendered.webRefs, webSection: webPrompt?.section ?? null,
+      noteTitles: rendered.noteTitles };
     const rules = rendered.memories.rules;
     const today = lineInput.today;
     const lastContact = lastContactOf(inputs.evidence, today, inputs.subject);

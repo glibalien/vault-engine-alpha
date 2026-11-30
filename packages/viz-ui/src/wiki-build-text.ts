@@ -68,6 +68,15 @@ export function aheadInLane(status: WikiRebuildStatus | null, title: string): st
   return waitingInLane(status, title) && current ? current : null;
 }
 
+/** What a build of `title` started now would wait behind in the Curator's lane (#774): the work
+ *  running there, quoted when the status names it, else "other work". Null when the lane is free
+ *  or running this wiki's own build. */
+export function laneBusyWith(status: WikiRebuildStatus | null, title: string): string | null {
+  const queue = status?.queue;
+  if (!queue?.running || queue.current === title) return null;
+  return queue.current ? `“${queue.current}”` : 'other work';
+}
+
 /** A propose-topic-wiki or create-or-update-wiki refusal in plain words (#387). The Curator's own
  *  messages are written for AI callers and name tools, so every known code gets its own sentence.
  *  `note` is the note's title; `topic` the wiki name sent, when there was one. */

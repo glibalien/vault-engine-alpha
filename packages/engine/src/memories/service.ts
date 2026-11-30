@@ -1,6 +1,8 @@
 import { observeMemory } from '../provenance/observations.js';
 import type { SourceObservation } from '../provenance/types.js';
 import type Database from 'better-sqlite3';
+import { classifyFailure } from '@vault/contract';
+import { recordFallback } from '../fallbacks/record.js';
 import type { Embedder } from '../search/embedder.js';
 import { buildFtsMatchQuery } from '../search/search.js';
 import { validateEvidence, type MemoryEvidence } from '../mcp/tools/memory-evidence.js';
@@ -902,6 +904,10 @@ export class MemoryService {
             verdict = { operation: 'add', reason: 'consolidation-failed' };
             if (e instanceof ConsolidationError) consolidationCost = e.costUsd;
             consolidationFailure = consolidationFailureReason(e);
+            recordFallback(this.db, {
+              service: 'memory-consolidation', failed: 'the consolidation model', fallback: 'added without merging',
+              ...classifyFailure(consolidationFailure, { paid: true }), detail: consolidationFailure,
+            });
             warnings.push({
               code: 'MEMORY_CONSOLIDATION_FAILED',
               severity: 'warning',

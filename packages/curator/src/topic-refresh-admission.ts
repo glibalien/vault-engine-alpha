@@ -28,6 +28,7 @@ export type TopicRefreshAdmissionWarning =
   | 'web_baseline_not_ready'
   | 'web_probe_unavailable'
   | 'web_probe_overflow'
+  | 'web_probe_other_provider'
   | 'assessment_cap_exhausted'
   | 'assessment_failed'
   | 'refresh_state_persist_failed';
@@ -265,11 +266,18 @@ export async function admitTopicRefresh(
     return result(false, 'not_due', warnings);
   }
 
+  // Another provider's results differ in every line whatever happened (#539): never compare them,
+  // and pay for no assessment. The baseline stays; the next cadence build records a new one.
+  if (current.provider !== committed.provider) {
+    addWarning(warnings, 'web_probe_other_provider');
+    return result(false, 'not_due', warnings);
+  }
+
   if (current.hash === committed.hash) {
     return result(false, 'not_due', warnings, { webProbe: current });
   }
 
-  if (snapshot.lastProbe?.probe.hash === current.hash) {
+  if (snapshot.lastProbe?.probe.hash === current.hash && snapshot.lastProbe.probe.provider === current.provider) {
     const cached = sanitizeTopicWebMaterialityAssessment(
       snapshot.lastProbe.assessment,
       allowedAssessmentUrls(committed, current),

@@ -20,8 +20,8 @@ import {
 
 const CAPTURED_AT = '2026-08-30T12:00:00.000Z';
 
-function probe(url: string, snippet = url): CanonicalWebProbe {
-  const built = buildCanonicalWebProbe([{ url, title: url, snippet, published: null }]);
+function probe(url: string, snippet = url, provider?: string): CanonicalWebProbe {
+  const built = buildCanonicalWebProbe([{ url, title: url, snippet, published: null }], provider);
   if (!built.ok) throw new Error('test probe unexpectedly overflowed');
   return built.probe;
 }
@@ -220,6 +220,7 @@ describe('topic refresh admission branch order', () => {
       | 'web_baseline_not_ready'
       | 'web_probe_unavailable'
       | 'web_probe_overflow'
+      | 'web_probe_other_provider'
       | 'assessment_cap_exhausted'
       | 'assessment_failed'
       | 'refresh_state_persist_failed'
@@ -578,6 +579,53 @@ describe('topic refresh web comparison, cache, and assessment cap', () => {
     });
     expect(h.assessWeb).not.toHaveBeenCalled();
     expect(h.tryConsumeNovelCall).not.toHaveBeenCalled();
+  });
+
+  it('never compares a probe from another search provider with the baseline (#539)', async () => {
+    const committed = probe('https://example.com/committed');
+    const fromBackup = probe('https://example.com/other', 'other', 'bing');
+    const h = harness({ snapshot: state({ committedWebProbe: committed }), currentProbe: fromBackup });
+
+    const result = await admitTopicRefresh(input(), h.deps);
+
+    expect(committed.provider).toBe('exa');
+    expect(result).toEqual({
+      admit: false,
+      trigger: 'not_due',
+      changedSourceNodeIds: [],
+      warnings: ['web_probe_other_provider'],
+    });
+    expect(h.assessWeb).not.toHaveBeenCalled();
+    expect(h.tryConsumeNovelCall).not.toHaveBeenCalled();
+    expect(h.persistProbeCache).not.toHaveBeenCalled();
+  });
+
+  it('compares a backup baseline with a probe from the same backup as usual', async () => {
+    const committed = probe('https://example.com/committed', 'c', 'bing');
+    const current = probe('https://example.com/current', 'c', 'bing');
+    const h = harness({ snapshot: state({ committedWebProbe: committed }), currentProbe: current });
+
+    await admitTopicRefresh(input(), h.deps);
+
+    expect(h.assessWeb).toHaveBeenCalledWith(committed, current);
+  });
+
+  it('reuses a cached verdict only for a probe from the same provider', async () => {
+    const committed = probe('https://example.com/old', 'o', 'bing');
+    const current = probe('https://example.com/current', 'c', 'bing');
+    const cachedFromExa = probe('https://example.com/current', 'c');
+    expect(cachedFromExa.hash).toBe(current.hash);
+    const h = harness({
+      snapshot: state({
+        committedWebProbe: committed,
+        lastProbe: { probe: cachedFromExa, assessment: assessment('material', cachedFromExa) },
+      }),
+      currentProbe: current,
+    });
+
+    await admitTopicRefresh(input(), h.deps);
+
+    expect(h.assessWeb).toHaveBeenCalledWith(committed, current);
   });
 
   it('compares a novel current probe with committed evidence rather than the cached probe', async () => {

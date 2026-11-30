@@ -115,6 +115,49 @@ describe('ModelCatalog', () => {
     expect(c.issues().length).toBeGreaterThanOrEqual(2);
   });
 
+  // #569: where a price came from and when it was checked.
+  it('reads price_source and price_checked, and a note without them as neither', () => {
+    modelNote('Sourced', {
+      provider: 'openrouter', model: 'vendor/a', price_input: 1, price_output: 2,
+      price_source: 'openrouter', price_checked: '2026-11-29',
+    });
+    modelNote('Timed', { provider: 'openrouter', model: 'vendor/b', price_source: 'manual', price_checked: '2026-11-29T08:00:00Z' });
+    modelNote('Plain', { provider: 'openrouter', model: 'vendor/c', price_input: 1, price_output: 2 });
+    const c = catalog();
+    expect(c.resolve('Sourced')).toMatchObject({ priceSource: 'openrouter', priceChecked: '2026-11-29' });
+    expect(c.resolve('Timed')).toMatchObject({ priceSource: 'manual', priceChecked: '2026-11-29' });
+    const plain = c.resolve('Plain')!;
+    expect(plain.priceSource).toBeUndefined();
+    expect(plain.priceChecked).toBeUndefined();
+    expect(c.issues()).toEqual([]);
+  });
+
+  it('drops an unknown price_source or a price_checked that is no date, with an issue', () => {
+    modelNote('Odd', {
+      provider: 'openrouter', model: 'vendor/a', price_input: 1, price_output: 2,
+      price_source: 'a friend', price_checked: '2026-02-30',
+    });
+    const c = catalog();
+    const e = c.resolve('Odd')!;
+    expect(e.pricing).toEqual({ input: 1, output: 2 });
+    expect(e.priceSource).toBeUndefined();
+    expect(e.priceChecked).toBeUndefined();
+    expect(c.issues().map(i => i.message)).toEqual([
+      expect.stringContaining('price_source must be one of'),
+      expect.stringContaining('price_checked must be a date'),
+    ]);
+  });
+
+  it('gives the path of the note behind an entry, a subfolder included', () => {
+    executeMutation(db, writeLock, vaultPath, {
+      source: 'tool', node_id: null, file_path: 'Settings/Models/Old/Kept.md',
+      title: 'Kept', types: [], fields: { provider: 'openrouter', model: 'vendor/kept' }, body: '',
+    });
+    const c = catalog();
+    expect(c.pathOf('Kept')).toBe('Settings/Models/Old/Kept.md');
+    expect(c.pathOf('Nope')).toBeUndefined();
+  });
+
   it('reports openrouter key presence', () => {
     expect(catalog({ OPENROUTER_API_KEY: 'k' }).providerKeys().openrouter).toBe(true);
     expect(catalog({}).providerKeys().openrouter).toBe(false);

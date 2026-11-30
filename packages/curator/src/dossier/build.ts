@@ -9,10 +9,11 @@ import { localDate, stampLog } from '../date-line.js';
 import { curateResultToRunRow, recordRun } from '../db/runs.js';
 import { EngineError, type WikiReconcileInput } from '../engine.js';
 import { StructuredCallFailure, type LlmClient, type PreparedCapture, type StructuredCallRequest } from '../llm/types.js';
+import { modelFailureDetail, modelFailureLog, type DossierCall, type DossierCallInfo } from './failure.js';
 import { ownerName } from '../memory-extract.js';
 import { roundUsd } from '../on-demand/cost.js';
 import { catalogPricing, estimateCostByModel } from '../pricing.js';
-import { buildDossierRequest, parseDossierLines } from '../prompts/dossier.js';
+import { buildDossierRequest, parseDossierLines, type DossierShape, type DossierWebPrompt } from '../prompts/dossier.js';
 import { measureBundle, readCaptureLimits, type CaptureLimits } from '../provenance-budget.js';
 import { canonical, capturedBundle, type CaptureTransformLabels } from '../provenance-evidence.js';
 import { HomeCapture, closedCaptureReason } from '../provenance-home.js';
@@ -21,10 +22,17 @@ import type { CurateResult, TokenUsage } from '../types.js';
 import { bindWikiStageClient, resolveConfiguredWikiStage, type ResolvedWikiStagePolicy } from '../wiki-output-policy.js';
 import { memoryDay } from '../wiki-memories.js';
 import {
-  DossierError, gatherDossierEvidence, memoryCountPhrase, resolveDossierSubject, sourcesPhrase,
+  DossierError, assembleDossierEvidence, memoryCountPhrase, readDossierEvidence, resolveDossierSubject, sourcesPhrase,
   type DossierEvidence, type DossierSubject, type DossierTarget,
 } from './evidence.js';
-import { recordDossierBuild } from '../db/dossiers.js';
+import {
+  DOSSIER_WEB_FIELD, WEB_SECTION, asksForWeb, dossierWebPlan, searchDossierWeb, webBytesBound, webBytesEstimate, withWebSection,
+  type DossierWebPlan, type DossierWebSearch,
+} from './web.js';
+import { isDossierPlaceholder, recordDossierBuild } from '../db/dossiers.js';
+import { wikiRootFor } from '../db/wiki-roots.js';
+import { buildStatusTracker } from '../wiki-status.js';
+import { markPlaceholderFailed, writeDossierPlaceholder } from './placeholder.js';
 import { finishDossierBuild, leftDossierBuilds, markDossierCalling, markDossierPublishing, queueDossierBuild, type DossierBuildRow } from '../db/dossier-builds.js';
 import { processAlive } from '../on-demand/run.js';
 import { fieldValue } from '../evidence.js';
@@ -45,6 +53,11 @@ import { applyDossierRuleCheck, buildDossierRuleCheckRequest } from './rules.js'
 export const DOSSIER_ASSEMBLY = 'entity-dossier-evidence-v1';
 export const DOSSIER_TRANSFORM: CaptureTransformLabels = {
   prompt: 'entity-dossier-v1', schema: 'entity-dossier-lines-v1', output: 'managed-dossier-contribution-v1',
+};
+/** A build that shows web pages (#745) records its own labels: its prompt and schema differ. */
+export const DOSSIER_WEB_ASSEMBLY = 'entity-dossier-web-evidence-v1';
+export const DOSSIER_WEB_TRANSFORM: CaptureTransformLabels = {
+  prompt: 'entity-dossier-web-v1', schema: 'entity-dossier-lines-web-v1', output: DOSSIER_TRANSFORM.output,
 };
 /**
  * The estimate's guess at the answer, reasoning included, when no dossier call on the model is in
@@ -82,7 +95,19 @@ interface PreparedDossier {
   readonly homeVersion: number | undefined;
   /** The note's section list (#716): from the `dossierSections` setting, else built in. */
   readonly sections: DossierSections;
+  /** The sections the model fills: the note's list, then "From the web" when pages are shown (#745). */
+  readonly shape: DossierShape;
+  /** Whether this build searches the web, and with what (#745). */
+  readonly webPlan: DossierWebPlan;
+  readonly webPrompt: DossierWebPrompt | null;
+  /** The capture's labels: a build with web pages has its own. */
+  readonly assembly: string;
+  readonly transform: CaptureTransformLabels;
 }
+
+/** How a build treats the web (#745): `wanted` is the `web` argument (else the note's field), and only
+ *  a live build in the lane searches; a dry run and the up-front checks never do. */
+interface WebOption { readonly wanted?: boolean | undefined; readonly search: boolean }
 
 /** Two calls' token counts added together. */
 function plusUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {
@@ -100,10 +125,13 @@ function olderEngine(error: unknown): boolean {
 }
 
 /** The free part of a build: resolve the note, read its evidence, build the request and preview it,
- *  measure it against the capture limits, and ask the Engine what page it would write. */
+ *  measure it against the capture limits, and ask the Engine what page it would write. With
+ *  `web.search`, the build's web search too (#745), and web pages left out from the last until the
+ *  capture fits. */
 async function prepareDossier(deps: CoreDeps, target: DossierTarget, generatedAt: Date, runRef: string,
-  known?: DossierSubject): Promise<PreparedDossier> {
+  known?: DossierSubject, web: WebOption = { search: false }): Promise<PreparedDossier> {
   const subject = known ?? await resolveDossierSubject(deps, target);
+  const webPlan = dossierWebPlan(deps.config, subject, web.wanted ?? asksForWeb(subject.node.fields?.[DOSSIER_WEB_FIELD]));
   const status = await deps.engine.inspectProvenance({ select: 'status' });
   if (status.select !== 'status' || status.capability_version !== 1) {
     throw new DossierError('UPGRADE_REQUIRED', 'This Engine cannot record what a page was built from; update it to build dossiers.');
@@ -122,13 +150,33 @@ async function prepareDossier(deps: CoreDeps, target: DossierTarget, generatedAt
   if (!llm.supportsPreparedCapture || !llm.previewStructuredCall) {
     throw new DossierError('CAPTURE_UNAVAILABLE', 'The home model\'s client cannot record its request, so a dossier\'s inputs could not be captured.');
   }
-  const gathered = await gatherDossierEvidence(deps, subject, generatedAt);
+  const reads = await readDossierEvidence(deps, subject, generatedAt);
   const sections = dossierSectionsFor(deps.config.dossierSections, vaultOf(deps.config), subject.types);
   if (sections.issues.length > 0) console.warn(`[dossier] dossierSections: ${sections.issues.join(' ')}`);
-  const request = buildDossierRequest({ shape: sections, owner: ownerName(vaultOf(deps.config).ownerNote), evidence: gathered.text,
-    model: policy.model, maxTokens: policy.maxTokens, generatedAt, timeZone: deps.config.curatorTz });
-  const preview = await llm.previewStructuredCall(request);
-  const issue = measureBundle(capturedBundle(preview, gathered.collector, DOSSIER_ASSEMBLY, DOSSIER_TRANSFORM), limits);
+  let search: DossierWebSearch | null = web.search && webPlan.on && webPlan.query !== null
+    ? await searchDossierWeb(deps.engine, deps.config, { ...webPlan, query: webPlan.query }, subject.kind !== 'person') : null;
+  const owner = ownerName(vaultOf(deps.config).ownerNote);
+  const previewCall = llm.previewStructuredCall.bind(llm);
+  const assemble = async (found: DossierWebSearch | null) => {
+    const gathered = assembleDossierEvidence(reads, found);
+    const webPrompt: DossierWebPrompt | null = gathered.webRefs.size > 0 ? { section: WEB_SECTION, who: webPlan.who } : null;
+    const shape: DossierShape = webPrompt ? withWebSection(sections, subject.kind) : { noun: sections.noun, sections: sections.sections };
+    const request = buildDossierRequest({ shape, owner, evidence: gathered.text, model: policy.model, maxTokens: policy.maxTokens,
+      generatedAt, timeZone: deps.config.curatorTz, web: webPrompt });
+    const prepared = await previewCall(request);
+    const assembly = webPrompt ? DOSSIER_WEB_ASSEMBLY : DOSSIER_ASSEMBLY;
+    const transform = webPrompt ? DOSSIER_WEB_TRANSFORM : DOSSIER_TRANSFORM;
+    return { gathered, webPrompt, shape, request, preview: prepared, assembly, transform,
+      issue: measureBundle(capturedBundle(prepared, gathered.collector, assembly, transform), limits) };
+  };
+  let built = await assemble(search);
+  // Web pages are dropped from the last until the capture fits: the vault's part fits on its own, as
+  // the dry run found.
+  while (built.issue && search && search.results.length > 0) {
+    search = { ...search, results: search.results.slice(0, -1), trimmed: search.trimmed + 1 };
+    built = await assemble(search);
+  }
+  const { gathered, request, issue } = built;
   if (issue) {
     throw new DossierError('EVIDENCE_TOO_LARGE', `What this dossier would read is over the Engine's capture limits (${issue.dimension}: `
       + `${issue.measured} of ${issue.allowed}). Shorten the note itself, or raise the capture limits.`);
@@ -146,7 +194,8 @@ async function prepareDossier(deps: CoreDeps, target: DossierTarget, generatedAt
     if (olderEngine(error)) throw new DossierError('UPGRADE_REQUIRED', 'This Engine cannot name a page "<Name> Dossier"; deploy the Engine with this Curator.');
     throw error;
   }
-  return { subject, gathered, policy, llm, request, preview, limits, page, homeVersion, sections };
+  return { subject, gathered, policy, llm, request, preview: built.preview, limits, page, homeVersion, sections, shape: built.shape, webPlan,
+    webPrompt: built.webPrompt, assembly: built.assembly, transform: built.transform };
 }
 
 interface CostEstimate { readonly priced: boolean; readonly estimated_usd: number | null; readonly worst_case_usd: number | null }
@@ -187,12 +236,19 @@ interface CheckPlan { readonly rules: DossierEvidence['memories']['rules']; read
  * the subject has rules (#721). The worst case is what the daily cap holds for each: the check's
  * lines are not known before the page call, so it counts them at their largest.
  */
-function costOf(deps: CoreDeps, request: StructuredCallRequest, answer: RecentAnswer | null = null, check: CheckPlan | null = null): CostEstimate {
+function costOf(deps: CoreDeps, request: StructuredCallRequest, answer: RecentAnswer | null = null, check: CheckPlan | null = null,
+  web: { readonly estimate: number; readonly bound: number } | null = null): CostEstimate {
   const pricing = catalogPricing(deps.config)(request.model);
   if (!pricing) return { priced: false, estimated_usd: null, worst_case_usd: null };
   let estimated = estimateCostUsdWith(pricing, { input: Math.ceil(requestBytes(request) / BYTES_PER_TOKEN),
     output: Math.min(request.maxTokens, answer?.tokens ?? ESTIMATED_OUTPUT_TOKENS), cacheRead: 0, cacheWrite: 0 });
   let worst = worstCaseCallUsd(request, pricing);
+  if (web !== null) {
+    // The pages a build would add to the request (#745), not known before it searches: the estimate
+    // takes a typical size, the worst case every page at its cap, one token a byte.
+    estimated += estimateCostUsdWith(pricing, { input: Math.ceil(web.estimate / BYTES_PER_TOKEN), output: 0, cacheRead: 0, cacheWrite: 0 });
+    worst += estimateCostUsdWith(pricing, { input: web.bound, output: 0, cacheRead: 0, cacheWrite: 0 });
+  }
   if (check !== null && check.rules.length > 0) {
     const empty = buildDossierRuleCheckRequest({ model: request.model, maxTokens: request.maxTokens, lines: [], rules: check.rules });
     estimated += estimateCostUsdWith(pricing, { input: Math.ceil((requestBytes(empty) + ESTIMATED_LINES_BYTES) / BYTES_PER_TOKEN),
@@ -274,14 +330,67 @@ function rebuildView(subject: DossierSubject, requested: DossierRebuild | undefi
       : `Built only when asked. ${requested === 'on-change' ? 'This build would' : 'rebuild "on-change" would'} set "${DOSSIER_FIELD}: on-change" on the note, so the nightly sweep rebuilds it when it is behind.` };
 }
 
-export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts: { readonly rebuild?: DossierRebuild } = {}) {
+/** What recent web searches cost on average, from the ledger (#745): the Engine records them on its
+ *  own account, under `web-search`. Best effort: null when there are none or the ledger can't be read. */
+export async function recentSearchUsd(deps: Pick<CoreDeps, 'engine'>, now = new Date()): Promise<{ usd: number; searches: number } | null> {
+  try {
+    const since = new Date(now.getTime() - RECENT_ANSWER_DAYS * 86_400_000).toISOString();
+    const { data } = await deps.engine.usageReport({ purpose: 'web-search', since, limit: 1 });
+    const searches = Number(data.totals['events'] ?? 0);
+    const usd = Number(data.totals['cost_usd'] ?? Number.NaN);
+    if (!(searches > 0) || !Number.isFinite(usd) || usd < 0) return null;
+    return { usd: roundUsd(usd / searches), searches };
+  } catch (error) {
+    console.warn(`[curator] dossier: recent web searches unreadable: ${message(error)}`);
+    return null;
+  }
+}
+
+/** What the build would cost with its web search turned the other way (#745): `with_web` for a dry
+ *  run that would not search, `without_web` for one that would. The dialog's box shows it when
+ *  changed, with no second check. */
+interface WithWeb { readonly estimated_usd: number | null; readonly worst_case_usd: number | null; readonly fits: boolean; readonly refusal: string | null }
+
+/** The web part of the dry run (#745): the note's field, what `web` would set, whether this build
+ *  would search and with what, whether the subject can be searched for at all, and what it keeps.
+ *  It searches nothing. */
+function webView(deps: CoreDeps, prepared: PreparedDossier, requested: boolean | undefined, searchCost: { usd: number; searches: number } | null,
+  other: { readonly withWeb: WithWeb | null; readonly withoutWeb: WithWeb | null }) {
+  const plan = prepared.webPlan;
+  // Whether a build that asked for the web would search: what a box can offer.
+  const eligible = plan.wanted ? plan : dossierWebPlan(deps.config, prepared.subject, true);
+  const current = asksForWeb(prepared.subject.node.fields?.[DOSSIER_WEB_FIELD]);
+  const config = deps.config;
+  const keeps = eligible.companies.length > 0
+    ? `results whose title or text names ${eligible.names.map(name => `"${name}"`).join(' or ')} and one of ${eligible.companies.map(name => `"${name}"`).join(', ')}`
+    : `results whose title or text names ${eligible.names.map(name => `"${name}"`).join(' or ')}`;
+  const setNote = requested !== undefined && requested !== current
+    ? ` This build would ${requested ? `set "${DOSSIER_WEB_FIELD}: true" on the note, so later builds and nightly rebuilds search too` : `take "${DOSSIER_WEB_FIELD}" off the note`}.`
+    : '';
+  const note = plan.on
+    ? `The build makes one web search through the Engine for "${plan.query}", reads the first ${Math.min(config.webFetchTop, config.webSearchResults)} `
+      + `of up to ${config.webSearchResults} results in full (${config.webFetchCharCap.toLocaleString('en-US')} characters each), and keeps the ${keeps}. `
+      + `What they add goes in "${WEB_SECTION}", each line linking its page; the vault wins where they disagree. `
+      + `The search is recorded on the Engine's account${searchCost ? `, about $${searchCost.usd.toFixed(4)} a search lately` : ''}; the larger request is in the cost. This dry run searched nothing.${setNote}`
+    : plan.wanted
+      ? `${plan.reason} The dossier is built from the vault alone.${setNote}`
+      : `Off: built from the vault alone. web true would set "${DOSSIER_WEB_FIELD}: true" on the note, so builds search the web: `
+        + 'a company\'s always, a person\'s only with the company their note links them to.';
+  return { current: current ? 'on' as const : 'off' as const, ...(requested !== undefined && requested !== current ? { would_set: requested ? 'on' as const : 'off' as const } : {}),
+    searches: plan.on, can_search: eligible.on, ...(eligible.reason !== null ? { why_not: eligible.reason } : {}),
+    ...(eligible.query !== null ? { query: eligible.query, keeps } : {}),
+    ...(searchCost ? { search_usd: searchCost.usd } : {}), ...(other.withWeb ? { with_web: other.withWeb } : {}),
+    ...(other.withoutWeb ? { without_web: other.withoutWeb } : {}), note };
+}
+
+export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts: { readonly rebuild?: DossierRebuild; readonly web?: boolean } = {}) {
   const generatedAt = new Date();
   const runRef = randomUUID();
-  const prepared = await prepareDossier(deps, target, generatedAt, runRef);
+  const prepared = await prepareDossier(deps, target, generatedAt, runRef, undefined, { wanted: opts.web, search: false });
   let capture: { item_count: number; payload_bytes: number };
   try {
     const result = await deps.engine.prepareProvenance({ attempt_key: randomUUID(), run_ref: runRef, project_id: prepared.subject.id,
-      bundle: capturedBundle(prepared.preview, prepared.gathered.collector, DOSSIER_ASSEMBLY, DOSSIER_TRANSFORM), dry_run: true });
+      bundle: capturedBundle(prepared.preview, prepared.gathered.collector, prepared.assembly, prepared.transform), dry_run: true });
     if (!('dry_run' in result) || !result.dry_run) throw new Error('PROVENANCE_PREVIEW_INVALID');
     capture = { item_count: result.item_count, payload_bytes: result.payload_bytes };
   } catch (error) {
@@ -292,7 +401,8 @@ export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts
   const rules = prepared.gathered.memories.rules;
   const check: CheckPlan | null = rules.length > 0
     ? { rules, answer: await recentAnswer(deps, prepared.request.model, new Date(), 'entity-dossier-rules') } : null;
-  const cost = costOf(deps, prepared.request, answer, check);
+  const web = prepared.webPlan.on ? { estimate: webBytesEstimate(deps.config), bound: webBytesBound(deps.config) } : null;
+  const cost = costOf(deps, prepared.request, answer, check, web);
   let cap: DailyCap;
   try {
     cap = await dailyCapFor(deps, prepared.request.model, prepared.preview.provider, cost);
@@ -300,21 +410,43 @@ export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts
     cap = { cap_usd: null, remaining_usd: null, fits: false, refusal: budgetRefusalDetail(error) };
   }
   const reads = readsOf(prepared.gathered);
+  const eligible = prepared.webPlan.wanted ? prepared.webPlan : dossierWebPlan(deps.config, prepared.subject, true);
+  // The ledger is read for the search's cost only when this build would search.
+  const searchCost = prepared.webPlan.on ? await recentSearchUsd(deps, generatedAt) : null;
+  // The cost with the search turned the other way, so the dialog's box can change it in either
+  // direction without a second check (Codex, #765: unticking a search the note asks for).
+  const otherWay = async (bytes: { estimate: number; bound: number } | null): Promise<WithWeb> => {
+    const otherCost = costOf(deps, prepared.request, answer, check, bytes);
+    let otherCap: DailyCap;
+    try {
+      otherCap = await dailyCapFor(deps, prepared.request.model, prepared.preview.provider, otherCost);
+    } catch (error) {
+      otherCap = { cap_usd: null, remaining_usd: null, fits: false, refusal: budgetRefusalDetail(error) };
+    }
+    return { estimated_usd: otherCost.estimated_usd, worst_case_usd: otherCost.worst_case_usd, fits: otherCap.fits, refusal: otherCap.refusal };
+  };
+  const withWeb = !prepared.webPlan.on && eligible.on ? await otherWay({ estimate: webBytesEstimate(deps.config), bound: webBytesBound(deps.config) }) : null;
+  const withoutWeb = prepared.webPlan.on ? await otherWay(null) : null;
   return {
     dry_run: true as const,
     subject: subjectOf(prepared.subject),
+    // A placeholder no build has written yet (#762) is still a first build.
     page: { title: prepared.page.title, path: prepared.page.file_path, node_id: prepared.page.node_id,
-      action: prepared.page.created ? 'create' as const : 'rebuild' as const },
+      action: prepared.page.created || (deps.db !== undefined && isDossierPlaceholder(deps.db, prepared.subject.id)) ? 'create' as const : 'rebuild' as const },
     reads,
     sections: sectionsView(prepared.sections),
     rebuild: rebuildView(prepared.subject, opts.rebuild),
+    web: webView(deps, prepared, opts.web, searchCost, { withWeb, withoutWeb }),
     ...(reads.memories.left_out > 0 ? { memories_note: `The page will say it was built from ${memoryCountPhrase(prepared.gathered.memories)}.` } : {}),
     model: { ref: prepared.policy.model, provider: prepared.preview.provider, max_output_tokens: prepared.policy.maxTokens },
     request_bytes: Buffer.byteLength(canonical(prepared.preview.payload as Json), 'utf8'),
     capture,
-    cost: { ...cost, calls: check === null ? 1 : 2, note: cost.priced ? estimateNote(answer, check) : 'The model has no pricing, so the cost is not known.' },
+    cost: { ...cost, calls: check === null ? 1 : 2, note: cost.priced
+      ? `${estimateNote(answer, check)}${web ? ' The web pages the build would add are counted at a typical size in the estimate and at their cap in the worst case.' : ''}`
+      : 'The model has no pricing, so the cost is not known.' },
     daily_budget: cap,
-    ...(cap.fits ? { next: { tool: 'build-dossier', arguments: { node_id: prepared.subject.id, dry_run: false, ...(opts.rebuild ? { rebuild: opts.rebuild } : {}) },
+    ...(cap.fits ? { next: { tool: 'build-dossier', arguments: { node_id: prepared.subject.id, dry_run: false, ...(opts.rebuild ? { rebuild: opts.rebuild } : {}),
+      ...(opts.web !== undefined ? { web: opts.web } : {}) },
       purpose: `Write "${prepared.page.title}" with ${check === null ? 'one paid call' : 'two paid calls (the page and its rule check)'} on ${prepared.policy.model}, from today's cap.` } } : {}),
   };
 }
@@ -330,6 +462,8 @@ export type DossierOutcome = {
   readonly dropped?: number;
   /** Lines left out for breaking a rule on what may be said (#721). */
   readonly rule_dropped?: number;
+  /** Lines from web pages (#745), when the build searched. */
+  readonly web_lines?: number;
   readonly cost_usd?: number | null;
 };
 
@@ -343,19 +477,44 @@ function recordDossierRun(deps: CoreDeps, result: CurateResult, ts: string, dura
   }
 }
 
-function failureDetail(error: unknown, capture: HomeCapture | undefined): string {
+function failureDetail(error: unknown, capture: HomeCapture | undefined, call?: DossierCallInfo): string {
   if (error instanceof DossierError) return error.message;
   if (isShutdownRefusal(error)) return `${budgetRefusalDetail(error)}. Nothing was written; build it again after the restart.`;
   if (isBudgetRefusal(error)) return `${budgetRefusalDetail(error)}. Nothing was written; build it again once there is budget.`;
   const captureReason = capture?.failureReason
     ?? (error instanceof Error && /^PROVENANCE_[A-Z_]+$/.test(error.message) ? error.message : null);
   if (captureReason) return `The Engine refused to record this build's inputs (${captureReason}); nothing was written. A note or memory may have changed while it was read: build it again.`;
+  // A failure while a model call was out is the call's: its own plain sentence.
+  if (call) return modelFailureDetail(error, call);
   if (error instanceof StructuredCallFailure) return `The model call failed (${error.reason ?? 'unknown reason'}); nothing was written.`;
   return message(error).slice(0, 500);
 }
 
-/** One build, in the curation lane: read afresh, capture, one paid call, stage, publish, record. Never throws. */
-async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: string, runRef: string = randomUUID()): Promise<DossierOutcome> {
+/** What a build's web search came to (#745), for its Log line and reply: empty when it was not asked for. */
+export function webPhrase(plan: DossierWebPlan, search: DossierWebSearch | null, lines: number): string {
+  if (!plan.wanted) return '';
+  if (!plan.on) return `; no web search: ${plan.reason}`;
+  if (search === null) return '';
+  if (search.failed !== null) return `; the web search failed (${search.failed}), so it was built from the vault alone`;
+  if (search.found === 0) return '; the web search found nothing';
+  if (search.results.length === 0 && search.trimmed === 0) {
+    return `; none of the ${plural(search.found, 'web result')} named ${plan.companies.length > 0 ? 'them with their company' : 'them'}`;
+  }
+  const kept = search.results.length;
+  return `; ${plural(lines, 'line')} from ${kept} of ${plural(search.found, 'web result')}`
+    + `${search.leftOut > 0 ? ` (${search.leftOut} did not name ${plan.companies.length > 0 ? 'them with their company' : 'them'})` : ''}`
+    + `${search.trimmed > 0 ? `, ${search.trimmed} more left out to fit the capture limits` : ''}`;
+}
+
+function plural(count: number, one: string): string {
+  return `${count.toLocaleString('en-US')} ${count === 1 ? one : `${one}s`}`;
+}
+
+/** One build, in the curation lane: read afresh, capture, one paid call, stage, publish, record. Never throws.
+ *  `placeholder`: a first build's page is written here first (#762), unless the note has a page that is
+ *  not a placeholder by then. */
+async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: string, runRef: string = randomUUID(),
+  opts: { readonly placeholder?: boolean } = {}): Promise<DossierOutcome> {
   const startedMs = Date.now();
   const ts = new Date().toISOString();
   const generatedAt = new Date();
@@ -364,32 +523,64 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
   let model: string | undefined;
   let capture: HomeCapture | undefined;
   let evidenceHash: string | undefined;
+  // The model call in flight, for a failure's detail and log line: the page's, then the rule check's.
+  let call: { call: DossierCall; maxTokens: number; startedMs: number } | undefined;
   deps.recorder?.setContext({ runRef, trigger: 'on-demand', fn: 'entity-dossier', project: title });
   const costUsd = (): number | null => usage && model ? estimateCostByModel([[model, usage]], catalogPricing(deps.config)) : null;
+  let status: ReturnType<typeof buildStatusTracker> | null = null;
+  // When the page's write began, and for which note: an answer lost after it may hide a page that
+  // went out (Codex, #777).
+  let publishStartedAt: string | null = null;
+  let subjectId: string | undefined;
   try {
-    const p = await prepareDossier(deps, target, generatedAt, runRef);
+    // The note is checked again here, in the lane, before anything is written (Codex, #777): it may
+    // have become a project, or gained a registered wiki, while the build waited.
+    const subject = await resolveDossierSubject(deps, target);
+    subjectId = subject.id;
+    if (deps.db && wikiRootFor(deps.db, subject.title, subject.id)) {
+      throw new DossierError('HAS_WIKI', `"${subject.title}" already has a wiki of its own. A dossier is a page of its own and is not built over a wiki.`);
+    }
+    // A first build's page (#762), as a wiki gets its empty home: written in the lane, the one place
+    // writes are serialized, so it can never land on a page another build of it has just published
+    // (Codex, #777). Only where the note has no page, or a placeholder no build has written.
+    if (opts.placeholder && deps.db
+      && ((await deps.engine.wikiStatus(subject.id)).home_node_id === null || isDossierPlaceholder(deps.db, subject.id))) {
+      await writeDossierPlaceholder({ engine: deps.engine, db: deps.db }, subject, pageTitle);
+    }
+    // The page shows the build while it runs, as a wiki's home does: `building` now, `failed` when it
+    // ends without writing the page. A written page is stamped current by its own write.
+    status = buildStatusTracker(deps, pageTitle, subject.id);
+    // The tracker finds the home by its root; the hook's argument is the pipeline's.
+    await status.hooks.onBuildStart(subject.id);
+    // The search is the build's own (#745): it runs here, in the lane, never in a dry run.
+    const p = await prepareDossier(deps, target, generatedAt, runRef, subject, { search: true });
     title = p.page.title;
     model = p.request.model;
     evidenceHash = p.gathered.evidence.evidence_hash;
-    capture = new HomeCapture(deps.engine, p.subject.id, runRef, false, p.gathered.collector, generatedAt, DOSSIER_ASSEMBLY, {},
-      deps.config.curatorTz, DOSSIER_TRANSFORM);
+    capture = new HomeCapture(deps.engine, p.subject.id, runRef, false, p.gathered.collector, generatedAt, p.assembly, {},
+      deps.config.curatorTz, p.transform);
     await capture.preflight(p.preview);
     // From here a restart can't tell whether the call was paid (#722): it is reported, not re-run.
     if (deps.db) markDossierCalling(deps.db, runRef);
     const onPrepared = capture.onPrepared;
-    const call = () => p.llm.structuredCall({ ...p.request, onPrepared });
-    const result = deps.usage ? await deps.usage.withContext({ project: title, runRef, purpose: 'entity-dossier' }, call) : await call();
+    const pageCall = () => p.llm.structuredCall({ ...p.request, onPrepared });
+    call = { call: 'page', maxTokens: p.request.maxTokens, startedMs: Date.now() };
+    const result = deps.usage ? await deps.usage.withContext({ project: title, runRef, purpose: 'entity-dossier' }, pageCall) : await pageCall();
+    call = undefined;
     usage = result.usage;
     const lines = parseDossierLines(result.output);
     if (lines === null) throw new DossierError('MODEL_OUTPUT_INVALID', 'The model returned no lines; nothing was written.');
-    const lineInput = { kind: p.subject.kind, sections: p.sections.sections.map(section => section.name), memories: p.gathered.memoryById, refs: p.gathered.refs,
-      sourceTitles: p.gathered.sourceTitles, day: memoryDay(deps.config.curatorTz), today: localDate(generatedAt, deps.config.curatorTz) };
+    const lineInput = { kind: p.subject.kind, sections: p.shape.sections.map(section => section.name), memories: p.gathered.memoryById, refs: p.gathered.refs,
+      sourceTitles: p.gathered.sourceTitles, day: memoryDay(deps.config.curatorTz), today: localDate(generatedAt, deps.config.curatorTz),
+      web: p.gathered.webRefs, webSection: p.webPrompt?.section ?? null, noteTitles: p.gathered.noteTitles };
     // The rule check (#721): the model lines behind breaking lines are left out, and a breaking
     // "Last contact" withheld (`applyDossierRuleCheck`, shared with eval:dossier).
     const rules = p.gathered.memories.rules;
+    call = { call: 'rule check', maxTokens: p.request.maxTokens, startedMs: Date.now() };
     const checked = await applyDossierRuleCheck(p.llm, { model: p.request.model, maxTokens: p.request.maxTokens, lines, lineInput, rules,
       lastContact: p.gathered.lastContact,
       call: check => deps.usage ? deps.usage.withContext({ project: title, runRef, purpose: 'entity-dossier-rules' }, check) : check() });
+    call = undefined;
     if (checked.usage) usage = plusUsage(usage, checked.usage);
     const { lines: shown, ruleDropped, contactWithheld } = checked;
     const rulesUnchecked = checked.ruled === false;
@@ -416,7 +607,8 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
     }
     const ruleNote = `${ruleDropped > 0 ? `; ${ruleDropped} left out for breaking a rule on what to say` : ''}`
       + `${contactWithheld ? '; the last contact left out for breaking a rule on what to say' : ''}`
-      + `${rulesUnchecked ? '; rules not checked (the check gave no ruling)' : ''}`;
+      + `${rulesUnchecked ? '; rules not checked (the check gave no ruling)' : ''}`
+      + webPhrase(p.webPlan, p.gathered.web, page.webLines);
     const log = stampLog(`Dossier built from ${sources}: ${page.kept} lines`
       + `${page.dropped > 0 ? `; ${page.dropped} left out (${droppedPhrase(page.droppedWhy)})` : ''}${ruleNote}.`, generatedAt, deps.config.curatorTz);
     const contribution: Contribution = [
@@ -432,7 +624,8 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
         evidence_hash: evidenceHash, curated_at: generatedAt.toISOString(), refresh_live: true, provenance: binding, title_suffix: 'Dossier' } };
     await deps.engine.wikiReconcile({ ...publication, dry_run: true });
     // From here the page may be written even if this process is stopped (#722, Codex on #732).
-    if (deps.db) markDossierPublishing(deps.db, runRef);
+    publishStartedAt = new Date().toISOString();
+    if (deps.db) markDossierPublishing(deps.db, runRef, publishStartedAt);
     const { data } = await deps.engine.wikiReconcile({ ...publication, dry_run: false });
     const receipt: OutputReceipt | undefined = data.provenance_receipt;
     if (!receipt) throw new Error('The Engine wrote the page but returned no capture receipt.');
@@ -451,22 +644,47 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
       + `${page.dropped > 0 ? `; ${page.dropped} left out for citing nothing the build showed` : ''}${ruleNote}.`;
     recordDossierRun(deps, { project: title, outcome: 'written', dryRun: false, detail, ...(usage ? { usage } : {}), costUsd: costUsd(),
       evidenceHash, wikiCuratedAt: generatedAt.toISOString(), runRef }, ts, Date.now() - startedMs);
+    const search = p.gathered.web;
     deps.recorder?.summary('entity-dossier', detail, { page: title, lines: page.kept, dropped: page.dropped, undated: page.undated,
       rule_dropped: ruleDropped, contact_withheld: contactWithheld, rules_checked: checked.ruled === true,
       memories: p.gathered.memories.rules.length + p.gathered.memories.facts.length, memories_left_out: p.gathered.memories.omitted,
+      ...(p.webPlan.wanted ? { web: { searched: search !== null, found: search?.found ?? 0, kept: search?.results.length ?? 0,
+        left_out: search?.leftOut ?? 0, trimmed: search?.trimmed ?? 0, lines: page.webLines, ...(search?.failed ? { failed: search.failed } : {}),
+        ...(search?.provider ? { provider: search.provider } : {}),
+        ...(p.webPlan.reason ? { reason: p.webPlan.reason } : {}) } } : {}),
       output_revision_id: receipt.output_revision_id }, false);
+    await status?.finish({ outcome: 'written' });
     return { outcome: 'written', page_title: title, detail, node_id: receipt.output_node_id, output_revision_id: receipt.output_revision_id,
-      lines: page.kept, dropped: page.dropped, rule_dropped: ruleDropped, cost_usd: costUsd() };
+      lines: page.kept, dropped: page.dropped, rule_dropped: ruleDropped, ...(p.webPlan.wanted ? { web_lines: page.webLines } : {}), cost_usd: costUsd() };
   } catch (error) {
     // Release what the capture reserved; an Engine that can't answer leaves it to the lease.
     await capture?.fail();
     // A failed call's usage adds to what the build's earlier call spent (the rule check follows the page).
     if (error instanceof StructuredCallFailure && error.usage !== undefined) usage = plusUsage(usage, error.usage);
     const outcome = isBudgetRefusal(error) && !isShutdownRefusal(error) ? 'skipped_budget' as const : 'error' as const;
-    const detail = failureDetail(error, capture);
+    const info: DossierCallInfo | undefined = call
+      ? { call: call.call, maxTokens: call.maxTokens, ...(model ? { model } : {}), durationMs: Date.now() - call.startedMs } : undefined;
+    // What the provider sent back, for the server log: nothing else keeps it.
+    if (info && outcome === 'error' && !isShutdownRefusal(error) && !(error instanceof DossierError)) console.warn(modelFailureLog(title, error, info));
+    const detail = failureDetail(error, capture, info);
     recordDossierRun(deps, { project: title, outcome, dryRun: false, detail, ...(usage ? { usage } : {}), costUsd: costUsd(),
       ...(evidenceHash ? { evidenceHash } : {}), wikiCuratedAt: null, runRef }, ts, Date.now() - startedMs);
     deps.recorder?.summary('entity-dossier', `Dossier "${title}" not written: ${detail}`, { page: title, outcome }, false);
+    await status?.finish({ outcome });
+    // A placeholder whose first build wrote nothing stays, saying so (owner, 2026-11-29, #762). Only once
+    // the build passed its recheck: a note refused there may have a wiki that reuses the page (Codex, #777).
+    let wroteNothing = status !== null;
+    if (publishStartedAt !== null && deps.db && subjectId !== undefined) {
+      // The page's write began: its answer may be what was lost (a timeout, no receipt), so the Engine
+      // is asked, as a restart asks it (Codex, #777). A page that went out is recorded, and its text kept.
+      const published = await publishedAfter(deps, { nodeId: subjectId, pageTitle: title, updatedAt: publishStartedAt });
+      if (published) {
+        recordDossierBuild(deps.db, { nodeId: subjectId, pageTitle: title, homeId: published.homeId,
+          outputRevisionId: published.outputRevisionId, builtAt: generatedAt.toISOString(), memoryTotal: null });
+      }
+      wroteNothing &&= published === false;
+    }
+    if (wroteNothing && deps.db && target.node_id) await markPlaceholderFailed({ engine: deps.engine, db: deps.db }, target.node_id, title, detail);
     return { outcome, page_title: title, detail, cost_usd: costUsd() };
   } finally {
     deps.recorder?.setContext(null);
@@ -491,6 +709,8 @@ export type DossierStart =
  */
 export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: {
   readonly rebuild?: DossierRebuild;
+  /** Search the web (#745): set on the note as `dossier_web: true` (false removes it) before the build is queued. */
+  readonly web?: boolean;
   /** Await the build's outcome, still tracked in background builds (the nightly phase, #714). */
   readonly wait?: boolean;
   /** Asked when the build's turn in the queue comes; false skips it (a scheduled rebuild no longer behind). */
@@ -504,9 +724,11 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
       queued_at: existing.since, detail: 'A build of this dossier is already queued or running, so nothing was started. Follow it with curator-status.',
       follow: follow(existing.name ?? subject.title) };
   }
-  const prepared = await prepareDossier(deps, target, new Date(), randomUUID(), subject);
+  const prepared = await prepareDossier(deps, target, new Date(), randomUUID(), subject, { wanted: opts.web, search: false });
   const rules = prepared.gathered.memories.rules;
-  const cost = costOf(deps, prepared.request, null, rules.length > 0 ? { rules, answer: null } : null);
+  // The pages a search would add count at their cap (#745): the search itself runs in the lane.
+  const cost = costOf(deps, prepared.request, null, rules.length > 0 ? { rules, answer: null } : null,
+    prepared.webPlan.on ? { estimate: webBytesEstimate(deps.config), bound: webBytesBound(deps.config) } : null);
   let cap: DailyCap;
   try {
     cap = await dailyCapFor(deps, prepared.request.model, prepared.preview.provider, cost);
@@ -516,14 +738,21 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
   if (cap.refusal) throw new DossierError('DAILY_BUDGET', `${cap.refusal}. Nothing was queued; build it again once there is budget.`);
   // `rebuild` sets the note's own field (#714; owner, 2026-11-21), the one a person edits by hand.
   // Manual removes it. Set before the build is queued, so it holds whatever the build's outcome.
+  // `web` does the same with `dossier_web` (#745; owner, 2026-11-29), in the same write.
+  const fields: Record<string, unknown> = {};
   if (opts.rebuild !== undefined && rebuildOf(subject.node.fields?.[DOSSIER_FIELD]) !== opts.rebuild
     && !(opts.rebuild === 'manual' && fieldValue(subject.node.fields?.[DOSSIER_FIELD]) === undefined)) {
-    await deps.engine.updateNodeFields(subject.id, { [DOSSIER_FIELD]: opts.rebuild === 'on-change' ? 'on-change' : null }, subject.title);
+    fields[DOSSIER_FIELD] = opts.rebuild === 'on-change' ? 'on-change' : null;
   }
+  if (opts.web !== undefined && asksForWeb(subject.node.fields?.[DOSSIER_WEB_FIELD]) !== opts.web) fields[DOSSIER_WEB_FIELD] = opts.web ? true : null;
+  if (Object.keys(fields).length > 0) await deps.engine.updateNodeFields(subject.id, fields, subject.title);
   const title = prepared.page.title;
   // Recorded before it is queued (#722): a restart before its call starts it again.
   const runRef = randomUUID();
   if (deps.db) queueDossierBuild(deps.db, { runRef, nodeId: subject.id, pageTitle: title, scheduled: opts.stillWanted !== undefined });
+  // A first build gets its page when its turn in the lane comes (#762): a nightly rebuild has one already.
+  const firstBuild = deps.db !== undefined && opts.stillWanted === undefined
+    && (prepared.page.created || isDossierPlaceholder(deps.db, subject.id));
   // Labelled by the page title, as wiki builds are by theirs: curator-status's queue.current then names
   // the build its caller follows, so a panel can tell its own build running from one queued behind (#715).
   const work = () => deps.queue.enqueue(title, async (): Promise<DossierOutcome> => {
@@ -531,7 +760,7 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
       if (deps.db) finishDossierBuild(deps.db, runRef);
       return { outcome: 'current', page_title: title, detail: `"${title}" was current by the time its turn came, so it was not rebuilt.` };
     }
-    return runDossier(deps, { node_id: subject.id }, title, runRef);
+    return runDossier(deps, { node_id: subject.id }, title, runRef, { placeholder: firstBuild });
   });
   if (!deps.builds) {
     const outcome = await work();
@@ -549,7 +778,9 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
   return { dry_run: false, status: queued.started ? 'queued' : 'in_progress', subject: subjectOf(subject), page: { title },
     queued_at: queued.build.since,
     detail: queued.started
-      ? `Queued "${title}": ${rules.length > 0 ? 'two paid calls (the page and its rule check)' : 'one paid call'} on ${prepared.policy.model}, paid from today's cap. It usually finishes within a few minutes. `
+      ? `Queued "${title}": ${prepared.webPlan.on ? 'one web search, then ' : ''}${rules.length > 0 ? 'two paid calls (the page and its rule check)' : 'one paid call'} on ${prepared.policy.model}, paid from today's cap. `
+        + `${firstBuild ? 'Its page appears in the vault, saying it is being built, as soon as the build starts. ' : ''}`
+        + `${prepared.webPlan.wanted && !prepared.webPlan.on ? `No web search: ${prepared.webPlan.reason} ` : ''}It usually finishes within a few minutes. `
         + `Follow it with curator-status and project "${title}"; do not call again to check.`
       : 'A build of this dossier is already queued or running, so nothing was started. Follow it with curator-status.',
     follow: follow(title) };
@@ -559,7 +790,7 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
 export interface DossierRecovery { readonly restarted: number; readonly reported: number }
 
 /** Whether the page went out after `row` began publishing: its newest output then, false, or null when the Engine can't tell. */
-async function publishedAfter(deps: CoreDeps, row: DossierBuildRow): Promise<{ homeId: string; outputRevisionId: string } | false | null> {
+async function publishedAfter(deps: CoreDeps, row: Pick<DossierBuildRow, 'nodeId' | 'pageTitle' | 'updatedAt'>): Promise<{ homeId: string; outputRevisionId: string } | false | null> {
   try {
     const homeId = (await deps.engine.wikiStatus(row.nodeId)).home_node_id;
     if (homeId === null) return false;

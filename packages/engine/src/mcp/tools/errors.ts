@@ -60,7 +60,9 @@ export type IssueCode =
   | 'STALE_ACTIVE_REPLACEMENT'
   | 'STALE_NODE'
   | 'WIKI_SUBPAGE_CAP'
-  | 'WIKI_SUBPAGE_REUSED';
+  | 'WIKI_SUBPAGE_REUSED'
+  | 'WEB_SEARCH_FALLBACK'
+  | 'FALLBACKS_NEED_ATTENTION';
 
 export interface Issue {
   code: IssueCode;

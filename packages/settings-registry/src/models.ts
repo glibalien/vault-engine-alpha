@@ -7,6 +7,12 @@ export interface ModelEntryPricing {
   cacheWrite?: number;
 }
 
+/** Where a catalog note's price came from (`price_source`): OpenRouter's model list, the
+ *  Fireworks model page, the suite's static table (`@vault/pricing`), or a person. A note
+ *  with no `price_source` reads as `manual`. */
+export const PRICE_SOURCES = ['openrouter', 'fireworks-page', 'static-table', 'manual'] as const;
+export type PriceSource = typeof PRICE_SOURCES[number];
+
 export interface ModelCatalogEntry {
   title: string;
   provider: ModelProvider;
@@ -16,6 +22,10 @@ export interface ModelCatalogEntry {
   tools?: boolean;
   contextLength?: number;
   pricing?: ModelEntryPricing;
+  /** `price_source`, when the note has one. */
+  priceSource?: PriceSource;
+  /** `price_checked` (YYYY-MM-DD), when the note has one: the day the price was last checked. */
+  priceChecked?: string;
 }
 
 export interface ModelProviderConflict {

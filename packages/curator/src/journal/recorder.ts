@@ -19,6 +19,7 @@ export interface JournalRunContext {
 export class ActionRecorder {
   private ctx: JournalRunContext | null = null;
   private readonly suspension = new AsyncLocalStorage<boolean>();
+  private readonly scoped = new AsyncLocalStorage<JournalRunContext>();
 
   constructor(private readonly db: Database.Database) {}
 
@@ -26,11 +27,23 @@ export class ActionRecorder {
     this.ctx = ctx;
   }
 
+  /** Attributes what `work` records to `context` without touching the shared slot, for work
+   *  outside the curation queue (a plain dry run, #774) while a build in the queue holds it. */
+  withContext<T>(context: JournalRunContext, work: () => Promise<T>): Promise<T> {
+    return this.scoped.run(context, work);
+  }
+
+  /** The context a record is attributed to: the scoped one, else the shared slot. */
+  private current(): JournalRunContext | null {
+    return this.scoped.getStore() ?? this.ctx;
+  }
+
   record(e: { action: string; nodeId?: string; target?: string; detail: string; dryRun?: boolean; fn?: JournalFunction }): void {
     if (this.suspension.getStore() === true) return;
-    if (!this.ctx) console.warn(`[curator] journal: "${e.action}" recorded with no run context — a write path is missing setContext`);
+    const context = this.current();
+    if (!context) console.warn(`[curator] journal: "${e.action}" recorded with no run context — a write path is missing setContext`);
     this.insert({
-      kind: 'action', action: e.action, fn: e.fn ?? this.ctx?.fn ?? 'unknown',
+      kind: 'action', action: e.action, fn: e.fn ?? context?.fn ?? 'unknown',
       node_id: e.nodeId ?? null, target: e.target ?? null, detail: e.detail,
       dry_run: e.dryRun ? 1 : 0,
     });
@@ -81,7 +94,7 @@ export class ActionRecorder {
   private insert(e: {
     kind: 'action' | 'summary'; action: string | null; fn: JournalFunction;
     node_id: string | null; target: string | null; detail: string; dry_run: number;
-  }, context: JournalRunContext | null = this.ctx): void {
+  }, context: JournalRunContext | null = this.current()): void {
     try {
       insertJournalEvent(this.db, {
         ts: new Date().toISOString(),

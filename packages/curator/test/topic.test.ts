@@ -97,7 +97,7 @@ function engineFor(existingWiki: ExistingWiki, resolvedRootId = root.id) {
     listMemoriesWithTotal: vi.fn(async (filters: Record<string, unknown>) => filters.query === `"${root.title}"`
       ? { memories: [{ id: 5, source: 'chat', scope: 'vault', node_id: null, content: 'The owls changed coaches in May.', category: 'fact', created_at: '', updated_at: '' }], total: 1 }
       : { memories: [], total: 0 }),
-    webSearch: vi.fn(async () => []), fetchUrl: vi.fn(async (url: string) => ({ url, content: '' })),
+    webSearch: vi.fn(async () => ({ results: [], provider: 'exa' })), fetchUrl: vi.fn(async (url: string) => ({ url, content: '' })),
     wikiReconcile: vi.fn(async (input: WikiReconcileInput) => {
       if (input.project_id !== resolvedRootId) {
         throw new Error(`invalid authoritative project_id: ${String(input.project_id)}`);
@@ -546,15 +546,18 @@ describe('curateTopic reconciliation', () => {
   });
 });
 
+/** A web-search answer as the Engine sends it (#539). */
+const web = <T,>(results: T[], provider = 'exa') => ({ results, provider });
+
 describe('buildWebEvidence', () => {
   it('skips malformed web URLs without discarding valid results or inventing a probe', async () => {
     const engine = {
-      webSearch: vi.fn(async () => [
+      webSearch: vi.fn(async () => web([
         { title: 'Before', url: 'https://example.test/before', snippet: 'BEFORE_FACT' },
         { title: 'Missing', url: '', snippet: 'INVALID_FACT' },
         { title: 'Invalid', url: 'not a URL', snippet: 'INVALID_FACT' },
         { title: 'After', url: 'https://example.test/after', snippet: 'AFTER_FACT' },
-      ]),
+      ])),
       fetchUrl: vi.fn(async (_url: string) => { throw new Error('use snippet'); }),
     };
     const evidence = await buildWebEvidence(engine as never, config, root.title, undefined);
@@ -571,11 +574,11 @@ describe('buildWebEvidence', () => {
   });
   it('attributes and fetches configured top sources during an ordinary full search', async () => {
     const engine = {
-      webSearch: vi.fn(async () => [
+      webSearch: vi.fn(async () => web([
         { title: 'Report', url: 'https://example.test/report', snippet: 'snippet' },
         { title: 'Follow-up', url: 'https://example.test/follow-up', snippet: 'follow-up snippet' },
         { title: 'Third', url: 'https://example.test/third', snippet: 'third snippet' },
-      ]),
+      ])),
       fetchUrl: vi.fn(async (url: string) => ({ url, content: `full ${url}` })),
     };
     const evidence = await buildWebEvidence(engine as never, config, root.title, undefined);
@@ -602,7 +605,7 @@ describe('buildWebEvidence', () => {
       webFetchTop: 23,
     } as Config;
     const engine = {
-      webSearch: vi.fn(async () => searchResults),
+      webSearch: vi.fn(async () => web(searchResults)),
       fetchUrl: vi.fn(async (url: string) => ({ url, content: `full ${url}` })),
     };
 
@@ -627,6 +630,7 @@ describe('buildWebEvidence', () => {
       version: 1,
       hash: 'admitted-hash',
       snapshotJson: '{"version":1,"results":[]}',
+      provider: 'exa',
       results: [
         { title: 'A', url: 'https://example.test/a', snippet: 'A snippet', published: null },
         { title: 'B', url: 'https://example.test/b', snippet: 'B snippet', published: '2026-08-29' },
@@ -650,14 +654,14 @@ describe('buildWebEvidence', () => {
 
   it('returns a valid canonical empty probe for an empty successful search', async () => {
     const engine = {
-      webSearch: vi.fn(async () => []),
+      webSearch: vi.fn(async () => web([])),
       fetchUrl: vi.fn(async () => ({ url: '', content: '' })),
     };
 
     const evidence = await buildWebEvidence(engine as never, config, root.title, undefined);
 
     expect(evidence).toMatchObject({ webText: '', sources: [], resultCount: 0 });
-    expect(evidence.probe).toMatchObject({ version: 1, results: [] });
+    expect(evidence.probe).toMatchObject({ version: 1, results: [], provider: 'exa' });
   });
 
   it('returns unavailable after a failed search instead of inventing an empty baseline', async () => {
@@ -679,6 +683,7 @@ describe('buildWebEvidence', () => {
       version: 1,
       hash: 'admitted-hash',
       snapshotJson: '{"version":1,"results":[]}',
+      provider: 'exa',
       results: [{ title: 'Admitted', url: 'https://example.test/admitted', snippet: 'material update', published: null }],
     };
     const { engine, raw } = engineFor(wiki());
@@ -713,7 +718,7 @@ it('bounds a repaired multi-megabyte topic run, attributes web pages and commits
   })) });
   const { engine, raw, reconcileCalls } = engineFor(existing);
   raw.getNode.mockImplementation(async id => node(id, id, id === 'source' ? sourceBody : '## Prior facts\n\nKeep these facts.'));
-  raw.webSearch.mockResolvedValue([{ title: 'Orbits', url: 'https://example.org/orbits', snippet: 'orbital changes' }] as never);
+  raw.webSearch.mockResolvedValue(web([{ title: 'Orbits', url: 'https://example.org/orbits', snippet: 'orbital changes' }]) as never);
   raw.fetchUrl.mockImplementation(async url => ({ url, content: 'WEB_ORBIT_FACT orbital periods' }));
   let plannerCalls = 0;
   const requests: Record<string, any>[] = [];

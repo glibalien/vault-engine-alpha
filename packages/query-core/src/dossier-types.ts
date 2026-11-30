@@ -42,7 +42,29 @@ export type DossierPreview = {
   cap_usd: number | null;
   /** How the dossier is kept: `on-change` when the note asks for nightly rebuilds. */
   rebuild: 'manual' | 'on-change';
+  /** Web search (#745); null from a Curator before it. */
+  web: DossierWebPreview | null;
 };
+
+/** What the dry run says about searching the web for this dossier (#745). */
+export type DossierWebPreview = {
+  /** The note asks for it (`dossier_web: true`), so builds search. */
+  on: boolean;
+  /** Whether a build can search for this subject at all: a person only with a company their note links them to. */
+  can_search: boolean;
+  /** Why not, when it can't. */
+  why_not: string | null;
+  /** The search a build sends. */
+  query: string | null;
+  /** The cost with web search, when the note's setting is off and the subject can be searched for: what
+   *  the dialog shows when its box is ticked. */
+  with_web: DossierCost | null;
+  /** The cost without it, when the build would search: what the dialog shows when its box is cleared. */
+  without_web: DossierCost | null;
+};
+
+/** A build's estimate, worst case and whether it fits today's cap, with the budget's words when not. */
+export type DossierCost = { estimated_usd: number | null; worst_case_usd: number | null; fits: boolean; refusal: string | null };
 
 export type DossierCheck = DossierPreview | WikiCreateRefusal;
 
@@ -58,6 +80,7 @@ export type DossierApi = {
   status(pageTitle: string): Promise<WikiRebuildStatus>;
   /** Free: the dry run. */
   check(nodeId: string): Promise<DossierCheck>;
-  /** The paid build, queued. `rebuild` sets how it is kept, on the note, before the build reads it (#714). */
-  start(nodeId: string, rebuild?: 'manual' | 'on-change'): Promise<DossierStart>;
+  /** The paid build, queued. `rebuild` sets how it is kept, and `web` whether it searches the web (#745),
+   *  on the note, before the build reads it (#714). */
+  start(nodeId: string, rebuild?: 'manual' | 'on-change', web?: boolean): Promise<DossierStart>;
 };

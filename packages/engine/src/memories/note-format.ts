@@ -649,6 +649,15 @@ export interface ValidationFailure {
   errors: Array<{ block_key: string; message: string }>;
 }
 
+// The memory's own read-only state: every change to it moves the memory's
+// `updated_at`, so a block whose revision is current and differs here was
+// edited in the note. `predecessors` (other memories' `superseded_by`) and
+// `embedded` (a vector attached) are rendered too but left out: they change
+// without the memory's revision moving (a memory retired into this one, the
+// startup vector backfill), so a mismatch on a current revision is the
+// database's drift, not an edit, and comparing them rejected the whole note
+// until the next refresh. An edit to them is ignored; the refresh renders them
+// again.
 const READ_ONLY_FIELDS: Array<keyof MemoryBlockPayload> = [
   'source',
   'changed_by',
@@ -660,10 +669,8 @@ const READ_ONLY_FIELDS: Array<keyof MemoryBlockPayload> = [
   'expired_at',
   'expire_reason',
   'superseded_by',
-  'predecessors',
   'evidence',
   'metadata',
-  'embedded',
 ];
 
 function readOnlyMismatch(before: MemoryBlockPayload, after: MemoryBlockPayload): string | null {

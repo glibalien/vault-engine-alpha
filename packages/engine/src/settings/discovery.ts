@@ -142,22 +142,26 @@ function stripVendorPrefix(name: string): string {
   return name.replace(VENDOR_PREFIX, '');
 }
 
-/** ×1e6 (per-token USD -> per-Mtok USD), rounded to 6 decimals; NaN if unparseable. */
+/** ×1e6 (per-token USD -> per-Mtok USD); NaN if unparseable. Rounded by the caller. */
 function perMtok(raw: string | undefined): number {
   return parseFloat(raw ?? '') * PRICE_PER_TOKEN_TO_PER_MTOK;
 }
 
-/** Whole pricing is null if prompt or completion doesn't parse; cache fields are optional/independent. */
+/** A price OpenRouter lists: a finite rate of zero or more. Its routers list -1 per token
+ *  (each call is priced by the model it routes to), which is no price. */
+const listedRate = (n: number): boolean => Number.isFinite(n) && n >= 0;
+
+/** Whole pricing is null if prompt or completion isn't a listed rate; cache fields are optional/independent. */
 function mapOpenRouterPricing(pricing: OpenRouterPricing | undefined): ModelEntryPricing | null {
   const input = perMtok(pricing?.prompt);
   const output = perMtok(pricing?.completion);
-  if (Number.isNaN(input) || Number.isNaN(output)) return null;
+  if (!listedRate(input) || !listedRate(output)) return null;
 
   const result: ModelEntryPricing = { input: roundPrice(input), output: roundPrice(output) };
   const cacheRead = perMtok(pricing?.input_cache_read);
-  if (!Number.isNaN(cacheRead)) result.cacheRead = roundPrice(cacheRead);
+  if (listedRate(cacheRead)) result.cacheRead = roundPrice(cacheRead);
   const cacheWrite = perMtok(pricing?.input_cache_write);
-  if (!Number.isNaN(cacheWrite)) result.cacheWrite = roundPrice(cacheWrite);
+  if (listedRate(cacheWrite)) result.cacheWrite = roundPrice(cacheWrite);
   return result;
 }
 
@@ -198,7 +202,7 @@ export async function discoverOpenRouterModels(fetchImpl: typeof fetch = globalT
 
 /** The static list price for an exact model id, for providers whose model list
  *  carries no prices (Anthropic, OpenAI). */
-function staticPricing(model: string): ModelEntryPricing | null {
+export function staticPricing(model: string): ModelEntryPricing | null {
   const row = pricingForExact(model);
   return row ? { input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite } : null;
 }

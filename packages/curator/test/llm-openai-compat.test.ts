@@ -19,6 +19,7 @@ import {
 } from '../src/llm/openai-compat.js';
 import { anthropicProviderPayloadChars } from '../src/llm/anthropic.js';
 import { StructuredCallFailure, type StructuredCallRequest } from '../src/llm/types.js';
+import { CUT_OFF_SAMPLE_CHARS, cutOffSampleOf } from '../src/llm/cut-off-sample.js';
 import type { EngineNode } from '../src/types.js';
 import {
   fieldGuessIdentityBoundaryFields,
@@ -277,6 +278,56 @@ describe('OpenAiCompatLlmClient', () => {
     const { client, create } = fakeOpenAi(completion({ finish: 'length', content: '{"now":' }));
     await expect(new OpenAiCompatLlmClient(client).structuredCall(req)).rejects.toThrow(/truncated at 4000/);
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a cut-off answer keeps a sample for the server log, beside the failure and never on it', () => {
+    const cutOff = (message: Record<string, unknown>) => ({
+      choices: [{ message, finish_reason: 'length' }],
+      usage: { prompt_tokens: 100, completion_tokens: 4000, completion_tokens_details: { reasoning_tokens: 4000 } },
+    });
+
+    it('keeps the start and end of the reasoning and the start of the answer, outside the error and its diagnostics', async () => {
+      const reasoning = `START_MARKER ${'thinking '.repeat(600)} END_MARKER`;
+      const { client } = fakeOpenAi(cutOff({ content: null, reasoning }));
+      const error = await rejectionOf(new OpenAiCompatLlmClient(client).structuredCall({
+        ...req, malformedOutputPolicy: 'fail-closed-redacted' })) as StructuredCallFailure;
+      expect(error).toMatchObject({ reason: 'truncated' });
+      const sample = cutOffSampleOf(error)!;
+      expect(sample.reasoningChars).toBe(reasoning.length);
+      expect(sample.reasoningStart.startsWith('START_MARKER')).toBe(true);
+      expect(sample.reasoningStart).toHaveLength(CUT_OFF_SAMPLE_CHARS.reasoningStart);
+      expect(sample.reasoningEnd.endsWith('END_MARKER')).toBe(true);
+      expect(sample.reasoningEnd).toHaveLength(CUT_OFF_SAMPLE_CHARS.reasoningEnd);
+      expect(sample).toMatchObject({ answerChars: 0, answerStart: '' });
+      // Nothing that keeps or prints the failure carries the text.
+      const shown = inspect(error, { showHidden: true, depth: 10 });
+      expect(shown).not.toContain('START_MARKER');
+      expect(shown).not.toContain('END_MARKER');
+      expect(JSON.stringify(error.diagnostics)).not.toContain('MARKER');
+      expect(error.diagnostics?.responses[0]).toMatchObject({ finishReason: 'length', contentKind: 'null', reasoningTokens: 4000 });
+    });
+
+    it('reads reasoning_content when the provider names it so, and keeps a short reasoning whole', async () => {
+      const { client } = fakeOpenAi(cutOff({ content: '{"lines":[', reasoning_content: 'short thought' }));
+      const error = await rejectionOf(new OpenAiCompatLlmClient(client).structuredCall(req));
+      expect(cutOffSampleOf(error)).toEqual({ reasoningChars: 13, reasoningStart: 'short thought', reasoningEnd: '',
+        answerChars: 10, answerStart: '{"lines":[' });
+    });
+
+    it('keeps no sample for an answer that was not cut off', async () => {
+      const { client } = fakeOpenAi(completion({ content: '{"now":"n"}' }));
+      const result = await new OpenAiCompatLlmClient(client).structuredCall(req);
+      expect(cutOffSampleOf(result)).toBeUndefined();
+      const filtered = await rejectionOf(new OpenAiCompatLlmClient(fakeOpenAi(completion({ finish: 'content_filter' })).client)
+        .structuredCall(req));
+      expect(cutOffSampleOf(filtered)).toBeUndefined();
+    });
+
+    it('finds the sample through a failure that wraps it', async () => {
+      const { client } = fakeOpenAi(cutOff({ content: null, reasoning: 'loop' }));
+      const inner = await rejectionOf(new OpenAiCompatLlmClient(client).structuredCall(req));
+      expect(cutOffSampleOf(new Error('wrapped', { cause: inner }))?.reasoningStart).toBe('loop');
+    });
   });
 
   it('retries the SAME request exactly once on malformed JSON, then succeeds with summed usage', async () => {

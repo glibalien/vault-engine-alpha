@@ -1,8 +1,9 @@
 import { withRulesSection } from '../page-rules.js';
 import type { DossierKind, DossierLineOutput } from '../prompts/dossier.js';
 import type { Memory } from '../types.js';
-import type { DossierRef } from './evidence.js';
+import { titleKey, type DossierRef } from './evidence.js';
 import { isPastFact, pastFactEnd, pastFactStart } from './past.js';
+import type { DossierWebResult } from './web.js';
 
 /**
  * The dossier page as code writes it from the model's lines (#554). Each line becomes
@@ -11,6 +12,8 @@ import { isPastFact, pastFactEnd, pastFactStart } from './past.js';
  * meeting's day; a line citing only notes, the day the model read in one of them, when code finds
  * it there: `statedDay`) and the source from each cited memory's note ("from a chat" for a chat
  * memory) or each cited note. A line that cites nothing the build showed is dropped and counted.
+ * A line in the web section (#745) cites its pages as links, with the newest page's published day:
+ * `- text · published 2026-10-03 · [Northwind Traders](https://example.com/about)`.
  */
 
 export interface DossierPageInput {
@@ -34,16 +37,24 @@ export interface DossierPageInput {
   readonly day: (iso: string) => string;
   /** The build's local day: a day the model gives after it is not kept. */
   readonly today: string;
+  /** The web pages the build showed (#745), by ref, and the one section their lines go in. */
+  readonly web?: ReadonlyMap<string, DossierWebResult>;
+  readonly webSection?: string | null;
+  /** The notes the build knows (`titleKey`): a web line's link to any other title is written as text. */
+  readonly noteTitles?: ReadonlySet<string>;
 }
 
 /** Why code left a model's line out. */
-export type DossierDropReason = 'no_text' | 'unknown_section' | 'cites_nothing_shown' | 'past_outside_history';
+export type DossierDropReason = 'no_text' | 'unknown_section' | 'cites_nothing_shown' | 'past_outside_history'
+  | 'web_outside_its_section' | 'web_section_without_web';
 
 const DROP_WORDS: Record<DossierDropReason, (n: number) => string> = {
   no_text: n => `${n} had no text`,
   unknown_section: n => `${n} named a section the page doesn't have`,
   cites_nothing_shown: n => `${n} cited no memory or note it was shown`,
   past_outside_history: n => `${n} put a past fact outside History`,
+  web_outside_its_section: n => `${n} cited a web page outside its section`,
+  web_section_without_web: n => `${n} sat in the web section without citing a web page`,
 };
 
 /** "6 cited no memory or note it was shown, 3 named a section the page doesn't have". */
@@ -62,6 +73,8 @@ export interface DossierPage {
   readonly droppedExamples: ReadonlyArray<DossierLineOutput & { readonly reason: DossierDropReason }>;
   /** Kept lines that show no day: no memory, meeting or note gave one that code could confirm. */
   readonly undated: number;
+  /** Kept lines in the web section (#745). */
+  readonly webLines: number;
 }
 
 /** A link to a note by its exact title. Titles are file names, so this resolves as Obsidian reads it. */
@@ -76,6 +89,33 @@ function cleanText(text: string): string {
     .replace(/<!--|-->/g, '')
     .replace(/(?<!\\)\$/g, '\\$')
     .trim();
+}
+
+/** A web page as a Markdown link: its title (no brackets, `$` escaped, at most 80 characters), else
+ *  its host; the address with spaces, parentheses and angle brackets escaped so the link holds. */
+export function webLink(page: Pick<DossierWebResult, 'title' | 'url'>): string {
+  let href = page.url;
+  let site = page.url;
+  try { const url = new URL(page.url); href = url.href; site = url.hostname; } catch { /* kept as given */ }
+  href = href.replace(/[()<> ]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+  // No brackets or pipes (they end the link) and no angle brackets (an HTML comment would hide the rest).
+  const title = page.title.replace(/[[\]|<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = (title.length > 80 ? `${title.slice(0, 79).trimEnd()}…` : title) || site;
+  return `[${text.replace(/(?<!\\)\$/g, '\\$')}](${href})`;
+}
+
+/**
+ * A web line's links (#745), each kept only when it names a note the build knows (by title, or a
+ * path's file name); any other is written as its display text, else its target. A name a web page
+ * alone gives has no note, and a link to it made a missing note (the first eval on the production
+ * home model linked a chief executive's name, 2026-11-29).
+ */
+export function unlinkUnknown(text: string, known: ReadonlySet<string>): string {
+  return text.replace(/!?\[\[([^\]|#]*)(#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (whole, target: string, _anchor: string | undefined, display: string | undefined) => {
+    const name = target.replace(/^.*\//, '').replace(/\.md$/i, '');
+    if (name.trim() !== '' && known.has(titleKey(name))) return whole;
+    return (display ?? target).trim() || whole;
+  });
 }
 
 /** Where a memory came from, as its line shows it. */
@@ -176,7 +216,7 @@ function statedDay(line: DossierLineOutput, text: string, notes: readonly Dossie
 }
 
 /** What rendering one line needs. */
-export type DossierLineInput = Pick<DossierPageInput, 'kind' | 'sections' | 'memories' | 'refs' | 'sourceTitles' | 'day' | 'today'>;
+export type DossierLineInput = Pick<DossierPageInput, 'kind' | 'sections' | 'memories' | 'refs' | 'sourceTitles' | 'day' | 'today' | 'web' | 'webSection' | 'noteTitles'>;
 type LineInput = DossierLineInput;
 
 function renderLine(line: DossierLineOutput, input: LineInput): RenderedLine | DossierDropReason {
@@ -186,11 +226,24 @@ function renderLine(line: DossierLineOutput, input: LineInput): RenderedLine | D
   if (!section) return 'unknown_section';
   const memories = [...new Set(line.memory_ids)].flatMap(id => input.memories.get(id) ?? []);
   const notes = [...new Set(line.note_ids)].flatMap(ref => input.refs.get(ref) ?? []);
-  if (memories.length === 0 && notes.length === 0) return 'cites_nothing_shown';
+  const pages = [...new Set(line.web_ids ?? [])].flatMap(ref => input.web?.get(ref) ?? []);
+  if (memories.length === 0 && notes.length === 0 && pages.length === 0) return 'cites_nothing_shown';
   // A past fact (#717) is never written as present: only in History, and a line resting on past
   // facts alone shows the days it was true.
   const past = memories.filter(isPastFact);
   if (past.length > 0 && section.toLowerCase() !== 'history') return 'past_outside_history';
+  // Web pages (#745) only in their own section, and that section only from them (owner, 2026-11-29).
+  const webSection = input.webSection != null && section.toLowerCase() === input.webSection.toLowerCase();
+  if (pages.length > 0 && !webSection) return 'web_outside_its_section';
+  if (webSection && pages.length === 0) return 'web_section_without_web';
+  if (webSection) {
+    const published = pages.map(page => page.published).filter((date): date is string => date !== null && date <= input.today).sort().at(-1) ?? null;
+    const sources = [...new Set([...pages.map(webLink), ...memories.map(memory => memorySource(memory, input.sourceTitles)), ...notes.map(note => noteLink(note.title))])];
+    const markers = [...new Set(memories.map(memory => memory.id))].sort((a, b) => a - b).map(id => `<!-- memory:${id} -->`);
+    const said = input.noteTitles ? unlinkUnknown(text, input.noteTitles) : text;
+    const parts = [said, ...(published ? [`published ${published}`] : []), sources.join(', ')];
+    return { section, line: `- ${parts.join(' · ')}${markers.length > 0 ? ` ${markers.join(' ')}` : ''}`, sortDay: published };
+  }
   if (past.length > 0 && past.length === memories.length) {
     const last = past.reduce((a, b) => (pastFactEnd(b) ?? '') > (pastFactEnd(a) ?? '') ? b : a);
     const end = pastFactEnd(last);
@@ -273,6 +326,7 @@ export function renderDossierPage(input: DossierPageInput): DossierPage {
   if (!input.contactWithheld) {
     blocks.push(`## Last contact\n\n${input.lastContact ? lastContactLine(input.lastContact) : noContactLine(input.kind, input.contactSearched ?? null)}`);
   }
+  const webLines = input.webSection == null ? 0 : rendered.filter(line => line.section.toLowerCase() === input.webSection!.toLowerCase()).length;
   return { content: withRulesSection(blocks.join('\n\n'), input.rules), kept: rendered.length, dropped, droppedWhy, droppedExamples,
-    undated: rendered.filter(line => line.sortDay === null).length };
+    undated: rendered.filter(line => line.sortDay === null).length, webLines };
 }

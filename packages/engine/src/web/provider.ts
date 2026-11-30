@@ -11,12 +11,39 @@ export interface WebSearchResult {
 
 export interface WebSearchProvider {
   readonly name: string;
+  /**
+   * True for a provider whose empty answer is more likely a block or a changed page than a real
+   * "nothing found" (the keyless backups, #539): the chain then asks the next provider. Exa's empty
+   * answer is final, as it always was.
+   */
+  readonly emptyFallsThrough?: boolean;
   search(query: string, opts: { numResults: number; signal?: AbortSignal }): Promise<WebSearchResult[]>;
+}
+
+/** A provider passed over on the way to the one that answered, and why. */
+export interface PassedOverProvider {
+  provider: string;
+  reason: string;
+}
+
+export interface WebSearchResponse {
+  /** The provider whose results these are. */
+  provider: string;
+  results: WebSearchResult[];
+  /** Providers tried first that failed, came back empty or were resting after a block. */
+  passedOver: PassedOverProvider[];
+}
+
+/** What the web-search tool calls: the chain of providers (src/web/chain.ts). */
+export interface WebSearch {
+  /** Provider names in the order they are tried. */
+  readonly providers: readonly string[];
+  search(query: string, opts: { numResults: number }): Promise<WebSearchResponse>;
 }
 
 const EXA_ENDPOINT = 'https://api.exa.ai/search';
 const SEARCH_TIMEOUT_MS = 15_000;
-const SNIPPET_MAX_CHARS = 1500;
+export const SNIPPET_MAX_CHARS = 1500;
 
 export class ExaSearchProvider implements WebSearchProvider {
   readonly name = 'exa';

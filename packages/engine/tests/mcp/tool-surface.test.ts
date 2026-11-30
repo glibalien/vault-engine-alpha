@@ -13,7 +13,7 @@ function fullyConfiguredServer(surface?: ToolSurface): McpServer {
   return createServer(createTestDb(), {
     writeLock: stub, syncLogger: stub, vaultPath: '/nonexistent-vault', attachmentDir: '/nonexistent-vault/Attachments',
     extractorRegistry: stub, extractionCache: stub, embeddingIndexer: stub, embedder: stub,
-    memoryNoteProjection: stub, transcriptStore: stub, webSearchProvider: stub, usageRecorder: stub,
+    memoryNoteProjection: stub, transcriptStore: stub, webSearch: stub, usageRecorder: stub,
     settingsService: stub, settingsNoteDeps: stub, modelCatalog: stub,
     ...(surface ? { surface } : {}),
   });

@@ -53,6 +53,33 @@ it('starts once on confirm, follows the build and shows its result', async () =>
   expect(a.status).toHaveBeenCalledTimes(3);
 });
 
+it('says when another wiki\'s build would hold it up, then that it is queued behind it (#774)', async () => {
+  const a = api();
+  const busy = { queue: { running: true, depth: 1, current: 'Other Project' } };
+  a.status.mockResolvedValueOnce(status(busy));
+  a.status.mockResolvedValueOnce(status({ ...busy, in_progress: { since: 'now' } }));
+  a.status.mockResolvedValue(status({ ...busy, in_progress: { since: 'now' } }));
+  show(a);
+  fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
+  await screen.findByText(/Rebuilding/);
+  await tick();
+  await screen.findByText('Queued: it starts when “Other Project” finishes.');
+});
+
+it('says nothing about the lane when it is free or busy with this wiki', async () => {
+  const a = api({ status: vi.fn(async () => status({ queue: { running: true, depth: 1, current: 'Project' } })) });
+  show(a);
+  await screen.findByRole('button', { name: 'Rebuild wiki' });
+  expect(document.body.textContent).not.toContain('Curator is busy');
+});
+
+it('names the build ahead before the rebuild is confirmed (#774)', async () => {
+  const a = api({ status: vi.fn(async () => status({ queue: { running: true, depth: 1, current: 'Other Project' } })) });
+  show(a);
+  await screen.findByRole('button', { name: 'Rebuild wiki' });
+  expect(document.body.textContent).toContain('Curator is busy with “Other Project” now. This rebuild will start after it.');
+});
+
 it('finds a build already running when reopened, without checking or starting', async () => {
   const a = api();
   a.status.mockResolvedValueOnce(status({ in_progress: { since: 'now' } }));

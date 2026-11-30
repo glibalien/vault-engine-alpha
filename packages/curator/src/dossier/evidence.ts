@@ -13,6 +13,7 @@ import { renderPageRules } from '../page-rules.js';
 import { MEMORY_CHAR_CAP, OWNER_MEMORY_LIMIT, RULE_CATEGORY, memoryDay, memoryRole, withSourceLabels } from '../wiki-memories.js';
 import type { DossierKind } from '../prompts/dossier.js';
 import type { EngineNode, EvidenceMeeting, ExistingWiki, Memory, ProjectEvidence } from '../types.js';
+import type { DossierWebResult, DossierWebSearch } from './web.js';
 
 /**
  * What a dossier reads (#554): the person's or company's own note, the memories about it
@@ -108,9 +109,22 @@ export interface DossierEvidence {
   readonly contactSearched: number | null;
   readonly counts: { readonly notes: number; readonly meetings: number; readonly tasks: number; readonly people: number; readonly companies: number;
     /** Meetings and notes read in full. */
-    readonly bodies: number };
+    readonly bodies: number;
+    /** Web pages shown (#745). */
+    readonly web: number };
   readonly text: string;
   readonly collector: EvidenceCollector;
+  /** The build's web search (#745): null when it made none. */
+  readonly web: DossierWebSearch | null;
+  /** The web pages shown, by the ref a line cites ("w2"). */
+  readonly webRefs: ReadonlyMap<string, DossierWebResult>;
+  /** The notes the build knows by title (`titleKey`): a web line may link only these (#745). */
+  readonly noteTitles: ReadonlySet<string>;
+}
+
+/** A note title as the build compares them: NFC, trimmed, lower case. */
+export function titleKey(title: string): string {
+  return title.normalize('NFC').trim().toLowerCase();
 }
 
 function sameName(a: string, b: string): boolean {
@@ -280,12 +294,13 @@ export function memoryCountPhrase(memories: Pick<DossierMemories, 'rules' | 'fac
   return `${shownCount.toLocaleString('en-US')} of ${plural(memories.total, 'memory', 'memories')} (the ${DOSSIER_LIMITS.newest} newest, with the rules and preferences)`;
 }
 
-/** What a build read, for the page's header and Log: "3 memories, 4 notes and 1 meeting". */
+/** What a build read, for the page's header and Log: "3 memories, 4 notes, 1 meeting and 2 web pages". */
 export function sourcesPhrase(memories: Pick<DossierMemories, 'rules' | 'facts' | 'total' | 'omitted'> & { readonly past?: readonly Memory[] },
-  counts: { readonly notes: number; readonly meetings: number }): string {
+  counts: { readonly notes: number; readonly meetings: number; readonly web?: number }): string {
   const past = memories.past?.length ?? 0;
+  const web = counts.web ?? 0;
   const parts = [memoryCountPhrase(memories), ...(past > 0 ? [plural(past, 'past fact')] : []), ...(counts.notes > 0 ? [plural(counts.notes, 'note')] : []),
-    ...(counts.meetings > 0 ? [plural(counts.meetings, 'meeting')] : [])];
+    ...(counts.meetings > 0 ? [plural(counts.meetings, 'meeting')] : []), ...(web > 0 ? [plural(web, 'web page')] : [])];
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`;
 }
 
@@ -312,8 +327,10 @@ export function renderDossierEvidence(input: {
   readonly timeZone?: string;
   /** Meetings and notes read in full, newest first (`readDossierBodies`); null for one that could not be read. */
   readonly bodies?: ReadonlyMap<string, EngineNode | null>;
+  /** The build's web search (#745), shown last: public pages, each recorded as an outside source. */
+  readonly web?: DossierWebSearch | null;
 }): { text: string; collector: EvidenceCollector; refs: Map<string, DossierRef>; memories: DossierMemories;
-  counts: DossierEvidence['counts'] } {
+  counts: DossierEvidence['counts']; webRefs: Map<string, DossierWebResult>; noteTitles: Set<string> } {
   const { subject, evidence } = input;
   const observations = evidence.provenance_observations?.nodes ?? {};
   const collector = new EvidenceCollector(observations, [], {
@@ -508,11 +525,33 @@ export function renderDossierEvidence(input: {
     collector.record(lines, start, null, 'engine_projection', 'dossier-unlinked-people:v1');
     lines.push('');
   }
+  // Public pages (#745), last: no note or memory stands behind them, so each is recorded as an
+  // outside source (opaque) with the address it came from in its text.
+  const webRefs = new Map<string, DossierWebResult>();
+  const web = input.web?.results ?? [];
+  if (web.length > 0) {
+    const search = input.web!;
+    const left = search.leftOut > 0 ? `; ${plural(search.leftOut, 'other result')} did not name them and ${search.leftOut === 1 ? 'was' : 'were'} left out` : '';
+    lines.push(`## WEB RESULTS FOR "${search.query}" (public pages a web search found, not the vault${left}; cite each by its ref in web_ids)`, '');
+    for (const result of web) {
+      const start = lines.length;
+      lines.push(`### [${result.ref}] ${oneLine(result.title)}${result.published ? ` · published ${result.published}` : ''}`, result.url, '',
+        result.text || '(no text)', '');
+      collector.record(lines, start, null, 'source_material', 'dossier-web:v1', result.truncated,
+        result.truncated && result.originalChars !== null
+          ? Buffer.byteLength(lines.slice(start).join('\n')) - Buffer.byteLength(result.text) + result.originalChars : null);
+      webRefs.set(result.ref, result);
+    }
+  }
   const text = lines.join('\n').trim();
   collector.finish(lines, text);
-  return { text, collector, refs, memories,
+  // Every note the build knows by title: the subject, what it cites, the memories' notes, and the
+  // people and companies around it. A name a web page alone gives has no note (#745).
+  const noteTitles = new Set([subject.title, ...[...refs.values()].map(ref => ref.title), ...input.sourceTitles.values(),
+    ...(evidence.contacts?.people ?? []).map(person => person.title), ...(evidence.contacts?.companies ?? []).map(company => company.title)].map(titleKey));
+  return { text, collector, refs, memories, webRefs, noteTitles,
     counts: { notes: s.notes.length, meetings: s.recent.length + s.upcoming.length, tasks: s.tasks.length,
-      people: people.length, companies: s.companies.length, bodies: readCount } };
+      people: people.length, companies: s.companies.length, bodies: readCount, web: webRefs.size } };
 }
 
 /** Note titles by id from the evidence, for the source links of memory lines. */
@@ -615,9 +654,24 @@ export async function readDossierBodies(engine: Pick<CoreDeps['engine'], 'getNod
   return out;
 }
 
-/** Reads everything a dossier is built from, with provenance. Free: no model call. */
-export async function gatherDossierEvidence(deps: Pick<CoreDeps, 'engine' | 'config' | 'db'>, subject: DossierSubject,
-  generatedAt: Date): Promise<DossierEvidence> {
+/** What a dossier reads from the vault, before it is laid out: `assembleDossierEvidence` lays it
+ *  out with or without web pages, so a build can drop pages to fit the capture limits without
+ *  reading again (#745). */
+export interface DossierReads {
+  readonly subject: DossierSubject;
+  readonly evidence: ProjectEvidence & { readonly existing_wiki: ExistingWiki };
+  readonly memories: DossierMemories;
+  readonly owner: string | null;
+  readonly sourceTitles: Map<string, string>;
+  readonly bodies: ReadonlyMap<string, EngineNode | null>;
+  readonly contact: { lastContact: DossierEvidence['lastContact']; contactSearched: number | null };
+  readonly meetingReads: number;
+  readonly timeZone: string | undefined;
+}
+
+/** Reads everything a dossier is built from in the vault, with provenance. Free: no model call. */
+export async function readDossierEvidence(deps: Pick<CoreDeps, 'engine' | 'config' | 'db'>, subject: DossierSubject,
+  generatedAt: Date): Promise<DossierReads> {
   const { engine, config } = deps;
   const first = await engine.projectEvidence(subject.id, config.meetingReads, undefined, { includeProvenance: true });
   const evidence = await completeHomeEvidenceObservations(engine, first, subject.id, config.meetingReads, undefined,
@@ -642,14 +696,26 @@ export async function gatherDossierEvidence(deps: Pick<CoreDeps, 'engine' | 'con
   const owner = ownerName(vault.ownerNote);
   // `dossierBodyReads` (default 8, #720): after the first builds with 8 failed on production, a setting.
   const bodies = await readDossierBodies(engine, bodyReadOrder(evidence, subject.id), vault.wikiType, config.dossierBodyReads ?? DOSSIER_LIMITS.readBodies);
-  const rendered = renderDossierEvidence({ subject, evidence, memories, owner, sourceTitles, meetingReads: config.meetingReads,
-    timeZone: config.curatorTz, bodies });
+  const contact = await findLastContact(deps, subject, evidence, localDate(generatedAt, config.curatorTz));
+  return { subject, evidence, memories, owner, sourceTitles, bodies, contact, meetingReads: config.meetingReads, timeZone: config.curatorTz };
+}
+
+/** Lays out what was read as the request's evidence, with the web pages last when there are any. Pure. */
+export function assembleDossierEvidence(reads: DossierReads, web: DossierWebSearch | null = null): DossierEvidence {
+  const { subject, evidence } = reads;
+  const rendered = renderDossierEvidence({ subject, evidence, memories: reads.memories, owner: reads.owner, sourceTitles: reads.sourceTitles,
+    meetingReads: reads.meetingReads, ...(reads.timeZone === undefined ? {} : { timeZone: reads.timeZone }), bodies: reads.bodies, web });
   const memoryById = new Map<number, Memory>();
   for (const memory of [...rendered.memories.owner, ...rendered.memories.rules, ...rendered.memories.facts, ...rendered.memories.past]) memoryById.set(memory.id, memory);
   // A live replacement can be cited too: it is what is true now.
   for (const memory of rendered.memories.replacedBy.values()) if (!memory.expired_at && !memoryById.has(memory.id)) memoryById.set(memory.id, memory);
-  const contact = await findLastContact(deps, subject, evidence, localDate(generatedAt, config.curatorTz));
-  return { subject, evidence, memories: rendered.memories, memoryById, refs: rendered.refs, sourceTitles,
-    lastContact: contact.lastContact, contactSearched: contact.contactSearched,
-    counts: rendered.counts, text: rendered.text, collector: rendered.collector };
+  return { subject, evidence, memories: rendered.memories, memoryById, refs: rendered.refs, sourceTitles: reads.sourceTitles,
+    lastContact: reads.contact.lastContact, contactSearched: reads.contact.contactSearched,
+    counts: rendered.counts, text: rendered.text, collector: rendered.collector, web, webRefs: rendered.webRefs, noteTitles: rendered.noteTitles };
+}
+
+/** Reads everything a dossier is built from, with provenance, and lays it out. Free: no model call. */
+export async function gatherDossierEvidence(deps: Pick<CoreDeps, 'engine' | 'config' | 'db'>, subject: DossierSubject,
+  generatedAt: Date, web: DossierWebSearch | null = null): Promise<DossierEvidence> {
+  return assembleDossierEvidence(await readDossierEvidence(deps, subject, generatedAt), web);
 }

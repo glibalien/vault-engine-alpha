@@ -6,6 +6,7 @@ import {
   CANONICAL_WEB_PROBE_SNAPSHOT_CHAR_CAP,
   TOPIC_VAULT_SOURCE_EVIDENCE_VERSION,
   TOPIC_VAULT_SOURCE_TITLE_CHAR_CAP,
+  LEGACY_WEB_PROVIDER,
   type CanonicalWebProbe,
 } from '../topic-refresh-evidence.js';
 
@@ -38,9 +39,12 @@ export interface TopicRefreshStateRow {
   source_committed_at: string | null;
   committed_web_hash: string | null;
   committed_web_snapshot_json: string | null;
+  /** The provider behind the committed baseline (#539); null for one recorded before, which was Exa. */
+  committed_web_provider: string | null;
   web_committed_at: string | null;
   last_probe_hash: string | null;
   last_probe_snapshot_json: string | null;
+  last_probe_provider: string | null;
   last_probe_verdict: 'material' | 'immaterial' | 'uncertain' | null;
   last_probe_reason_code: TopicWebMaterialityAssessment['reasonCode'] | null;
   last_probe_changed_urls_json: string | null;
@@ -114,6 +118,23 @@ export function createTopicRefreshTables(db: Database.Database): void {
   `);
 }
 
+/**
+ * Curator migration 42 (#539): which search service a baseline and the last probe came from, so
+ * a probe is compared only with a baseline from the same provider. Rows from before stay NULL,
+ * read as Exa: web-search had no other provider then.
+ */
+export function addTopicWebProviders(db: Database.Database): void {
+  db.exec(`
+    ALTER TABLE topic_refresh_state ADD COLUMN committed_web_provider TEXT;
+    ALTER TABLE topic_refresh_state ADD COLUMN last_probe_provider TEXT;
+  `);
+}
+
+/** A stored provider, or the one every row from before #539 came from. */
+export function storedWebProvider(value: string | null | undefined): string {
+  return value == null || value === '' ? LEGACY_WEB_PROVIDER : value;
+}
+
 export function explicitTopicRefreshSources(
   db: Database.Database,
   rootTitle: string,
@@ -184,8 +205,8 @@ export function topicRefreshState(
 ): TopicRefreshStateRow | undefined {
   return db.prepare(`
     SELECT root_title, pending_source_change, pending_baseline_retry, source_committed_at,
-      committed_web_hash, committed_web_snapshot_json, web_committed_at,
-      last_probe_hash, last_probe_snapshot_json, last_probe_verdict,
+      committed_web_hash, committed_web_snapshot_json, committed_web_provider, web_committed_at,
+      last_probe_hash, last_probe_snapshot_json, last_probe_provider, last_probe_verdict,
       last_probe_reason_code, last_probe_changed_urls_json, last_probe_assessed_at
     FROM topic_refresh_state WHERE root_title = ?
   `).get(rootTitle) as TopicRefreshStateRow | undefined;
@@ -233,6 +254,7 @@ export function storeTopicProbeCache(
       UPDATE topic_refresh_state SET
         last_probe_hash = ?,
         last_probe_snapshot_json = ?,
+        last_probe_provider = ?,
         last_probe_verdict = ?,
         last_probe_reason_code = ?,
         last_probe_changed_urls_json = ?,
@@ -241,6 +263,7 @@ export function storeTopicProbeCache(
     `).run(
       currentProbe.hash,
       currentProbe.snapshotJson,
+      currentProbe.provider,
       assessment.verdict,
       assessment.reasonCode,
       changedUrlsJson,
@@ -330,9 +353,11 @@ export function commitTopicRefreshBaseline(
           source_committed_at = ?,
           committed_web_hash = ?,
           committed_web_snapshot_json = ?,
+          committed_web_provider = ?,
           web_committed_at = ?,
           last_probe_hash = NULL,
           last_probe_snapshot_json = NULL,
+          last_probe_provider = NULL,
           last_probe_verdict = NULL,
           last_probe_reason_code = NULL,
           last_probe_changed_urls_json = NULL,
@@ -342,6 +367,7 @@ export function commitTopicRefreshBaseline(
         input.sourceCommittedAt,
         webProbe.hash,
         webProbe.snapshotJson,
+        webProbe.provider,
         input.webCommittedAt,
         input.rootTitle,
       );
@@ -490,7 +516,8 @@ function validateProbe(value: CanonicalWebProbe | undefined, label: string): Can
     throw new Error(`${label} snapshot must be valid JSON`);
   }
   if (!isCanonicalSnapshot(parsed)) throw new Error(`${label} snapshot has an invalid fixed shape`);
-  const rebuilt = buildCanonicalWebProbe(parsed.results);
+  if (typeof value.provider !== 'string' || !value.provider.trim()) throw new Error(`${label} names no provider`);
+  const rebuilt = buildCanonicalWebProbe(parsed.results, value.provider);
   if (!rebuilt.ok
     || rebuilt.probe.snapshotJson !== value.snapshotJson
     || rebuilt.probe.hash !== value.hash

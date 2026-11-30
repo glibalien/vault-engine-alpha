@@ -7,7 +7,7 @@ import type { ExtractionCache } from '../extraction/cache.js';
 import type { EmbeddingIndexer } from '../search/indexer.js';
 import type { Embedder } from '../search/embedder.js';
 import type { TranscriptStore } from '../extraction/transcript-store.js';
-import type { WebSearchProvider } from '../web/provider.js';
+import type { WebSearch } from '../web/provider.js';
 import type { KnownWebAddresses } from '../web/known-addresses.js';
 import type { UsageRecorder } from '../usage/recorder.js';
 import type { MemoryConsolidator } from './tools/memory-consolidation.js';
@@ -39,7 +39,7 @@ export interface ServerContext {
   memoryNoteIngest?: MemoryNoteIngest;
   memoryNoteReceipts?: MemoryNoteReceipts;
   memoryNoteProjection?: MemoryNoteProjection;
-  webSearchProvider?: WebSearchProvider;
+  webSearch?: WebSearch;
   /** Addresses web-search returned to each signed-in client; shared by every session. */
   knownWebAddresses?: KnownWebAddresses;
   usageRecorder?: UsageRecorder;
@@ -66,7 +66,7 @@ export function createServer(db: Database.Database, ctx?: {
   memoryNoteReceipts?: MemoryNoteReceipts;
   memoryNoteProjection?: MemoryNoteProjection;
   transcriptStore?: TranscriptStore;
-  webSearchProvider?: WebSearchProvider;
+  webSearch?: WebSearch;
   /** Addresses web-search returned to each signed-in client; shared by every session. */
   knownWebAddresses?: KnownWebAddresses;
   usageRecorder?: UsageRecorder;

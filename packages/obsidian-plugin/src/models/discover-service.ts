@@ -6,12 +6,15 @@ import type { CallFn } from '../engine/types.js';
 import type { ModelProvider } from '@vault/settings-registry';
 import { toggleArgs, type CatalogEntry, type DiscoveredModelRow } from './discover-format.js';
 import type { ModelPricingInput } from './price-modal.js';
+import type { RefreshReport } from './refresh-format.js';
 
 export type DiscoverResult =
   | { ok: true; rows: DiscoveredModelRow[] }
   | { ok: false; message: string };
 export type AddResult = { ok: true; title: string } | { ok: false; message: string };
 export type ToggleResult = { ok: true } | { ok: false; message: string };
+export type RefreshResult = { ok: true; report: RefreshReport } | { ok: false; message: string };
+export type UndoResult = { ok: true; undone: number; conflicts: number } | { ok: false; message: string };
 
 /** The engine-call seam the models modal drives — injectable so the modal is
  *  testable without a live engine (mirrors search's `Searcher`). Backed by a
@@ -22,6 +25,10 @@ export interface ModelService {
   /** `pricing` (USD per million tokens) sets the price of a model with no list price. */
   add(provider: ModelProvider, model: string, pricing?: ModelPricingInput): Promise<AddResult>;
   toggle(title: string, currentEnabled: boolean): Promise<ToggleResult>;
+  /** Engine `refresh-model-pricing` over every enabled catalog model (#755). */
+  refreshPrices(opts: { dryRun: boolean; overwriteManual: boolean }): Promise<RefreshResult>;
+  /** Engine `undo-operations` for one operation, committed (not previewed). */
+  undo(operationId: string): Promise<UndoResult>;
   catalog(): Promise<CatalogEntry[]>;
   close(): Promise<void>;
 }
@@ -90,6 +97,28 @@ export function makeModelService(settings: ServiceSettings, connect: ConnectFn =
         const updEnv = unwrapEnvelope<unknown>(updRes);
         if (!updEnv.ok) return { ok: false, message: updEnv.error?.message ?? 'update-node failed' };
         return { ok: true };
+      } catch (e) {
+        return { ok: false, message: errMsg(e) };
+      }
+    },
+
+    async refreshPrices({ dryRun, overwriteManual }) {
+      try {
+        const res = await call({ name: 'refresh-model-pricing', arguments: { dry_run: dryRun, overwrite_manual: overwriteManual } });
+        const env = unwrapEnvelope<RefreshReport>(res);
+        if (!env.ok || !env.data) return { ok: false, message: env.error?.message ?? 'refresh-model-pricing failed' };
+        return { ok: true, report: env.data };
+      } catch (e) {
+        return { ok: false, message: errMsg(e) };
+      }
+    },
+
+    async undo(operationId) {
+      try {
+        const res = await call({ name: 'undo-operations', arguments: { operation_ids: [operationId], dry_run: false } });
+        const env = unwrapEnvelope<{ total_undone: number; total_conflicts: number }>(res);
+        if (!env.ok || !env.data) return { ok: false, message: env.error?.message ?? 'undo-operations failed' };
+        return { ok: true, undone: env.data.total_undone, conflicts: env.data.total_conflicts };
       } catch (e) {
         return { ok: false, message: errMsg(e) };
       }

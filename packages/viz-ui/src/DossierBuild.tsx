@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DossierPreview, WikiRebuildStatus } from '@vault/query-core';
-import { useDossierBuild, type DossierBuildEnd, type DossierBuildPhase, type DossierBuildProps } from './use-dossier-build.js';
+import { costWith, useDossierBuild, type DossierBuildEnd, type DossierBuildPhase, type DossierBuildProps } from './use-dossier-build.js';
 import { Icon } from './icon.js';
 import { aheadInLane, usd, waitingInLane } from './wiki-build-text.js';
 
@@ -83,6 +83,16 @@ function nightlyHint(p: DossierPreview, nightly: boolean, subject: string): stri
     : 'It is rebuilt only when you ask. The wiki panel shows when it has fallen behind.';
 }
 
+/** What the web box does, said next to it (#745). */
+function webHint(p: DossierPreview, web: boolean, subject: string): string {
+  const w = p.web!;
+  if (!w.can_search) return `${w.why_not ?? 'This note can\'t be searched for.'} It is built from the vault alone.`;
+  const search = `One web search for “${w.query ?? subject}”; only pages that name them are kept, in a section of their own, “From the web”, each line linking its page. The search sends that to the search provider.`;
+  if (web && !w.on) return `Saved on ${subject} as dossier_web: true when the build starts, so later builds search too. ${search}`;
+  if (!web && w.on) return `Taken off ${subject} when the build starts: it is then built from the vault alone.`;
+  return web ? search : 'It is built from the vault alone.';
+}
+
 /**
  * "Build dossier" (#715): build-dossier's free check, the paid build on confirm, then its status and the
  * page to open. The wiki panel and the Build dossier command show it in a dialog, as the page and wiki
@@ -94,8 +104,10 @@ export function DossierBuild(props: DossierBuildProps) {
   useEffect(() => { heading.current?.focus(); }, []);
   const { phase, title, preview, status, ended, blocked, error } = state;
   const [nightly, setNightly] = useState<boolean | null>(null);
-  // The box starts at the note's own mode, once the check has read it.
+  const [web, setWeb] = useState<boolean | null>(null);
+  // The boxes start at the note's own settings, once the check has read them.
   useEffect(() => { if (preview) setNightly(n => n ?? preview.rebuild === 'on-change'); }, [preview]);
+  useEffect(() => { if (preview?.web) setWeb(w => w ?? preview.web!.on); }, [preview]);
   const rebuild = preview?.action === 'rebuild';
   const page = preview?.page_title ?? `${title} Dossier`;
   const written = phase === 'finished' && ((ended?.kind === 'run' && ended.run?.outcome === 'written')
@@ -106,6 +118,9 @@ export function DossierBuild(props: DossierBuildProps) {
   const left = offer?.remaining_usd ?? null;
   const share = cap && left !== null ? Math.max(0, Math.min(100, Math.round((left / cap) * 100))) : null;
   const on = nightly ?? preview?.rebuild === 'on-change';
+  // A subject that can't be searched for is never searched, whatever its note says.
+  const searching = (web ?? preview?.web?.on ?? false) && preview?.web?.can_search === true;
+  const priced = offer ? costWith(offer, offer.web ? searching : undefined) : null;
   const waiting = phase === 'running' && waitingInLane(status, page);
   return <section className="vp-dialog" aria-label={rebuild ? 'Rebuild the dossier' : 'Build a dossier'}>
     <h2 ref={heading} tabIndex={-1}>{headingOf(phase, rebuild, page, title, waiting, written, ended)}</h2>
@@ -138,10 +153,10 @@ export function DossierBuild(props: DossierBuildProps) {
       <p className="vp-hint">{readsLine(offer)}</p>
       <div className="vp-cost">
         <dl>
-          <dt>Cost</dt><dd>{offer.calls > 1 ? `${offer.calls} paid model calls` : '1 paid model call'}</dd>
-          {offer.estimated_usd !== null && <>
+          <dt>Cost</dt><dd>{offer.calls > 1 ? `${offer.calls} paid model calls` : '1 paid model call'}{searching ? ', after one web search' : ''}</dd>
+          {priced!.estimated_usd !== null && <>
             <dt>Estimate</dt>
-            <dd>about {usd(offer.estimated_usd)}{offer.worst_case_usd !== null ? `, at most ${usd(offer.worst_case_usd)}` : ''}</dd>
+            <dd>about {usd(priced!.estimated_usd)}{priced!.worst_case_usd !== null ? `, at most ${usd(priced!.worst_case_usd)}` : ''}</dd>
           </>}
           <dt>Model</dt><dd><code>{offer.model}</code></dd>
           {cap !== null && left !== null && <><dt>Today’s Curator budget</dt><dd>{usd(left)} of {usd(cap)} left</dd></>}
@@ -159,12 +174,19 @@ export function DossierBuild(props: DossierBuildProps) {
           The page, then a check of its lines against {title}’s {plural(offer.reads.rules, 'rule')} on what may be said.
         </p>}
       </div>
-      {!offer.fits && <p role="alert">{offer.refusal ?? 'It doesn\'t fit what is left of today\'s Curator budget.'}</p>}
+      {!priced!.fits && <p role="alert">{priced!.refusal ?? 'It doesn\'t fit what is left of today\'s Curator budget.'}</p>}
       <label className="vp-check">
         <input type="checkbox" checked={on} disabled={phase !== 'ready'} onChange={e => setNightly(e.target.checked)} />
         Rebuild it nightly when it falls behind
       </label>
       <p className="vp-hint">{nightlyHint(offer, on, title)}</p>
+      {offer.web && <>
+        <label className="vp-check">
+          <input type="checkbox" checked={searching} disabled={phase !== 'ready' || !offer.web.can_search} onChange={e => setWeb(e.target.checked)} />
+          Also search the web
+        </label>
+        <p className="vp-hint">{webHint(offer, searching, title)}</p>
+      </>}
       <p className="vp-free"><Icon name="b-circle-check" />This check was free. Nothing has been spent yet.</p>
     </>}
     {phase === 'starting' && <p role="status">Starting…</p>}
@@ -174,8 +196,8 @@ export function DossierBuild(props: DossierBuildProps) {
     <div className="vp-dialog-buttons">
       {(phase === 'unconfirmed' || (phase === 'running' && error)) && <button onClick={() => void state.retryStatus()}>Check status now</button>}
       <button onClick={props.onClose}>{offer ? 'Cancel' : 'Close'}</button>
-      {offer && <button className="mod-cta" disabled={phase !== 'ready' || !offer.fits} title="Uses Curator's budget"
-        onClick={() => void state.confirm(on)}>
+      {offer && <button className="mod-cta" disabled={phase !== 'ready' || !priced!.fits} title="Uses Curator's budget"
+        onClick={() => void state.confirm(on, offer.web?.can_search ? searching : undefined)}>
         <Icon name="b-coins" />{rebuild ? 'Rebuild dossier' : 'Build dossier'}
       </button>}
       {written && props.onOpenPage && <button className="mod-cta" onClick={() => props.onOpenPage!(page)}>Open the dossier</button>}

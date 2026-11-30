@@ -187,6 +187,7 @@ export function formatTopicRefreshResult(result: CurateResult): string | null {
   if (warnings.includes('assessment_cap_exhausted')) return 'web assessment cap exhausted';
   if (warnings.includes('web_probe_unavailable')) return 'web probe unavailable';
   if (warnings.includes('web_probe_overflow')) return 'web probe overflow';
+  if (warnings.includes('web_probe_other_provider')) return 'web probe from another search provider than the baseline; not compared';
   if (warnings.includes('assessment_failed')) return 'web assessment unavailable';
   if (warnings.includes('source_baseline_not_ready')) return 'source baseline not ready';
   if (warnings.includes('web_baseline_not_ready')) return 'web baseline not ready';

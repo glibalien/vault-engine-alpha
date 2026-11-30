@@ -20,11 +20,12 @@ import {
   type TopicRefreshSourceRow,
 } from '../db/topic-refresh.js';
 import type { TopicWebMaterialityAssessment } from '../topic-refresh-assessment.js';
+import { curatorFallbacks, engineFallbacks, mergeFallbacks, STATUS_GROUPS_LIMIT } from '../fallbacks.js';
 
 /** Raw zod shape for registerTool. */
 export const curatorStatusInput = {
   limit: z.number().int().positive().max(200).default(20).describe('How many recent runs to return'),
-  window_hours: z.number().int().positive().max(8760).default(168).describe('Aggregate tokens/cost over the last N hours'),
+  window_hours: z.number().int().positive().max(8760).default(168).describe('Aggregate tokens/cost, and list fallbacks, over the last N hours'),
   topology_run_id: z.number().int().positive().optional()
     .describe('Also return this run\'s topology as run_topology. recent_runs leaves topology out because it is large; has_topology says which runs have one.'),
   project: z.string().min(1).optional()
@@ -54,6 +55,24 @@ async function dailyBudgetStatus(deps: CoreDeps): Promise<Record<string, number 
   } catch {
     return { cap_usd: capUsd, spent_usd: null, remaining_usd: null, unavailable: true };
   }
+}
+
+/** The silent fallbacks in the window (#757), the Curator's and the Engine's, those needing
+ *  attention first. `engine` says whether the Engine's record was read. */
+async function fallbacksStatus(deps: CoreDeps, db: import('better-sqlite3').Database, since: string, now: Date, windowHours: number) {
+  const range = { since, until: now.toISOString() };
+  const engine = await engineFallbacks(deps.engine, range);
+  const local = curatorFallbacks(db, range, STATUS_GROUPS_LIMIT);
+  const groups = mergeFallbacks(local.groups, engine.groups);
+  return {
+    window_hours: windowHours,
+    needs_attention: groups.filter((group) => group.attention).length,
+    groups,
+    // Groups past each record's cap (the least frequent, never one needing attention before others).
+    omitted_groups: local.omitted + engine.omitted,
+    engine: engine.read,
+    ...(engine.error === undefined ? {} : { engine_error: engine.error }),
+  };
 }
 
 /** The wiki-stage providers' own key limits (#342): limit, what remains, reset, any stop. Best-effort. */
@@ -134,6 +153,7 @@ export function makeCuratorStatusHandler(deps: CoreDeps, startedAt: Date): ToolH
       queue: queue.state,
       projects,
       aggregate: { window_hours: args.window_hours, ...aggregateUsage(db, sinceTs) },
+      fallbacks: await fallbacksStatus(deps, db, sinceTs, now, args.window_hours),
       requests: requestCounts(db),
       control: {
         paused: pausedWikis(db).map(r => ({ project: r.project_title, paused_at: r.paused_at, paused_by: r.paused_by })),

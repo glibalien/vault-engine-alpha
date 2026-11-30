@@ -84,7 +84,7 @@ export { HomeRefresh } from './HomeRefresh.js';
 export { WikiRebuild } from './WikiRebuild.js';
 export { WikiSection, useWikiStatus, wikiState, type WikiSectionProps, type WikiLive } from './WikiSection.js';
 export type { PageWiki, WikiHomeStatus, PageDossier, DossierKind, NoteKind, DossierRebuild } from './use-provenance-inspector.js';
-export { DossierSection, useDossierStatus, useDossierNews, dossierState, dossierPageTitle, DOSSIER_POLL_MS, type DossierSectionProps, type DossierLive, type DossierNews, type DossierChanges } from './DossierSection.js';
+export { DossierSection, useDossierStatus, useDossierNews, dossierState, dossierPageState, dossierPageTitle, DOSSIER_POLL_MS, type DossierSectionProps, type DossierLive, type DossierNews, type DossierChanges } from './DossierSection.js';
 export type { WikiRebuildProps } from './use-wiki-rebuild.js';
 export { WikiCreate } from './WikiCreate.js';
 export type { WikiCreateProps } from './use-wiki-create.js';

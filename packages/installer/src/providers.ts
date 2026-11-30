@@ -118,7 +118,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     id: 'exa',
     label: 'Exa',
     envVar: 'EXA_API_KEY',
-    unlocks: 'Extra: lets your AI assistants search the web',
+    unlocks: 'Extra: better web search (web search works without a key)',
     keyPage: 'https://dashboard.exa.ai/api-keys',
     engineEnv: 'EXA_API_KEY',
     curatorEnv: null,

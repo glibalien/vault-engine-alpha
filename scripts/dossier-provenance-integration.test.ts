@@ -29,6 +29,7 @@ import { Engine } from '../packages/curator/src/engine.js';
 import { OpenAiCompatLlmClient } from '../packages/curator/src/llm/openai-compat.js';
 import { runMigrations } from '../packages/curator/src/db/migrate.js';
 import { startDossier } from '../packages/curator/src/dossier/build.js';
+import { fieldValue } from '../packages/curator/src/evidence.js';
 import { checkDossiers, runDossierRebuilds } from '../packages/curator/src/dossier/freshness.js';
 import { CurationQueue } from '../packages/curator/src/queue.js';
 import { curatorServerFactory } from '../packages/curator/src/server-bootstrap.js';
@@ -99,6 +100,8 @@ async function fixture() {
       { section: 'Preferences', text: 'Prefers short agendas.', memory_ids: [prefers] },
       { section: 'History', text: 'Met [[Lee Okafor]] and you at the kickoff.', note_ids: meetingRef ? [meetingRef] : [] },
       { section: 'Who', text: 'An invented line.', memory_ids: [999_999] },
+      // A web page the build showed (#745), cited in its own section.
+      ...(lastEvidence.includes('### [w1]') ? [{ section: 'From the web', text: 'Head of Sales at Northwind since 2025.', web_ids: ['w1'] }] : []),
     ] };
     return { choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10 } };
   } } } } as unknown as OpenAI, { provider: 'openrouter', fireworksExtensions: false });
@@ -151,6 +154,10 @@ test('real MCP: a dossier for a person is a captured home whose inputs are its m
     assert.match(glance, new RegExp(`^- Prefers short agendas\\. · since \\d{4}-\\d{2}-\\d{2} · from a chat <!-- memory:${f.ids.prefers} -->$`, 'm'));
     assert.match(glance, /^- Met \[\[Lee Okafor\]\] and you at the kickoff\. · 2026-03-04 · \[\[Kickoff call\]\]$/m);
     assert.doesNotMatch(glance, /invented/);
+    // The placeholder written before the build (#762) is the page the build wrote over, and current now.
+    assert.doesNotMatch(glance, /Curator is building this dossier/);
+    assert.equal(await f.engine.readNodeField(built.node_id, 'wiki_status'), 'current');
+    assert.deepEqual(f.curatorDb.prepare('SELECT COUNT(*) AS n FROM dossier_placeholders').get(), { n: 0 });
     assert.match(glance, /## Last contact\n\n- \[\[Kickoff call\]\] · 2026-03-04/);
     assert.match(glance, new RegExp(`## Rules on what to say\\n\\n- Never share Northwind pricing with Dana Whitfield\\. <!-- memory:${f.ids.rule} -->`));
     assert.match(extractManagedSection(home.body!, 'Log', 100_000)!, /Dossier built from 3 memories and 1 meeting: 3 lines; 1 left out/);
@@ -192,14 +199,13 @@ test('real MCP: a dossier shows behind when its subject gains a memory, and the 
     const built = await f.call('build-dossier', { node_id: f.dana.node_id, dry_run: false, rebuild: 'on-change' });
     assert.equal(built.status, 'written', JSON.stringify(built));
     // The mode is the note's own field, set through the Engine like any field.
-    const note = await f.engine.getNode(f.dana.node_id);
-    assert.equal(Engine.unwrapFieldValue(note.fields?.['dossier']), 'on-change');
-    const status = async () => Engine.unwrapFieldValue((await f.engine.getNode(built.node_id)).fields?.['wiki_status']);
-    assert.deepEqual(await checkDossiers({ engine: f.engine, db: f.curatorDb }, line => lines.push(line)), { checked: 1, behind: 0 });
+    assert.equal(await f.engine.readNodeField(f.dana.node_id, 'dossier'), 'on-change');
+    const status = () => f.engine.readNodeField(built.node_id, 'wiki_status');
+    assert.deepEqual(await checkDossiers({ engine: f.engine, db: f.curatorDb }, line => lines.push(line)), { checked: 1, behind: 0, placeholdersFailed: 0 });
     assert.equal(await status(), 'current');
 
     await f.remember('Dana Whitfield moved to the Rotterdam office.', {});
-    assert.deepEqual(await checkDossiers({ engine: f.engine, db: f.curatorDb }, line => lines.push(line)), { checked: 1, behind: 1 });
+    assert.deepEqual(await checkDossiers({ engine: f.engine, db: f.curatorDb }, line => lines.push(line)), { checked: 1, behind: 1, placeholdersFailed: 0 });
     assert.equal(await status(), 'behind');
     assert.match(lines.join('\n'), /"Dana Whitfield Dossier" is behind: 1 memory it would show now is new to it/);
 
@@ -208,7 +214,50 @@ test('real MCP: a dossier shows behind when its subject gains a memory, and the 
       (deps, nodeId, stillWanted) => startDossier(deps, { node_id: nodeId }, { wait: true, stillWanted }));
     assert.deepEqual(rebuilt, { considered: 1, rebuilt: 1, skipped: 0, failed: 0, leftForLater: 0, stoppedBy: null });
     assert.equal(await status(), 'current');
-    assert.deepEqual(await checkDossiers({ engine: f.engine, db: f.curatorDb }, line => lines.push(line)), { checked: 1, behind: 0 });
+    assert.deepEqual(await checkDossiers({ engine: f.engine, db: f.curatorDb }, line => lines.push(line)), { checked: 1, behind: 0, placeholdersFailed: 0 });
+  } finally { await f.close(); }
+});
+
+test('real MCP: a dossier built with web search records each page it kept as an outside source, and stays current (#745)', async () => {
+  const f = await fixture();
+  try {
+    f.deps.config.webSearchResults = 5; f.deps.config.webFetchTop = 3; f.deps.config.webFetchCharCap = 4000;
+    const searches: string[] = [];
+    // The fixture's Engine has no web-search tool: the Curator's client methods stand in for it.
+    f.engine.webSearch = async (query: string) => {
+      searches.push(query);
+      return { provider: 'bing', results: [{ title: 'Dana Whitfield — Northwind', url: 'https://example.com/dana', snippet: 'Profile.', published: '2026-09-14T00:00:00.000Z' },
+        { title: 'Dana Whitfield, painter', url: 'https://example.org/art', snippet: 'Watercolours from Lisbon.' }] };
+    };
+    f.engine.fetchUrl = async (url: string) => ({ url, content: url.endsWith('/dana') ? 'Dana Whitfield is Head of Sales at Northwind since 2025.' : '' });
+    const preview = await f.call('build-dossier', { node_id: f.dana.node_id, web: true });
+    assert.equal(preview.ok, true, JSON.stringify(preview));
+    assert.equal(preview.web.searches, true);
+    assert.equal(preview.web.query, 'Dana Whitfield Northwind');
+    assert.deepEqual(searches, []); // a dry run searches nothing
+
+    const built = await f.call('build-dossier', { node_id: f.dana.node_id, dry_run: false, web: true });
+    assert.equal(built.status, 'written', JSON.stringify(built));
+    assert.equal(built.web_lines, 1);
+    assert.deepEqual(searches, ['Dana Whitfield Northwind']);
+    assert.equal(fieldValue((await f.engine.getNode(f.dana.node_id)).fields?.['dossier_web']), true);
+    const glance = extractManagedSection((await f.engine.getNode(built.node_id)).body!, 'At a glance', 100_000)!;
+    assert.match(glance, /## From the web\n\n- Head of Sales at Northwind since 2025\. · published 2026-09-14 · \[Dana Whitfield — Northwind\]\(https:\/\/example\.com\/dana\)/);
+    assert.doesNotMatch(f.evidence(), /Watercolours/);
+
+    const output = await f.engine.inspectProvenance({ select: 'output', output_revision_id: built.output_revision_id, limit: 100, include_comparisons: true });
+    assert.equal(output.select, 'output'); if (output.select !== 'output') throw Error('output');
+    const web = output.inputs.filter(input => input.selection === 'dossier-web:v1');
+    assert.equal(web.length, 1, JSON.stringify(output.inputs.map(input => [input.source?.kind ?? null, input.role, input.selection, input.origin])));
+    assert.equal(web[0]!.role, 'source_material');
+    assert.equal(web[0]!.origin, 'opaque');
+    // An outside page is no note or memory: the behind check never counts it as changed.
+    assert.deepEqual(await checkDossiers({ engine: f.engine, db: f.curatorDb }, () => {}), { checked: 1, behind: 0, placeholdersFailed: 0 });
+
+    // A later build asked nothing about the web reads the note's field and searches again.
+    const again = await f.call('build-dossier', { node_id: f.dana.node_id, dry_run: false });
+    assert.equal(again.status, 'written', JSON.stringify(again));
+    assert.equal(searches.length, 2);
   } finally { await f.close(); }
 });
 
@@ -223,8 +272,8 @@ test('real MCP: remove-dossier deletes the page as one undo operation, and undo 
     assert.ok(await f.engine.getNode(built.node_id), 'a dry run deletes nothing');
     const removed = await f.call('remove-dossier', { node_id: built.node_id, dry_run: false });
     assert.equal(removed.ok, true, JSON.stringify(removed));
-    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM nodes WHERE id = ?').get(built.node_id).n, 0);
-    assert.equal(f.curatorDb.prepare('SELECT COUNT(*) AS n FROM dossiers').get().n, 0);
+    assert.deepEqual(f.db.prepare('SELECT COUNT(*) AS n FROM nodes WHERE id = ?').get(built.node_id), { n: 0 });
+    assert.deepEqual(f.curatorDb.prepare('SELECT COUNT(*) AS n FROM dossiers').get(), { n: 0 });
     await f.engine.undoOperations(removed.undo.arguments.operation_ids, false);
     const back = await f.engine.getNode(built.node_id);
     assert.equal(back.title, 'Dana Whitfield Dossier');

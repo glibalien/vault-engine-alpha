@@ -6,10 +6,12 @@ import { askModelPrice, type ModelPricingInput, type PriceChoice } from './price
 import {
   remoteDetailLine,
   catalogDetailLine,
+  REFRESH_PRICES_LABEL,
   type CatalogEntry,
   type DiscoverItem,
   type DiscoveredModelRow,
 } from './discover-format.js';
+import { RefreshPricesModal } from './refresh-modal.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -20,6 +22,8 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  *    a row adds it via `add-model`.
  *  - "Manage models" opens in `catalog` — the current Settings/Models entries,
  *    substring-filtered; choosing one toggles its `enabled`.
+ *  - Both lists offer "Refresh prices of the catalog models…" (#755), which closes this
+ *    window and opens the Refresh prices window on the same service.
  *
  * Async fetching mirrors VaultSearchModal exactly: 250ms debounce + a sequence
  * counter that drops superseded responses (both after the sleep and after the
@@ -33,6 +37,11 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
   private mode: 'provider-choice' | 'remote' | 'catalog';
   private provider: ModelProvider | null = null;
   private readonly togglingTitles = new Set<string>();
+  /** Catalog toggles still out. The list stays usable while one runs, and closing ends the
+   *  service's session, which would cut the toggle's request off. */
+  private readonly pendingToggles = new Set<Promise<void>>();
+  private refreshChosen = false;
+  private closed = false;
 
   constructor(
     hostApp: App,
@@ -42,6 +51,8 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
     private readonly debounceMs = 250,
     /** Asks for a price before adding a model with no list price; injectable for tests. */
     private readonly askPrice: (m: DiscoveredModelRow) => Promise<PriceChoice> = (m) => askModelPrice(hostApp, m.displayName),
+    /** Opens the Refresh prices window; injectable for tests. */
+    private readonly openRefresh: () => void = () => new RefreshPricesModal(hostApp, service).open(),
   ) {
     super(hostApp);
     this.mode = initialMode;
@@ -52,7 +63,7 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
 
   async getSuggestions(query: string): Promise<DiscoverItem[]> {
     if (this.mode === 'provider-choice') {
-      return MODEL_PROVIDERS.map((provider) => ({ kind: 'provider', provider }));
+      return [...MODEL_PROVIDERS.map((provider): DiscoverItem => ({ kind: 'provider', provider })), { kind: 'refresh' }];
     }
 
     if (this.mode === 'catalog') {
@@ -61,6 +72,8 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
       const items: DiscoverItem[] = this.catalogEntries
         .filter((e) => !q || e.title.toLowerCase().includes(q))
         .map((e) => ({ kind: 'catalog', title: e.title, enabled: e.enabled, provider: e.provider }));
+      // Last, so the first row Obsidian preselects is still a model to toggle.
+      if (this.catalogEntries.length > 0 && (!q || REFRESH_PRICES_LABEL.toLowerCase().includes(q))) items.push({ kind: 'refresh' });
       if (items.length === 0) this.emptyStateText = q ? 'No matching models' : 'No models in catalog';
       return items;
     }
@@ -91,6 +104,10 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
       el.setText(catalogDetailLine(item));
       return;
     }
+    if (item.kind === 'refresh') {
+      el.setText(REFRESH_PRICES_LABEL);
+      return;
+    }
     el.addClass('ve-model-item');
     const titleEl = el.createDiv({ cls: 've-model-title' });
     titleEl.createSpan({ text: item.m.displayName });
@@ -98,11 +115,15 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
     detail.createSpan({ text: remoteDetailLine(item.m) });
   }
 
-  /** All three item kinds are handled here; `super.selectSuggestion` (which
+  /** Every item kind is handled here; `super.selectSuggestion` (which
    *  would close the modal synchronously) is never called. Provider-choice and
    *  catalog-toggle keep the modal open; a remote add closes only AFTER its
-   *  POST settles (see `chooseRemote`). */
+   *  POST settles (see `chooseRemote`); refresh closes and opens its own window. */
   selectSuggestion(item: DiscoverItem, _evt: MouseEvent | KeyboardEvent): void {
+    if (item.kind === 'refresh') {
+      void this.chooseRefresh();
+      return;
+    }
     if (item.kind === 'provider') {
       this.provider = item.provider;
       this.mode = 'remote';
@@ -112,7 +133,9 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
       return; // stay open
     }
     if (item.kind === 'catalog') {
-      void this.handleToggle(item);
+      const toggle = this.handleToggle(item);
+      this.pendingToggles.add(toggle);
+      void toggle.finally(() => this.pendingToggles.delete(toggle));
       return; // stay open; handleToggle re-renders the list
     }
     void this.chooseRemote(item.m); // remote add → await, then close
@@ -123,6 +146,22 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
    *  is only reachable if Obsidian ever invokes it directly. */
   onChooseSuggestion(item: DiscoverItem): void {
     if (item.kind === 'remote') void this.chooseRemote(item.m);
+    if (item.kind === 'refresh') void this.chooseRefresh();
+  }
+
+  /** Close this window and open Refresh prices on the same service. Closing ends the
+   *  service's session, so a catalog toggle still out settles first (an add closes the
+   *  window itself, and the refresh row is not listed while one runs). From the last wait to
+   *  the opening nothing awaits, so no toggle can start in between, and the Refresh prices
+   *  window's first call opens a fresh session that it closes in turn. */
+  private async chooseRefresh(): Promise<void> {
+    if (this.refreshChosen) return;
+    this.refreshChosen = true;
+    while (this.pendingToggles.size > 0) await Promise.allSettled([...this.pendingToggles]);
+    // Dismissed while the toggles settled: its close is ending the session, so open nothing.
+    if (this.closed) return;
+    this.close();
+    this.openRefresh();
   }
 
   /**
@@ -187,6 +226,9 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
 
   onClose(): void {
     super.onClose();
-    void this.service.close();
+    this.closed = true;
+    // A toggle still out reaches the Engine before its session ends.
+    if (this.pendingToggles.size === 0) void this.service.close();
+    else void Promise.allSettled([...this.pendingToggles]).then(() => this.service.close());
   }
 }

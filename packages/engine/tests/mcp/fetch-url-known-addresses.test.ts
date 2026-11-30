@@ -15,6 +15,7 @@ import { registerWebSearch } from '../../src/mcp/tools/web-search.js';
 import { KnownWebAddresses } from '../../src/web/known-addresses.js';
 import type { LookupFn } from '../../src/web/fetch-url.js';
 import type { WebSearchProvider } from '../../src/web/provider.js';
+import { WebSearchChain } from '../../src/web/chain.js';
 import { createHttpApp } from '../../src/transport/http.js';
 import { createServer } from '../../src/mcp/server.js';
 import { openDatabase } from '../../src/db/connection.js';
@@ -45,7 +46,7 @@ function webServer() {
   const known = new KnownWebAddresses();
   const server = new McpServer({ name: 't', version: '0' });
   registerFetchUrl(server, fakeFetch, publicLookup, known);
-  registerWebSearch(server, searchProvider, known);
+  registerWebSearch(server, new WebSearchChain([searchProvider]), known);
   return { server, fetched };
 }
 
@@ -158,7 +159,7 @@ describe('over HTTP, with one list shared by a client\'s sessions', () => {
       name: 'fake', search: async () => [{ title: 'Article', url: offlineResult, snippet: 'An article.' }],
     };
     const app = createHttpApp(
-      (options) => createServer(database, { ...options, webSearchProvider: offlineSearch, knownWebAddresses }),
+      (options) => createServer(database, { ...options, webSearch: new WebSearchChain([offlineSearch]), knownWebAddresses }),
       { db: database, ownerPassword: 'known-addresses-owner-password', issuerUrl: new URL('https://vault.example.test') },
     );
     const tokenFor = (clientId: string) => {

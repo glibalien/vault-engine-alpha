@@ -70,6 +70,17 @@ wiki page's title (#557). The Engine enforces it when a wiki is reconciled; the 
 planned title with it before paying for any page, and gives the planner
 `WIKI_TITLE_FORBIDDEN_CHARACTERS` and the safe "<root> — " prefix.
 
+### Silent fallbacks
+
+`src/fallbacks.ts` is what the Engine and the Curator share about silent fallbacks (#757):
+paths that carry on with less instead of failing, such as a web search Exa failed and Bing
+answered. `FALLBACK_SERVICES` lists where they happen, `classifyFailure` turns a failure's text
+into a short reason and says whether it needs attention (a paid provider refusing the key or
+its credit), `groupFallbacks` groups a record's rows, and `fallbackLine` words each group in
+one plain sentence. `FALLBACK_COALESCE_MS` and `settledUntil` are the agreement that lets the
+Curator's journal read the Engine's record so each fallback is reported once. Each service keeps
+its own record in its own database; this package holds no storage.
+
 ## Boundaries
 
 - No runtime dependencies and no imports from another workspace package.
@@ -91,6 +102,7 @@ signal, update `EMPTY_COLLECTION_KEYS` and its verdict tests together.
 | `src/index.test-d.ts` | Compile-time wire-shape checks |
 | `src/verdict.test.ts` | Runtime verdict coverage |
 | `src/wiki-title.ts` | The new wiki page title rule shared by Engine and Curator |
+| `src/fallbacks.ts` | Silent fallbacks: vocabulary, reasons, grouping and wording shared by Engine and Curator |
 
 ## Development
 

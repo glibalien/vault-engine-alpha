@@ -1,5 +1,5 @@
 import type {
-  DossierApi, DossierCheck, DossierStart,
+  DossierApi, DossierCheck, DossierStart, DossierWebPreview,
   TopicProposal, TopicProposalCheck, TopicWikiApi, TopicWikiArgs, TopicWikiMatch, TopicWikiStart,
   WikiControlApi, WikiCreateApi, WikiCreateCheck, WikiCreateRefusal, WikiCreateStart,
   WikiRebuildApi, WikiRebuildCheck, WikiRebuildRun, WikiRebuildStart, WikiRebuildStatus,
@@ -154,7 +154,16 @@ function dossierCheckData(v: unknown): DossierCheck {
     fits: budget.fits === true, refusal: typeof budget.refusal === 'string' ? budget.refusal : null,
     remaining_usd: numberOrNull(budget.remaining_usd), cap_usd: numberOrNull(budget.cap_usd),
     rebuild: object(v.rebuild) && v.rebuild.current === 'on-change' ? 'on-change' : 'manual',
+    // A Curator before #745 says nothing of the web: the dialog then offers no box.
+    web: object(v.web) ? dossierWebData(v.web) : null,
   };
+}
+
+function dossierWebData(web: Record<string, unknown>): DossierWebPreview {
+  const cost = (v: unknown) => object(v) ? { estimated_usd: numberOrNull(v.estimated_usd), worst_case_usd: numberOrNull(v.worst_case_usd),
+    fits: v.fits === true, refusal: typeof v.refusal === 'string' ? v.refusal : null } : null;
+  return { on: web.current === 'on', can_search: web.can_search === true, why_not: typeof web.why_not === 'string' ? web.why_not : null,
+    query: typeof web.query === 'string' ? web.query : null, with_web: cost(web.with_web), without_web: cost(web.without_web) };
 }
 /** A live build-dossier reply: queued (or already in flight), or answered at once with its outcome. */
 function dossierStartData(v: unknown): DossierStart {
@@ -241,7 +250,10 @@ export function makeWikiRebuildClient(input: { endpoint: string; token: string; 
     dossier: {
       status,
       check: async nodeId => { const v = await refusable('build-dossier', { node_id: nodeId, dry_run: true }); return isRefusal(v) ? v : dossierCheckData(v); },
-      start: async (nodeId, rebuild) => { const v = await refusable('build-dossier', { node_id: nodeId, dry_run: false, ...(rebuild ? { rebuild } : {}) }); return isRefusal(v) ? v : dossierStartData(v); },
+      start: async (nodeId, rebuild, web) => {
+        const v = await refusable('build-dossier', { node_id: nodeId, dry_run: false, ...(rebuild ? { rebuild } : {}), ...(web !== undefined ? { web } : {}) });
+        return isRefusal(v) ? v : dossierStartData(v);
+      },
     },
     control: {
       status,

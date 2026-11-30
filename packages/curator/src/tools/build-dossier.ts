@@ -18,9 +18,12 @@ export const buildDossierInput = {
   rebuild: z.enum(['manual', 'on-change']).optional()
     .describe('How the dossier is kept, set on the person\'s or company\'s note as "dossier: on-change" (manual removes it) when a live build is queued. '
       + 'on-change: the nightly sweep rebuilds it when it is behind, at most 5 a night, from the daily cap. The dry run says the current mode.'),
+  web: z.boolean().optional()
+    .describe('Also search the web, set on the note as "dossier_web: true" (false removes it) when a live build is queued, so later builds and nightly rebuilds search too. '
+      + 'A company\'s dossier searches by its name; a person\'s only with the company their note links them to, and never without one. The dry run says the current setting and searches nothing.'),
 };
 
-type Args = { node_id?: string | undefined; title?: string | undefined; dry_run: boolean; rebuild?: 'manual' | 'on-change' | undefined };
+type Args = { node_id?: string | undefined; title?: string | undefined; dry_run: boolean; rebuild?: 'manual' | 'on-change' | undefined; web?: boolean | undefined };
 
 export const BUILD_DOSSIER_DESCRIPTION =
   'Build or rebuild a dossier: one wiki page about a person or a company, named "<Name> Dossier", written from what the vault knows about them: '
@@ -36,6 +39,9 @@ export const BUILD_DOSSIER_DESCRIPTION =
   + 'Follow it with curator-status, project set to the page title; do not call again to check. '
   + 'A rebuild replaces the page\'s text and keeps its title and path. The page\'s status says "behind" once a memory about the subject, or a note it read, has changed. '
   + 'It is rebuilt only when asked, unless the note says "dossier: on-change" (rebuild "on-change" sets it): then the nightly sweep rebuilds it when behind. '
+  + 'With web true (or "dossier_web: true" on the note), a build also makes one web search through the Engine and keeps only the pages that name the subject '
+  + '(a person: with their company); what those add goes in a section "From the web", each line linking its page, and the vault wins where they disagree. '
+  + 'Searching sends the name (and company) to the search provider; the dry run shows the query and counts the larger request in the cost. '
   + 'Refused for a project (its dossier is its project wiki), a wiki page, a note of another kind, the vault owner\'s own note, and a note that already has a wiki. '
   + 'Requires the curate:trigger scope.';
 
@@ -52,7 +58,7 @@ export function makeBuildDossierHandler(deps: CoreDeps): ToolHandler<Args> {
   return withScope<Args>('curate:trigger', async (args) => {
     const target = { node_id: args.node_id, title: args.title };
     try {
-      const opts = args.rebuild ? { rebuild: args.rebuild } : {};
+      const opts = { ...(args.rebuild ? { rebuild: args.rebuild } : {}), ...(args.web !== undefined ? { web: args.web } : {}) };
       return reply({ ok: true, ...(args.dry_run ? await previewDossier(deps, target, opts) : await startDossier(deps, target, opts)) });
     } catch (error) {
       return dossierRefusal(error);

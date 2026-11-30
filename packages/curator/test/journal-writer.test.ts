@@ -10,6 +10,8 @@ import type { Config } from '../src/config.js';
 import { defaultsFor, type VaultSettings } from '@vault/settings-registry';
 import type OpenAI from 'openai';
 import { OpenAiCompatLlmClient } from '../src/llm/openai-compat.js';
+import type { FallbackGroup } from '@vault/contract';
+import { writeFallbackEvent as recordFallbackEvent } from '../src/fallbacks.js';
 
 const NOW = new Date('2026-07-13T09:04:00.000Z'); // 05:04 America/New_York
 
@@ -306,3 +308,82 @@ describe('markJournalNotes (#600)', () => {
     expect(marks).toEqual(['sep:journal']);
   });
 });
+
+describe('service problems in the journal (#757)', () => {
+  const exa: FallbackGroup = {
+    service: 'web-search', failed: 'exa', reason: 'HTTP 402', attention: true, count: 14,
+    first_at: '2026-07-13T02:10:00.000Z', last_at: '2026-07-13T08:40:00.000Z', fell_back_to: { bing: 12, duckduckgo: 2 }, detail: null,
+    line: 'Web search: Exa failed 14 times (HTTP 402). Instead: Bing 12, DuckDuckGo 2.',
+  };
+
+  function withEngineRecord(fake: FakeEngine, answers: Array<FallbackGroup[] | Error>) {
+    const asked: Array<Record<string, unknown>> = [];
+    (fake.engine as unknown as { usageReport: unknown }).usageReport = async (args: Record<string, unknown>) => {
+      asked.push(args);
+      const answer = answers[asked.length - 1] ?? [];
+      if (answer instanceof Error) throw answer;
+      return { data: { groups: [], totals: {}, fallbacks: answer }, warnings: [] };
+    };
+    return asked;
+  }
+
+  it('lists both records, opens with what needs attention, and reports each fallback once', async () => {
+    const { db, fake, deps } = setup();
+    const asked = withEngineRecord(fake, [[exa], []]);
+    recordFallbackEvent(db, { service: 'wiki-memories', failed: '"Harbor Lights"', fallback: 'built without memories', reason: 'timeout', attention: false },
+      new Date('2026-07-13T08:00:00.000Z'));
+    insertJournalEvent(db, event());
+    await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+    expect(fake.appends[0]!.text).toBe('\n## 2026-07-13 05:04 — nightly sweep\n\n'
+      + 'Needs attention: Web search: Exa failed 14 times (HTTP 402). Instead: Bing 12, DuckDuckGo 2.\n\n'
+      + 'Quick update: typed "X" → recipe.\n\n'
+      + '**Service problems**\n'
+      + '- **Needs attention:** Web search: Exa failed 14 times (HTTP 402). Instead: Bing 12, DuckDuckGo 2.\n'
+      + '- Wiki builds: the memories for "Harbor Lights" could not be read once (timeout). The wiki was built without them.\n\n'
+      + '**Org sweep**\n- typed "X" → recipe\n');
+    expect(asked[0]).toEqual({ since: '2026-07-12T09:04:00.000Z', until: '2026-07-13T09:02:00.000Z', include_fallbacks: true, limit: 1 });
+
+    insertJournalEvent(db, event({ run_ref: 'r2' }));
+    await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', new Date('2026-07-13T10:04:00.000Z'));
+    expect(asked[1]).toMatchObject({ since: '2026-07-13T09:02:00.000Z' });
+    expect(fake.appends[1]!.text).not.toContain('Service problems');
+    expect(fake.appends[1]!.text).not.toContain('Needs attention');
+  });
+
+  it('keeps the model lede to the run, and says when the Engine\'s record could not be read', async () => {
+    const { db, fake, deps } = setup();
+    withEngineRecord(fake, [new Error('Engine unreachable')]);
+    const users: string[] = [];
+    deps.llm = { structuredCall: async (req: StructuredCallRequest) => {
+      users.push(req.user);
+      return { output: { lede: 'LLM LEDE.' }, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } };
+    } } as LlmClient;
+    for (const run of ['r1', 'r2', 'r3']) insertJournalEvent(db, event({ run_ref: run }));
+    await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+    expect(users[0]).not.toContain('Service problems');
+    expect(fake.appends[0]!.text).toContain('LLM LEDE.\n\n**Service problems**\n'
+      + "- The Engine's record of its fallbacks could not be read (Engine unreachable); a later entry will report them.");
+  });
+
+  it('names every fallback its window covers, counting what it does not list one by one (Codex, #768)', async () => {
+    const { db, fake, deps } = setup();
+    withEngineRecordCapped(fake, [exa], 4);
+    for (let i = 0; i < 25; i++) {
+      recordFallbackEvent(db, { service: 'wiki-memories', failed: `"Wiki ${String(i).padStart(2, '0')}"`, fallback: 'built without memories',
+        reason: 'timeout', attention: false }, new Date(NOW.getTime() - 3_600_000));
+    }
+    insertJournalEvent(db, event());
+    await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+    const text = fake.appends[0]!.text;
+    const listed = text.split('\n').filter((line) => line.startsWith('- Wiki builds:') || line.startsWith('- **Needs attention:**'));
+    expect(listed).toHaveLength(20);
+    expect(text).toContain('- 6 more kinds of fallback, 6 in all (wiki memories 6), not listed one by one; curator-status shows the most frequent.');
+    expect(text).toContain('- The Engine recorded 3 more kinds of fallback than it reports at once; usage-report over a shorter time lists them.');
+  });
+
+  function withEngineRecordCapped(fake: FakeEngine, groups: FallbackGroup[], total: number) {
+    (fake.engine as unknown as { usageReport: unknown }).usageReport = async () =>
+      ({ data: { groups: [], totals: {}, fallbacks: groups, fallback_group_count: total }, warnings: [] });
+  }
+});
+

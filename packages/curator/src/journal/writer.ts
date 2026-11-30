@@ -5,7 +5,8 @@ import { EngineError, type Engine } from '../engine.js';
 import { supportsReasoningBudget, type LlmClient } from '../llm/types.js';
 import type { UsageReporter } from '../usage-reporter.js';
 import { eventsForRunRefs, stampJournaled, unjournaledEvents, type JournalEventRow } from '../db/journal.js';
-import { deterministicLede, formatStamp, isJournalNoteTitle, JOURNAL_MARKER, journalNoteTitle, renderBody, renderEntry, SUITE_NOTE_FIELD } from './render.js';
+import { attentionLede, deterministicLede, formatStamp, isJournalNoteTitle, JOURNAL_MARKER, journalNoteTitle, renderBody, renderEntry, renderFallbacks, SUITE_NOTE_FIELD } from './render.js';
+import { journalFallbacks, markJournalFallbacksReported } from '../fallbacks.js';
 import type { ActionRecorder } from './recorder.js';
 
 export type JournalScope = { kind: 'all-unjournaled' } | { kind: 'run-refs'; runRefs: string[] };
@@ -139,6 +140,8 @@ export async function markJournalNotes(engine: Pick<Engine, 'listNotesTitled' | 
  * warns and returns — events stay unjournaled and roll into the next entry.
  * Events are stamped journaled ONLY after the vault append succeeded.
  * `modelLede: false` always uses the deterministic lede, for writers that make no model calls.
+ * Every entry also reports the silent fallbacks recorded since the last one (#757), Curator's and
+ * Engine's, under "Service problems", and opens with those that need attention.
  */
 export async function writeJournalEntry(
   deps: JournalWriterDeps, scope: JournalScope, label: string, now: Date = new Date(),
@@ -167,13 +170,19 @@ export async function writeJournalEntry(
       lede = deterministicLede(actionLines, anyErrors);
     }
 
+    const fallbacks = await journalFallbacks(deps.db, deps.engine, now);
+    const problems = renderFallbacks(fallbacks.groups, fallbacks.engineError, fallbacks.engineOmitted);
+    const attention = attentionLede(fallbacks.groups);
+
     const stamp = formatStamp(now, deps.config.curatorTz);
-    const entry = renderEntry(label, stamp, lede, body);
+    const entry = renderEntry(label, stamp, attention === null ? lede : `${attention}\n\n${lede}`,
+      [problems, body].filter((part) => part !== '').join('\n\n'));
     await deps.recorder.suspend(async () => {
       const nodeId = await resolveJournalNode(deps.engine, journalNoteTitle(stamp.month), deps.config.wikiDir ?? 'Wikis', journalType);
       await deps.engine.appendNodeBody(nodeId, `\n${entry}\n`);
     });
     stampJournaled(deps.db, events.map((e) => e.id), new Date().toISOString());
+    markJournalFallbacksReported(deps.db, fallbacks);
   } catch (err) {
     console.warn(`[curator] journal entry not written: ${err instanceof Error ? err.message : String(err)}`);
   }

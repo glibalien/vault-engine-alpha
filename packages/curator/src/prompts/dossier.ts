@@ -32,26 +32,39 @@ export interface DossierLineOutput {
   readonly text: string;
   readonly memory_ids: readonly number[];
   readonly note_ids: readonly string[];
+  /** The web pages the line rests on (#745): their refs, "w2". Only in the web section. */
+  readonly web_ids?: readonly string[];
   /** The day a cited note gives for the fact (YYYY-MM-DD). Code keeps it only when that note holds it. */
   readonly day?: string;
 }
 
-/** The schema the model is shown. Kept compact: it runs on the wiki home model. */
-export function dossierSchema(sections: readonly DossierSectionSpec[]): JsonSchema {
+/** A build that shows web pages (#745): the section their lines go in, and whom they must be about. */
+export interface DossierWebPrompt {
+  readonly section: string;
+  /** "Dana Whitfield at Northwind", or a company's name. */
+  readonly who: string;
+}
+
+/** The schema the model is shown. Kept compact: it runs on the wiki home model. A build with web
+ *  pages (#745) also offers `web_ids`; one without is the schema it always was. */
+export function dossierSchema(sections: readonly DossierSectionSpec[], web: DossierWebPrompt | null = null): JsonSchema {
   const names = sections.map(section => section.name);
   if (names.length === 0) throw new Error('A dossier needs at least one section.');
+  const line = {
+    section: z.enum(names as [string, ...string[]]),
+    text: z.string().describe('One fact, one sentence, on one line: no list marker, no date, no source.'),
+    memory_ids: z.array(z.number().int()).optional().describe('The memories the line rests on: the number after "m".'),
+    note_ids: z.array(z.string()).optional().describe('The notes the line rests on: their "n" refs, such as "n3".'),
+  };
+  const day = z.string().optional().describe('The day of this fact as a note you cite writes it out in full, YYYY-MM-DD. Leave it out when no cited note does.');
   return z.toJSONSchema(z.strictObject({
-    lines: z.array(z.strictObject({
-      section: z.enum(names as [string, ...string[]]),
-      text: z.string().describe('One fact, one sentence, on one line: no list marker, no date, no source.'),
-      memory_ids: z.array(z.number().int()).optional().describe('The memories the line rests on: the number after "m".'),
-      note_ids: z.array(z.string()).optional().describe('The notes the line rests on: their "n" refs, such as "n3".'),
-      day: z.string().optional().describe('The day of this fact as a note you cite writes it out in full, YYYY-MM-DD. Leave it out when no cited note does.'),
-    })),
+    lines: z.array(web === null ? z.strictObject({ ...line, day }) : z.strictObject({ ...line,
+      web_ids: z.array(z.string()).optional().describe(`The web pages the line rests on: their "w" refs, such as "w2". Only in ${web.section}.`),
+      day })),
   })) satisfies JsonSchema;
 }
 
-export function dossierSystemPrompt(shape: DossierShape, owner: string | null): string {
+export function dossierSystemPrompt(shape: DossierShape, owner: string | null, web: DossierWebPrompt | null = null): string {
   const subject = shape.noun;
   const guide = shape.sections.map(section => `- ${section.name}: ${section.guide}`).join('\n');
   const openItems = shape.sections.find(section => section.name.toLowerCase() === 'open items')?.name;
@@ -83,7 +96,8 @@ Rules:
 10. Link only people, companies and notes named in the evidence, by their exact titles, as [[Title]].
 11. Escape literal dollar signs as \\$ so amounts are not rendered as math.
 12. Leave a section with nothing to say empty. Never write placeholder text.
-${pastRule}`;
+${pastRule}${web === null ? '' : `
+14. The WEB RESULTS ("[w<number>]") are public pages a web search found, not the vault. Use only a page that is clearly about ${web.who}; a page about anyone or anything else with the same name is no evidence. Write what the pages add only in ${web.section}, one fact per line, citing the pages in web_ids. A name only a web page gives has no note: write it as plain text, never as a [[link]]. Never cite a web page in another section, and never write a line in ${web.section} without one. The vault is right where the two disagree: leave out a web fact that a memory or note contradicts, and don't repeat in ${web.section} what the vault already says.`}`;
 }
 
 export const DOSSIER_TOOL = {
@@ -100,16 +114,19 @@ export function buildDossierRequest(input: {
   readonly maxTokens: number;
   readonly generatedAt: Date;
   readonly timeZone?: string;
+  /** Web pages are shown (#745): `shape.sections` ends with their section. */
+  readonly web?: DossierWebPrompt | null;
 }): StructuredCallRequest {
+  const web = input.web ?? null;
   return {
     model: input.model,
     maxTokens: input.maxTokens,
-    system: `${dossierSystemPrompt(input.shape, input.owner)}\n\n${currentDateLine(input.generatedAt, input.timeZone)}`,
+    system: `${dossierSystemPrompt(input.shape, input.owner, web)}\n\n${currentDateLine(input.generatedAt, input.timeZone)}`,
     // Engine's home capture decodes this message as {evidence, accepted_page_index}; a dossier has no pages.
     user: JSON.stringify({ evidence: input.evidence, accepted_page_index: [] }),
     toolName: DOSSIER_TOOL.name,
     toolDescription: DOSSIER_TOOL.description,
-    schema: dossierSchema(input.shape.sections),
+    schema: dossierSchema(input.shape.sections, web),
     malformedOutputPolicy: 'fail-closed-redacted',
   };
 }
@@ -135,6 +152,10 @@ export function parseDossierLines(output: unknown): DossierLineOutput[] | null {
     const line = raw as Record<string, unknown>;
     const ids = (value: unknown): unknown[] => Array.isArray(value) ? value : value === undefined || value === null ? [] : [value];
     const day = typeof line.day === 'string' ? line.day.trim() : '';
+    const noteRefs = ids(line.note_ids).flatMap(id => typeof id === 'string' && unbracketed(id) !== '' ? [unbracketed(id).toLowerCase()] : []);
+    // A web ref is a "w" and a number (#745); one given among the notes is read as a web ref.
+    const webRefs = [...ids(line.web_ids).flatMap(id => typeof id === 'string' && unbracketed(id) !== '' ? [unbracketed(id).toLowerCase()] : []),
+      ...noteRefs.filter(ref => /^w\d+$/.test(ref))];
     return [{
       section: typeof line.section === 'string' ? line.section.trim() : '',
       text: typeof line.text === 'string' ? line.text : '',
@@ -143,7 +164,8 @@ export function parseDossierLines(output: unknown): DossierLineOutput[] | null {
         const n = typeof id === 'number' ? id : typeof id === 'string' ? Number(unbracketed(id).replace(/^m/i, '')) : NaN;
         return Number.isSafeInteger(n) && n > 0 ? [n] : [];
       }),
-      note_ids: ids(line.note_ids).flatMap(id => typeof id === 'string' && unbracketed(id) !== '' ? [unbracketed(id).toLowerCase()] : []),
+      note_ids: noteRefs.filter(ref => !/^w\d+$/.test(ref)),
+      ...(webRefs.length > 0 ? { web_ids: [...new Set(webRefs)] } : {}),
       ...(isCalendarDay(day) ? { day } : {}),
     }];
   });

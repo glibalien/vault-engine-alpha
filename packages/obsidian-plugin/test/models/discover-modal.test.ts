@@ -27,6 +27,8 @@ function stubService(over: Partial<ModelService> = {}): ModelService {
     discover: vi.fn(async (): Promise<DiscoverResult> => ({ ok: true, rows: [] })),
     add: vi.fn(async () => ({ ok: true as const, title: 'X' })),
     toggle: vi.fn(async () => ({ ok: true as const })),
+    refreshPrices: vi.fn(async () => ({ ok: false as const, message: 'not stubbed' })),
+    undo: vi.fn(async () => ({ ok: false as const, message: 'not stubbed' })),
     catalog: vi.fn(async () => []),
     close: vi.fn(async () => {}),
     ...over,
@@ -70,6 +72,7 @@ describe('DiscoverModelsModal — provider-choice mode', () => {
       { kind: 'provider', provider: 'anthropic' },
       { kind: 'provider', provider: 'openrouter' },
       { kind: 'provider', provider: 'openai' },
+      { kind: 'refresh' },
     ]);
     expect(service.discover).not.toHaveBeenCalled();
   });
@@ -121,11 +124,79 @@ describe('DiscoverModelsModal — remote mode', () => {
 });
 
 describe('DiscoverModelsModal — catalog mode', () => {
-  it('lists all entries for a blank query and substring-filters', async () => {
+  it('lists all entries for a blank query, then the refresh row, and substring-filters', async () => {
     const m = new DiscoverModelsModal(APP, 'catalog', stubService(), catalog, 0);
-    expect((await m.getSuggestions('')).length).toBe(2);
+    expect((await m.getSuggestions('')).map((i) => i.kind)).toEqual(['catalog', 'catalog', 'refresh']);
     const filtered = await m.getSuggestions('qw');
     expect(filtered).toEqual([{ kind: 'catalog', title: 'Qwen', enabled: false, provider: 'fireworks' }]);
+  });
+
+  // #755
+  it('finds the refresh row by its words, and offers none for an empty catalog', async () => {
+    const m = new DiscoverModelsModal(APP, 'catalog', stubService(), catalog, 0);
+    expect(await m.getSuggestions('price')).toEqual([{ kind: 'refresh' }]);
+    const empty = new DiscoverModelsModal(APP, 'catalog', stubService(), [], 0);
+    expect(await empty.getSuggestions('')).toEqual([]);
+    expect(emptyState(empty)).toBe('No models in catalog');
+  });
+
+  it('choosing the refresh row closes this window and opens the Refresh prices window', async () => {
+    const close = vi.fn(async () => {});
+    const openRefresh = vi.fn();
+    const m = new DiscoverModelsModal(APP, 'catalog', stubService({ close }), catalog, 0, undefined, openRefresh);
+    m.selectSuggestion({ kind: 'refresh' }, {} as MouseEvent);
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(openRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a toggle still out reach the Engine before the refresh row ends the session', async () => {
+    let resolveToggle!: (r: ToggleResult) => void;
+    const order: string[] = [];
+    const toggle = vi.fn(() => new Promise<ToggleResult>((res) => { resolveToggle = (r) => { order.push('toggle'); res(r); }; }));
+    const close = vi.fn(async () => { order.push('close'); });
+    const openRefresh = vi.fn(() => { order.push('open'); });
+    const entries: CatalogEntry[] = [{ title: 'Qwen', provider: 'fireworks', enabled: false }];
+    const m = new DiscoverModelsModal(APP, 'catalog', stubService({ toggle, close }), entries, 0, undefined, openRefresh);
+    m.selectSuggestion({ kind: 'catalog', title: 'Qwen', enabled: false, provider: 'fireworks' }, {} as MouseEvent);
+    m.selectSuggestion({ kind: 'refresh' }, {} as MouseEvent);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(order).toEqual([]);
+
+    resolveToggle({ ok: true });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(order).toEqual(['toggle', 'close', 'open']);
+  });
+
+  it('opens nothing when the window is dismissed while a toggle holds up the refresh row', async () => {
+    let resolveToggle!: (r: ToggleResult) => void;
+    const toggle = vi.fn(() => new Promise<ToggleResult>((res) => { resolveToggle = res; }));
+    const close = vi.fn(async () => {});
+    const openRefresh = vi.fn();
+    const entries: CatalogEntry[] = [{ title: 'Qwen', provider: 'fireworks', enabled: false }];
+    const m = new DiscoverModelsModal(APP, 'catalog', stubService({ toggle, close }), entries, 0, undefined, openRefresh);
+    m.selectSuggestion({ kind: 'catalog', title: 'Qwen', enabled: false, provider: 'fireworks' }, {} as MouseEvent);
+    m.selectSuggestion({ kind: 'refresh' }, {} as MouseEvent);
+    m.close();
+    resolveToggle({ ok: true });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(openRefresh).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closing the window with a toggle still out ends the session only after it', async () => {
+    let resolveToggle!: (r: ToggleResult) => void;
+    const toggle = vi.fn(() => new Promise<ToggleResult>((res) => { resolveToggle = res; }));
+    const close = vi.fn(async () => {});
+    const entries: CatalogEntry[] = [{ title: 'Qwen', provider: 'fireworks', enabled: false }];
+    const m = new DiscoverModelsModal(APP, 'catalog', stubService({ toggle, close }), entries, 0);
+    m.selectSuggestion({ kind: 'catalog', title: 'Qwen', enabled: false, provider: 'fireworks' }, {} as MouseEvent);
+    m.close();
+    await Promise.resolve();
+    expect(close).not.toHaveBeenCalled();
+    resolveToggle({ ok: true });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it('sets an empty-state when nothing matches', async () => {
@@ -275,6 +346,13 @@ describe('DiscoverModelsModal.renderSuggestion', () => {
     m.renderSuggestion({ kind: 'remote', m: row({ displayName: 'Slug', vision: true }) }, el);
     expect(el.querySelector('.ve-model-title')?.textContent).toBe('Slug');
     expect(el.querySelector('.ve-model-detail')?.textContent).toBe('vendor/slug · 👁 vision · no list price');
+  });
+
+  it('renders the refresh row as its label', () => {
+    const m = new DiscoverModelsModal(APP, 'provider-choice', stubService(), [], 0);
+    const el = augment(document.createElement('div'));
+    m.renderSuggestion({ kind: 'refresh' }, el);
+    expect(el.textContent).toBe('Refresh prices of the catalog models…');
   });
 
   it('renders a catalog row as a single labelled line', () => {

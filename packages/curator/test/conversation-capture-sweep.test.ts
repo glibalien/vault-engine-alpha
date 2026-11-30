@@ -3897,7 +3897,7 @@ describe('live mutation, persistence, and recovery protocol', () => {
     `).run(conversation.id, inputHash, '2026-08-20T12:00:00.000Z', 'no-fitting-destination', 0, 0);
     setLastConversationCaptureAt(db, '2026-08-26T06:00:00.000Z');
     runMigrations(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(41);
+    expect(db.pragma('user_version', { simple: true })).toBe(44);
     expect(getConversationCaptureLedger(db, conversation.id)).toMatchObject({
       decision_evidence_hash: null, decision_evidence_version: null,
     });

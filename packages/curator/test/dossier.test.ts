@@ -10,6 +10,8 @@ import { USAGE_PURPOSES } from '@vault/contract';
 import { CurationQueue } from '../src/queue.js';
 import { EngineError, type Engine, type WikiReconcileInput } from '../src/engine.js';
 import { OpenAiCompatLlmClient } from '../src/llm/openai-compat.js';
+import { StructuredCallFailure } from '../src/llm/types.js';
+import { modelFailureDetail } from '../src/dossier/failure.js';
 import type { Config } from '../src/config.js';
 import type { CoreDeps } from '../src/core.js';
 import type { PrepareRequest, SourceObservation, StageRequest } from '../src/provenance-types.js';
@@ -17,14 +19,15 @@ import type { ExistingWiki, Memory, ProjectEvidence } from '../src/types.js';
 import { buildDossierRequest, builtInDossierShape, dossierSchema, dossierSystemPrompt, parseDossierLines } from '../src/prompts/dossier.js';
 import { BUILT_IN_DOSSIER_SECTIONS, builtInDossierSections, dossierSectionsFor, parseDossierSections } from '../src/dossier/sections.js';
 import { DOSSIER_LIMITS, DossierError, bodyReadOrder, lastContactOf, readDossierBodies, readDossierMemories, renderDossierEvidence, resolveDossierSubject, sourcesPhrase, type DossierRef, type DossierSubject } from '../src/dossier/evidence.js';
-import { dayInSameEntry, noContactLine, noteEntries, renderDossierPage } from '../src/dossier/page.js';
-import { DOSSIER_ASSEMBLY, DOSSIER_TRANSFORM, ESTIMATED_OUTPUT_TOKENS, dossierBuildKey, estimateNote, recentAnswer, recoverDossierBuilds, startDossier } from '../src/dossier/build.js';
+import { dayInSameEntry, droppedPhrase as droppedPhraseOf, noContactLine, noteEntries, renderDossierPage, unlinkUnknown, webLink } from '../src/dossier/page.js';
+import { DOSSIER_ASSEMBLY, DOSSIER_TRANSFORM, DOSSIER_WEB_ASSEMBLY, DOSSIER_WEB_TRANSFORM, ESTIMATED_OUTPUT_TOKENS, dossierBuildKey, estimateNote, recentAnswer, recoverDossierBuilds, startDossier, webPhrase } from '../src/dossier/build.js';
 import { makeBuildDossierHandler, BUILD_DOSSIER_DESCRIPTION } from '../src/tools/build-dossier.js';
 import { buildDossierRuleCheckRequest, checkDossierRules } from '../src/dossier/rules.js';
 import { makeRemoveDossierHandler } from '../src/tools/remove-dossier.js';
-import { getDossier } from '../src/db/dossiers.js';
+import { getDossier, recordDossierBuild } from '../src/db/dossiers.js';
 import { leftDossierBuilds, queueDossierBuild } from '../src/db/dossier-builds.js';
 import { memoryDay } from '../src/wiki-memories.js';
+import { WEB_SECTION, aboutSubject, dossierWebPlan, namesIn, withWebSection, type DossierWebResult } from '../src/dossier/web.js';
 
 // Fictional people and companies only (repository rule): Dana Whitfield, Lee Okafor, Northwind, Avery Stone.
 
@@ -85,6 +88,8 @@ function setup(options: {
   ruleCheck?: unknown;
   /** The page call never answers (a process stopped mid-call, #722). */
   hang?: boolean;
+  /** The page call's whole completion, as the provider sends it, in place of `output`. */
+  pageCompletion?: unknown;
   /** Called as each model call goes out, with what it is. */
   onCall?: (what: 'page' | 'check') => void;
   /** A note's wiki home, as wiki-status reads it, and a home's title (#723). */
@@ -94,9 +99,19 @@ function setup(options: {
   dossierSections?: string;
   /** The dossierBodyReads setting. */
   bodyReads?: number;
+  /** What web-search answers (#745), or the error it throws; and fetch-url's pages by address. */
+  webResults?: Array<{ title: string; url: string; snippet: string; published?: string }> | Error;
+  pages?: Record<string, string>;
+  /** The subject note's fields, in place of its company link. */
+  fields?: Record<string, unknown>;
+  /** The Engine's capture limits. */
+  limits?: Partial<typeof LIMITS>;
+  /** What wiki-write would name a placeholder (#762); an Engine from before #762 says "<Name> Wiki". */
+  placeholderTitle?: string;
 } = {}) {
   const db = new Database(':memory:'); runMigrations(db);
   const node = subjectNode('dana', options.types ?? ['person'], options.title ?? 'Dana Whitfield');
+  if (options.fields) node.fields = options.fields as typeof node.fields;
   const memories = options.memories ?? {
     rules: [memory(3, 'Never share Northwind pricing with Dana Whitfield.', { category: 'rule' })],
     preferences: [memory(2, 'Dana Whitfield prefers short agendas.', { category: 'preference', evidence_kind: 'conversation', evidence_node_id: null,
@@ -110,6 +125,10 @@ function setup(options: {
   const reconciles: WikiReconcileInput[] = [];
   const transitions: Array<{ action: string }> = [];
   const listed: Array<Record<string, unknown>> = [];
+  const homes = new Map<string, string>();
+  const pageStatus = new Map<string, string>();
+  const statusWrites: Array<[string, string]> = [];
+  const placeholders: Array<{ root: string; text: string; dryRun: boolean }> = [];
   const engine = {
     getNode: vi.fn(async (id: string) => {
       if (id === 'missing') throw new EngineError('NOT_FOUND', 'no such node');
@@ -117,11 +136,22 @@ function setup(options: {
       return id === 'dana' ? node : { ...subjectNode(id, ['note'], id) };
     }),
     deleteNode: vi.fn(async () => ({ operationId: 'op-delete' })),
-    wikiStatus: vi.fn(async (root: string) => ({ root_id: root, home_node_id: options.homeOf?.[root] ?? null, status: null, version: null, written: false })),
+    // A status written is read back (#762); a page a placeholder wrote is the note's home from then on.
+    wikiStatus: vi.fn(async (root: string, status?: string) => {
+      const previous = pageStatus.get(root) ?? null;
+      if (status !== undefined && (homes.get(root) ?? options.homeOf?.[root])) { statusWrites.push([root, status]); pageStatus.set(root, status); }
+      return { root_id: root, home_node_id: homes.get(root) ?? options.homeOf?.[root] ?? null, status: pageStatus.get(root) ?? null,
+        previous_status: previous, version: null, written: false };
+    }),
+    dossierPlaceholder: vi.fn(async (root: string, text: string, dryRun: boolean) => {
+      placeholders.push({ root, text, dryRun });
+      if (!dryRun) homes.set(root, homes.get(root) ?? 'home-1');
+      return { ...(dryRun ? {} : { node_id: homes.get(root) }), title: options.placeholderTitle ?? 'Dana Whitfield Dossier', created: !dryRun };
+    }),
     findNodesByExactTitle: vi.fn(async (title: string) => title === 'Twice' ? [{ id: 'a' }, { id: 'b' }]
       : title === 'Dana Whitfield' ? [{ id: 'dana' }] : []),
     inspectProvenance: vi.fn(async (request: { select: string }) => request.select === 'status'
-      ? { select: 'status', capability_version: 1, vault_namespace: 'vault', limits: LIMITS, actual_bytes: 0, reserved_bytes: 0, purge_restore_verification: 'unverified' }
+      ? { select: 'status', capability_version: 1, vault_namespace: 'vault', limits: { ...LIMITS, ...options.limits }, actual_bytes: 0, reserved_bytes: 0, purge_restore_verification: 'unverified' }
       : { select: 'attempt', attempt: { state: 'prepared', availability: 'retained', derivation_id: 'derivation-1' } }),
     projectEvidence: vi.fn(async (_id: string, limit?: number) => limit === 100 && options.widerEvidence
       ? options.widerEvidence : options.evidence ?? evidenceFor('dana')),
@@ -142,6 +172,15 @@ function setup(options: {
     updateNodeFields: vi.fn(async (_id: string, fields: Record<string, unknown>) => { Object.assign(node.fields, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { value: v }]))); }),
     readNodeField: vi.fn(async (_id: string, field: string) => (node.fields as Record<string, { value?: unknown } | undefined>)[field]?.value),
     usageReport: vi.fn(async () => ({ data: { groups: [], totals: options.recentCalls ?? { events: 0, output_tokens: 0 } }, warnings: [] })),
+    webSearch: vi.fn(async () => {
+      if (options.webResults instanceof Error) throw options.webResults;
+      return { results: options.webResults ?? [], provider: 'exa' };
+    }),
+    fetchUrl: vi.fn(async (url: string) => {
+      const page = options.pages?.[url];
+      if (page === undefined) throw new EngineError('UPSTREAM_ERROR', 'fetch failed');
+      return { url, content: page };
+    }),
     prepareProvenance: vi.fn(async (request: PrepareRequest) => {
       prepares.push(request);
       if (request.dry_run) return { dry_run: true, bundle_digest: 'sha256:json-v1:' + 'b'.repeat(64), payload_bytes: 1234, reserved_bytes: 2048, item_count: request.bundle.items.length };
@@ -174,6 +213,7 @@ function setup(options: {
     const isCheck = JSON.stringify(payload).includes('emit_dossier_rule_check');
     options.onCall?.(isCheck ? 'check' : 'page');
     if (!isCheck && options.hang) return new Promise(() => {});
+    if (!isCheck && options.pageCompletion !== undefined) return options.pageCompletion;
     if (isCheck) {
       if (options.ruleCheck instanceof Error) throw options.ruleCheck;
       return { choices: [{ message: { content: JSON.stringify(options.ruleCheck ?? { broken: [] }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 40, completion_tokens: 10 } };
@@ -191,6 +231,7 @@ function setup(options: {
     wikiPageReasoningEffort: 'inherit', wikiHomeReasoningEffort: 'inherit', model: 'synthetic', wikiHomeModel: 'home-model',
     modelProviders: { synthetic: 'openrouter', 'home-model': 'openrouter' }, homeMaxTokens: 4000, meetingReads: 5, bodyCharCap: null,
     curatorTz: 'UTC', dailyBudgetCents: options.dailyBudgetCents === undefined ? 100 : options.dailyBudgetCents,
+    webSearchResults: 5, webFetchTop: 3, webFetchCharCap: 4000,
     modelPricing: { 'home-model': { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } },
     vault: { ...(defaultsFor('vault') as unknown as VaultSettings), ownerNote: 'Avery Stone', ...options.vault },
     ...(options.dossierSections !== undefined ? { dossierSections: options.dossierSections } : {}),
@@ -208,7 +249,8 @@ function setup(options: {
     const result = await handler({ dry_run: true, ...args } as never, { authInfo: { scopes: ['curate:trigger'] } });
     return JSON.parse(result.content[0]!.text) as Record<string, any>;
   };
-  return { db, engine, deps, call, prepares, stages, reconciles, transitions, listed, calls: () => calls, requests, keepAlive, builds };
+  return { db, engine, deps, call, prepares, stages, reconciles, transitions, listed, calls: () => calls, requests, keepAlive, builds,
+    statusWrites, placeholders, pageStatus, homes };
 }
 
 const day = memoryDay('UTC');
@@ -1111,6 +1153,75 @@ describe('the dossier rule check (#721; owner: "drop the breaking lines")', () =
     expect(result.detail).toMatch(/rules not checked \(the check gave no ruling\)/);
   });
 
+  describe('a failed model call says what happened in plain words and logs what came back (2026-11-29)', () => {
+    // A production build spent all 32,000 output tokens reasoning: the run said only "(truncated)",
+    // and the server log nothing.
+    const cutOff = (content: string | null, reasoning: string, reasoningTokens: number) => ({
+      id: 'gen-123', model: 'home-model-2026',
+      choices: [{ message: { content, reasoning }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 4630, completion_tokens: 4000, completion_tokens_details: { reasoning_tokens: reasoningTokens } },
+    });
+    const logged = async (run: () => Promise<Record<string, any>>) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const result = await run();
+        return { result, lines: warn.mock.calls.map(c => String(c[0])).filter(line => line.includes(' call failed (')) };
+      } finally { warn.mockRestore(); }
+    };
+
+    it('names a page call that spent its whole limit reasoning, and logs the start and end of the reasoning', async () => {
+      const f = setup({ pageCompletion: cutOff(null, `Let me think. ${'Wait, '.repeat(800)}LOOP_END`, 4000) });
+      const { result, lines } = await logged(() => f.call({ node_id: 'dana', dry_run: false }));
+      expect(result).toMatchObject({ ok: true, status: 'error' });
+      expect(result.detail).toBe('The model spent its whole 4,000-token output limit reasoning and never wrote the page, so nothing was written. '
+        + 'Build it again; if it keeps happening, give the wiki home stage a reasoning budget below that limit '
+        + '(wikiHomeReasoningBudget, with wikiHomeReasoningEffort at inherit).');
+      expect(f.db.prepare('SELECT outcome, error FROM runs').get()).toEqual({ outcome: 'error', error: result.detail });
+      expect(f.calls()).toBe(1);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^\[curator\] dossier "Dana Whitfield Dossier": the page call failed \(reason=truncated, finish_reason=length, model=home-model, reported_model=home-model-2026, max_tokens=4000, output_tokens=4000, reasoning_tokens=4000, request_id=gen-123, after_s=\d+\)/);
+      expect(lines[0]).toContain('its reasoning (4,822 characters) began "Let me think. Wait, Wait, ');
+      expect(lines[0]).toMatch(/ and ended "(Wait, )+LOOP_END"; no answer text$/);
+    });
+
+    it('names an answer cut off part way, and logs the start of the answer', async () => {
+      const f = setup({ pageCompletion: cutOff('{"lines":[', 'thinking', 3000) });
+      const { result, lines } = await logged(() => f.call({ node_id: 'dana', dry_run: false }));
+      expect(result.detail).toBe('The model\'s answer for the page ran past its 4,000-token output limit and was cut off, so nothing was written. '
+        + 'Build it again; if it keeps happening, raise wikiHomeMaxTokens or give the wiki home stage a reasoning budget below that limit '
+        + '(wikiHomeReasoningBudget, with wikiHomeReasoningEffort at inherit).');
+      expect(lines[0]).toContain('reasoning_tokens=3000, answer_bytes=10,');
+      expect(lines[0]).toContain('its reasoning (8 characters) began "thinking"; its answer (10 characters) began "{\\"lines\\":["');
+    });
+
+    it.each([
+      ['a spent key limit', new StructuredCallFailure('x', undefined, 'provider_transport_failed',
+        { version: 1, adapterAttempts: 1, sdkAttempts: 1, responses: [], failure: { attempt: 0, kind: 'http', status: 403, spendLimit: true } }),
+        /^The provider refused the call for the page: the key's spend limit or the account's credit ran out, so nothing was written\. Raise the limit/],
+      ['a timeout', new StructuredCallFailure('x', undefined, 'provider_transport_failed',
+        { version: 1, adapterAttempts: 1, sdkAttempts: 1, responses: [], failure: { attempt: 0, kind: 'timeout' } }),
+        /^The call for the page failed: the provider didn't answer in time, so nothing was written\. Build it again\.$/],
+      ['a call never sent', new StructuredCallFailure('x', undefined, 'provider_dispatch_failed'),
+        /^The call for the page wasn't sent: Curator couldn't set it up for the wiki home model, so nothing was written\. Check that its provider has an API key/],
+      ['an answer in the wrong form', new StructuredCallFailure('x', undefined, 'malformed_json'),
+        /^The model's answer for the page wasn't in the form asked for, so nothing was written\. Build it again\.$/],
+      ['a cut-off call with no diagnostics', new StructuredCallFailure('x', undefined, 'truncated'),
+        /^The model ran into its 32,000-token output limit before it finished the page, so nothing was written\. Build it again; if it keeps happening, raise wikiHomeMaxTokens or give/],
+      ['a provider error as thrown', Object.assign(new Error('429 Too many requests'), { status: 429 }),
+        /^The call for the page failed: the provider refused it \(HTTP 429\), so nothing was written\. Build it again\.$/],
+    ])('words %s plainly', (_label, error, expected) => {
+      expect(modelFailureDetail(error, { call: 'page', maxTokens: 32_000 })).toMatch(expected);
+    });
+
+    it('names the rule check when it is the call that failed', async () => {
+      const f = setup({ ruleCheck: Object.assign(new Error('upstream 500'), { status: 500 }) });
+      const { result, lines } = await logged(() => f.call({ node_id: 'dana', dry_run: false }));
+      expect(result).toMatchObject({ ok: true, status: 'error' });
+      expect(result.detail).toBe('The call for the rule check failed: the provider refused it (HTTP 500), so nothing was written. Build it again.');
+      expect(lines).toEqual([expect.stringMatching(/the rule check call failed \(error=Error, provider_failure=http 500, model=home-model, max_tokens=4000, after_s=\d+\)$/)]);
+    });
+  });
+
   it('writes nothing when the check call fails, as when the page call fails, and counts both calls\' cost', async () => {
     const f = setup({ ruleCheck: Object.assign(new Error('upstream 500'), { status: 500 }) });
     const result = await f.call({ node_id: 'dana', dry_run: false });
@@ -1323,3 +1434,417 @@ it('a dossier section list ends where the page adds its own', () => {
   expect(PERSON_SECTIONS.at(-1)).toBe('Open items');
   expect(builtInDossierSections('company')[0]!.name).toBe('What it is');
 });
+
+// Web search for dossiers (#745; owner, 2026-11-29): people need a company, the `web` argument sets
+// `dossier_web` on the note, code keeps only results that name the subject, lines go in their own section.
+describe('dossier web search: who is searched for, and with what (#745)', () => {
+  const vault = { ...(defaultsFor('vault') as unknown as VaultSettings) };
+  const person = (fields: Record<string, unknown>) => ({ title: 'Dana Whitfield', kind: 'person' as const,
+    node: { id: 'dana', fields } as never });
+
+  it('searches for a company by its name, and for a person only with the company their note links them to', () => {
+    expect(dossierWebPlan({ vault }, { title: 'Northwind', kind: 'company', node: { id: 'nw', fields: {} } as never }, true))
+      .toMatchObject({ on: true, query: 'Northwind', companies: [], who: 'Northwind', reason: null });
+    expect(dossierWebPlan({ vault }, person({ company: { value: '[[Northwind Traders|Northwind]]' }, aliases: { value: ['Dana W'] } }), true))
+      .toMatchObject({ on: true, query: 'Dana Whitfield Northwind Traders', companies: ['Northwind Traders'], names: ['Dana Whitfield', 'Dana W'],
+        who: 'Dana Whitfield at Northwind Traders' });
+  });
+
+  it('never searches for a person their note links to no company, and says why', () => {
+    const plan = dossierWebPlan({ vault }, person({}), true);
+    expect(plan).toMatchObject({ wanted: true, on: false, query: null });
+    expect(plan.reason).toMatch(/only with the company their note links them to/);
+    expect(dossierWebPlan({ vault: { ...vault, companyField: null } }, person({ company: { value: '[[Northwind]]' } }), true).reason)
+      .toMatch(/vault map names no company field/);
+    expect(dossierWebPlan({ vault }, person({ company: { value: '[[Northwind]]' } }), false)).toMatchObject({ wanted: false, on: false, reason: null });
+  });
+
+  it('adds the web section once, also when the dossierSections setting already names it', () => {
+    const shape = { noun: 'person', sections: [{ name: 'Who', guide: 'who.' }] };
+    expect(withWebSection(shape, 'person').sections.map(section => section.name)).toEqual(['Who', WEB_SECTION]);
+    const named = { noun: 'person', sections: [{ name: 'Who', guide: 'who.' }, { name: 'from the web', guide: 'mine.' }] };
+    expect(withWebSection(named, 'person')).toEqual(named);
+  });
+
+  it('reads names from links, paths, display text and plain text', () => {
+    expect(namesIn({ value: ['[[Companies/Northwind.md|NW]]', 'Acme, Inc.', '[[Acme, Inc.#About]]'] })).toEqual(['Northwind', 'Acme, Inc.']);
+    expect(namesIn(undefined)).toEqual([]);
+  });
+
+  it('keeps a result about the person only when it names them and their company, as whole words', () => {
+    const names = ['Dana Whitfield'];
+    expect(aboutSubject('Dana Whitfield — Head of Sales at Northwind Traders', names, ['Northwind Traders, Inc.'], false)).toBe(true);
+    expect(aboutSubject('Dana Whitfield, a painter in Lisbon', names, ['Northwind Traders'], false)).toBe(false);
+    expect(aboutSubject('Dana Whitfieldson joins Northwind Traders', names, ['Northwind Traders'], false)).toBe(false);
+    expect(aboutSubject('Dána Whitfield of Northwind Traders', names, ['Northwind Traders'], false)).toBe(true);
+    // A company by its name, its legal ending left off.
+    expect(aboutSubject('Northwind Traders reports record year', ['Northwind Traders LLC'], [], true)).toBe(true);
+    expect(aboutSubject('Northwinds of change', ['Northwind'], [], true)).toBe(false);
+  });
+});
+
+describe('dossier web pages on the page (#745)', () => {
+  const page = (ref: string, extra: Partial<DossierWebResult> = {}): DossierWebResult => ({ ref, title: 'Northwind Traders — About', url: `https://example.com/${ref}`,
+    published: '2026-10-03', text: 'Northwind Traders sells tea.', truncated: false, originalChars: null, ...extra });
+  const web = new Map([['w1', page('w1')], ['w2', page('w2', { published: '2027-01-01', title: 'Q3 [results] | $5M <!-- x -->' })]]);
+  const input = (lines: Parameters<typeof renderDossierPage>[0]['lines']) => renderDossierPage({ kind: 'person',
+    sections: [...PERSON_SECTIONS, WEB_SECTION], lines, memories: new Map([[1, memory(1, 'Dana Whitfield leads the Northwind account.')]]), refs: refs(),
+    sourceTitles: new Map([['kickoff', 'Kickoff call']]), rules: [], lastContact: null, header: '_h_', day, today: '2026-11-21',
+    web, webSection: WEB_SECTION });
+
+  it('writes a web line in its section with the page as a link and the day it was published', () => {
+    const out = input([{ section: WEB_SECTION, text: 'Northwind Traders sells tea.', memory_ids: [], note_ids: [], web_ids: ['w1'] }]);
+    expect(out.content).toContain(`## ${WEB_SECTION}\n\n- Northwind Traders sells tea. · published 2026-10-03 · [Northwind Traders — About](https://example.com/w1)`);
+    expect(out).toMatchObject({ kept: 1, dropped: 0, webLines: 1, undated: 0 });
+  });
+
+  it('leaves out a web line elsewhere, and a line in the web section that cites no page', () => {
+    const out = input([
+      { section: 'Who', text: 'Sells tea.', memory_ids: [1], note_ids: [], web_ids: ['w1'] },
+      { section: WEB_SECTION, text: 'Leads the account.', memory_ids: [1], note_ids: [] },
+      { section: WEB_SECTION, text: 'Cites an unknown page.', memory_ids: [], note_ids: [], web_ids: ['w9'] },
+    ]);
+    expect(out.kept).toBe(0);
+    expect(out.droppedWhy).toEqual({ web_outside_its_section: 1, web_section_without_web: 1, cites_nothing_shown: 1 });
+    expect(droppedPhraseOf(out.droppedWhy)).toBe('1 cited no memory or note it was shown, 1 cited a web page outside its section, 1 sat in the web section without citing a web page');
+  });
+
+  it('writes a link to a name no note has as plain text, and keeps links to notes the build knows (eval, 2026-11-29)', () => {
+    const known = new Set(['dana whitfield', 'northwind traders']);
+    expect(unlinkUnknown('[[Morgan Hale]] leads it; [[Dana Whitfield|Dana]] and [[People/Dana Whitfield.md]] report to [[morgan hale|the CEO]].', known))
+      .toBe('Morgan Hale leads it; [[Dana Whitfield|Dana]] and [[People/Dana Whitfield.md]] report to the CEO.');
+    expect(unlinkUnknown('[[Northwind Traders#About]] and [[DANA WHITFIELD]] stay; ![[logo.png]] goes', known))
+      .toBe('[[Northwind Traders#About]] and [[DANA WHITFIELD]] stay; logo.png goes');
+    const out = renderDossierPage({ kind: 'person', sections: [...PERSON_SECTIONS, WEB_SECTION], memories: new Map(), refs: refs(),
+      sourceTitles: new Map(), rules: [], lastContact: null, header: '_h_', day, today: '2026-11-21', web, webSection: WEB_SECTION,
+      noteTitles: new Set(['dana whitfield', 'kickoff call']),
+      lines: [{ section: WEB_SECTION, text: '[[Morgan Hale]] has been chief executive since 2023; [[Dana Whitfield]] reports to them.', memory_ids: [], note_ids: [], web_ids: ['w1'] },
+        { section: 'History', text: 'Met at the [[Kickoff call]].', memory_ids: [], note_ids: ['n2'] }] });
+    expect(out.content).toContain('- Morgan Hale has been chief executive since 2023; [[Dana Whitfield]] reports to them. · published 2026-10-03');
+    expect(out.content).toContain('- Met at the [[Kickoff call]].');
+  });
+
+  it('shows no published day after the build\'s, and makes a title safe as link text', () => {
+    const out = input([{ section: WEB_SECTION, text: 'Revenue grew.', memory_ids: [], note_ids: [], web_ids: ['w2'] }]);
+    expect(out.content).toContain('- Revenue grew. · [Q3 results \\$5M !-- x --](https://example.com/w2)');
+    expect(out.undated).toBe(1);
+    expect(webLink({ title: '', url: 'https://example.com/a (b)/<c>' })).toBe('[example.com](https://example.com/a%20%28b%29/%3Cc%3E)');
+  });
+});
+
+
+describe('dossier web prompt and schema (#745)', () => {
+  const shape = builtInDossierShape('person');
+  const webShape = { ...shape, sections: [...shape.sections, { name: WEB_SECTION, guide: 'what public pages say.' }] };
+  const request = (web: boolean) => buildDossierRequest({ shape: web ? webShape : shape, owner: 'Avery Stone', evidence: 'E', model: 'm', maxTokens: 10,
+    generatedAt: new Date('2026-11-21T12:00:00Z'), timeZone: 'UTC', web: web ? { section: WEB_SECTION, who: 'Dana Whitfield at Northwind' } : null });
+
+  it('leaves a build with no web pages as it was: no web_ids, no web rule', () => {
+    const plain = request(false);
+    expect(JSON.stringify(plain.schema)).not.toContain('web_ids');
+    expect(plain.system).not.toContain('WEB RESULTS');
+    expect(plain).toEqual(buildDossierRequest({ shape, owner: 'Avery Stone', evidence: 'E', model: 'm', maxTokens: 10,
+      generatedAt: new Date('2026-11-21T12:00:00Z'), timeZone: 'UTC' }));
+  });
+
+  it('offers web_ids and says where web lines go and whom the pages must be about', () => {
+    const web = request(true);
+    expect(JSON.stringify(web.schema)).toContain('web_ids');
+    expect(JSON.stringify(web.schema)).toContain(`"${WEB_SECTION}"`);
+    expect(web.system).toContain(`14. The WEB RESULTS`);
+    expect(web.system).toContain('clearly about Dana Whitfield at Northwind');
+    expect(web.system).toContain(`only in ${WEB_SECTION}`);
+  });
+
+  it('reads web refs leniently, also when given among the notes', () => {
+    expect(parseDossierLines({ lines: [{ section: WEB_SECTION, text: 'x', web_ids: ['[w2]', 'W3'], note_ids: ['n1', 'w4'] }] }))
+      .toEqual([{ section: WEB_SECTION, text: 'x', memory_ids: [], note_ids: ['n1'], web_ids: ['w2', 'w3', 'w4'] }]);
+  });
+});
+
+describe('build-dossier with web search (#745)', () => {
+  const results = [
+    { title: 'Dana Whitfield — Northwind', url: 'https://example.com/dana', snippet: 'Profile.', published: '2026-09-14T00:00:00.000Z' },
+    { title: 'Dana Whitfield, painter', url: 'https://example.org/art', snippet: 'Watercolours from Lisbon.' },
+    { title: 'Not a page', url: 'ftp://example.net/x', snippet: 'Dana Whitfield Northwind' },
+  ];
+  const pages = { 'https://example.com/dana': 'Dana Whitfield is Head of Sales at Northwind since 2025.' };
+  const webOutput = { lines: [
+    { section: 'Who', text: 'Leads the Northwind account.', memory_ids: [1] },
+    { section: WEB_SECTION, text: 'Head of Sales at Northwind since 2025.', web_ids: ['w1'] },
+  ] };
+  const linkedOutput = { lines: [
+    { section: WEB_SECTION, text: 'Reports to [[Morgan Hale]], the chief executive, alongside [[Lee Okafor]] at [[Northwind]].', web_ids: ['w1'] },
+  ] };
+
+  it('dry run: says it would search, with what and what it keeps, and searches nothing', async () => {
+    const f = setup({ webResults: results, pages });
+    const plain = await f.call({ node_id: 'dana' });
+    const result = await f.call({ node_id: 'dana', web: true });
+    expect(result.web).toMatchObject({ current: 'off', would_set: 'on', searches: true, query: 'Dana Whitfield Northwind' });
+    expect(result.web.keeps).toBe('results whose title or text names "Dana Whitfield" and one of "Northwind"');
+    expect(result.web.note).toMatch(/This dry run searched nothing/);
+    expect(plain.web).toMatchObject({ current: 'off', searches: false, can_search: true, query: 'Dana Whitfield Northwind' });
+    // What the build would cost with the box ticked, so the dialog needs no second check.
+    expect(plain.web.with_web).toEqual({ estimated_usd: result.cost.estimated_usd, worst_case_usd: result.cost.worst_case_usd, fits: true, refusal: null });
+    expect(result.web.with_web).toBeUndefined();
+    expect(f.engine.webSearch).not.toHaveBeenCalled();
+    expect(f.engine.fetchUrl).not.toHaveBeenCalled();
+    expect(result.cost.worst_case_usd).toBeGreaterThan(plain.cost.worst_case_usd);
+    expect(result.cost.estimated_usd).toBeGreaterThan(plain.cost.estimated_usd);
+    expect(result.next.arguments).toEqual({ node_id: 'dana', dry_run: false, web: true });
+  });
+
+  it('dry run: a person with no company is not searched for, and the reason is given', async () => {
+    const f = setup({ fields: {} });
+    const result = await f.call({ node_id: 'dana', web: true });
+    expect(result.web).toMatchObject({ searches: false, would_set: 'on', can_search: false });
+    expect(result.web.why_not).toMatch(/names none in company/);
+    expect((await f.call({ node_id: 'dana' })).web).toMatchObject({ can_search: false, searches: false });
+    expect(result.web.note).toMatch(/names none in company\. The dossier is built from the vault alone/);
+  });
+
+  it('sets dossier_web on the note, searches once in the build, keeps only pages about them, and writes their section', async () => {
+    const f = setup({ webResults: results, pages, output: webOutput });
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true, rebuild: 'on-change' });
+    expect(f.engine.updateNodeFields).toHaveBeenCalledTimes(1);
+    expect(f.engine.updateNodeFields).toHaveBeenCalledWith('dana', { dossier: 'on-change', dossier_web: true }, 'Dana Whitfield');
+    expect(f.engine.webSearch).toHaveBeenCalledTimes(1);
+    expect(f.engine.webSearch).toHaveBeenCalledWith('Dana Whitfield Northwind', 5);
+    expect(result).toMatchObject({ status: 'written', lines: 2, dropped: 0, web_lines: 1 });
+    const page = f.stages[0]!.contribution[0]!.content;
+    expect(page).toContain(`## ${WEB_SECTION}\n\n- Head of Sales at Northwind since 2025. · published 2026-09-14 · [Dana Whitfield — Northwind](https://example.com/dana)`);
+    expect(page.indexOf(`## ${WEB_SECTION}`)).toBeLessThan(page.indexOf('## Last contact'));
+    expect(page).toMatch(/from 3 memories, 1 note, 2 meetings and 1 web page\./);
+    expect(f.stages[0]!.contribution[1]!.content).toContain('2 lines; 1 line from 1 of 2 web results (1 did not name them with their company).');
+    // The page call's request: the kept page, not the painter's, and the web schema.
+    const sent = f.requests[0] as { messages: Array<{ content: string }> };
+    const evidence = (JSON.parse(sent.messages[1]!.content) as { evidence: string }).evidence;
+    expect(evidence).toContain('## WEB RESULTS FOR "Dana Whitfield Northwind" (public pages a web search found, not the vault; 1 other result did not name them and was left out');
+    expect(evidence).toContain('### [w1] Dana Whitfield — Northwind · published 2026-09-14\nhttps://example.com/dana\n\nProfile.\n\nDana Whitfield is Head of Sales at Northwind since 2025.');
+    expect(evidence).not.toContain('Watercolours');
+    expect(sent.messages[0]!.content).toContain('"web_ids"');
+    // The capture records the page as an outside source, under the web labels.
+    const live = f.prepares.find(p => !p.dry_run)!;
+    expect(live.bundle.transform).toMatchObject({ assembly: DOSSIER_WEB_ASSEMBLY, prompt: DOSSIER_WEB_TRANSFORM.prompt, schema: DOSSIER_WEB_TRANSFORM.schema });
+    const items = live.bundle.items.filter(item => item.selection === 'dossier-web:v1');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ role: 'source_material', origin: 'opaque', observation: null });
+  });
+
+  it('writes a name only a web page gives as plain text, and keeps links to the subject\'s people and companies', async () => {
+    const f = setup({ webResults: results, pages, output: linkedOutput });
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(result).toMatchObject({ status: 'written', web_lines: 1 });
+    expect(f.stages[0]!.contribution[0]!.content).toContain('- Reports to Morgan Hale, the chief executive, alongside [[Lee Okafor]] at [[Northwind]]. · published 2026-09-14');
+    const sent = f.requests[0] as { messages: Array<{ content: string }> };
+    expect(sent.messages[0]!.content).toContain('A name only a web page gives has no note: write it as plain text, never as a [[link]].');
+  });
+
+  it('reads dossier_web from the note: later builds search without being asked, web false stops it', async () => {
+    const f = setup({ webResults: results, pages, output: webOutput });
+    await f.call({ node_id: 'dana', dry_run: false, web: true });
+    const on = await f.call({ node_id: 'dana' });
+    expect(on.web).toMatchObject({ current: 'on', searches: true });
+    // With the search on, the dry run also gives the cost without it, for a dialog box cleared (Codex, #765).
+    expect(on.web.with_web).toBeUndefined();
+    expect(on.web.without_web.worst_case_usd).toBeLessThan(on.cost.worst_case_usd);
+    expect(on.web.without_web.estimated_usd).toBeLessThan(on.cost.estimated_usd);
+    expect(on.web.without_web.fits).toBe(true);
+    await f.call({ node_id: 'dana', dry_run: false }); // as a nightly rebuild or a restart starts it
+    expect(f.engine.webSearch).toHaveBeenCalledTimes(2);
+    await f.call({ node_id: 'dana', dry_run: false, web: false });
+    expect(f.engine.updateNodeFields).toHaveBeenLastCalledWith('dana', { dossier_web: null }, 'Dana Whitfield');
+    expect(f.engine.webSearch).toHaveBeenCalledTimes(2);
+    expect(f.stages.at(-1)!.contribution[0]!.content).not.toContain(WEB_SECTION);
+  });
+
+  it('keeps a result whose snippet names them when its fetched page does not, and shows the model both (Codex, #765)', async () => {
+    const f = setup({ webResults: [{ title: 'Team', url: 'https://example.com/team', snippet: 'Dana Whitfield, Head of Sales, Northwind.' }],
+      pages: { 'https://example.com/team': 'Home · About · Careers · Contact' }, output: webOutput });
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(result).toMatchObject({ status: 'written', web_lines: 1 });
+    const sent = f.requests[0] as { messages: Array<{ content: string }> };
+    const evidence = (JSON.parse(sent.messages[1]!.content) as { evidence: string }).evidence;
+    expect(evidence).toContain('### [w1] Team\nhttps://example.com/team\n\nDana Whitfield, Head of Sales, Northwind.\n\nHome · About · Careers · Contact');
+  });
+
+  it('builds from the vault alone when the search fails or finds nothing about them, and says so', async () => {
+    const failed = setup({ webResults: new Error('Exa search failed: HTTP 502') });
+    const one = await failed.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(one.status).toBe('written');
+    expect(failed.stages[0]!.contribution[1]!.content).toContain('the web search failed (Exa search failed: HTTP 502), so it was built from the vault alone');
+    expect(JSON.stringify(failed.requests[0])).not.toContain('web_ids');
+    const none = setup({ webResults: [results[1]!] });
+    await none.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(none.stages[0]!.contribution[1]!.content).toContain('none of the 1 web result named them with their company');
+    expect(none.prepares.find(p => !p.dry_run)!.bundle.transform.assembly).toBe(DOSSIER_ASSEMBLY);
+  });
+
+  it('a person with no company is built from the vault alone, with the reason in the reply and the Log', async () => {
+    const f = setup({ fields: {}, webResults: results });
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(f.engine.webSearch).not.toHaveBeenCalled();
+    expect(result.detail).toMatch(/no web search: A person is searched for only with the company their note links them to/);
+  });
+
+  it('leaves web pages out from the last until the capture fits the Engine\'s limits', async () => {
+    const many = [0, 1, 2].map(n => ({ title: `Dana Whitfield at Northwind ${n}`, url: `https://example.com/${n}`, snippet: `Page ${n}.` }));
+    const probe = setup({ webResults: many });
+    const items = (await probe.call({ node_id: 'dana' })).capture.item_count as number;
+    const f = setup({ webResults: many, limits: { itemCount: items + 1 }, output: { lines: [
+      { section: WEB_SECTION, text: 'At Northwind.', web_ids: ['w1'] }, { section: 'Who', text: 'Leads the Northwind account.', memory_ids: [1] }] } });
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(result.status).toBe('written');
+    expect(f.prepares.find(p => !p.dry_run)!.bundle.items.filter(item => item.selection === 'dossier-web:v1')).toHaveLength(1);
+    expect(f.stages[0]!.contribution[1]!.content).toContain('1 line from 1 of 3 web results, 2 more left out to fit the capture limits');
+  });
+
+  it('words what the search came to', () => {
+    const plan = { wanted: true, on: true, reason: null, query: 'Northwind', names: ['Northwind'], companies: [], who: 'Northwind' };
+    expect(webPhrase({ ...plan, wanted: false }, null, 0)).toBe('');
+    expect(webPhrase(plan, { query: 'Northwind', results: [], found: 0, leftOut: 0, failed: null, trimmed: 0 }, 0)).toBe('; the web search found nothing');
+    expect(webPhrase(plan, { query: 'Northwind', results: [{} as DossierWebResult, {} as DossierWebResult], found: 4, leftOut: 2, failed: null, trimmed: 0 }, 3))
+      .toBe('; 3 lines from 2 of 4 web results (2 did not name them)');
+  });
+});
+
+describe('a dossier page before its first build (#762)', () => {
+  it('writes the placeholder in the lane as the build starts, stamped building, and the build takes it over', async () => {
+    const f = setup({ builds: true });
+    // The lane is busy: nothing is written until the build's turn comes (Codex, #777).
+    let release!: () => void;
+    const busy = f.deps.queue.enqueue('other work', () => new Promise<void>(resolve => { release = resolve; }));
+    const queued = await f.call({ node_id: 'dana', dry_run: false });
+    expect(queued).toMatchObject({ ok: true, status: 'queued', page: { title: 'Dana Whitfield Dossier' } });
+    expect(queued.detail).toContain('Its page appears in the vault, saying it is being built, as soon as the build starts.');
+    expect(f.placeholders).toEqual([]);
+    let placeholderAt = -1;
+    f.engine.dossierPlaceholder.mockImplementationOnce(async (_root: string, text: string, dryRun: boolean) => {
+      placeholderAt = f.calls();
+      f.placeholders.push({ root: 'dana', text, dryRun });
+      return { title: 'Dana Whitfield Dossier', created: false };
+    });
+    release();
+    await busy;
+    await Promise.all(f.keepAlive);
+    // Named on a dry run first (before any model call), then written, then stamped building.
+    expect(placeholderAt).toBe(0);
+    expect(f.placeholders.map(p => [p.root, p.dryRun])).toEqual([['dana', true], ['dana', false]]);
+    expect(f.placeholders[1]!.text).toMatch(/Curator is building this dossier/);
+    expect(f.statusWrites[0]).toEqual(['dana', 'building']);
+    // The build wrote the page; its record replaces the placeholder's.
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM dossier_placeholders').get()).toEqual({ n: 0 });
+    expect(f.db.prepare('SELECT node_id, home_id FROM dossiers').all()).toEqual([{ node_id: 'dana', home_id: 'home-1' }]);
+    expect(f.placeholders.filter(p => !p.dryRun)).toHaveLength(1);
+  });
+
+  it('keeps a placeholder whose first build wrote nothing, marked failed and saying why (owner, 2026-11-29)', async () => {
+    const f = setup({ output: { lines: [{ section: 'Who', text: 'Cites nothing known.', memory_ids: [404] }] } });
+    const result = await f.call({ node_id: 'dana', dry_run: false });
+    expect(result).toMatchObject({ ok: true, status: 'error' });
+    expect(f.pageStatus.get('dana')).toBe('failed');
+    const failedText = f.placeholders.filter(p => !p.dryRun).at(-1)!.text;
+    expect(failedText).toMatch(/^_This dossier's first build did not finish\. None of the model's 1 lines could be kept/);
+    expect(failedText).toMatch(/Build it again from the wiki panel on this page or on its note, or with build-dossier\._$/);
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM dossier_placeholders').get()).toEqual({ n: 1 });
+
+    // The dry run still calls it a first build, and building again puts the building text back.
+    f.reconciles.length = 0;
+    expect((await f.call({ node_id: 'dana' })).page.action).toBe('create');
+  });
+
+  it('shows a rebuild of a built dossier as building, and failed when it fails, without touching its text', async () => {
+    const f = setup({ evidence: evidenceFor('dana', { existing_wiki: { home_id: 'home-1', home: { version: 3 } as never } }),
+      homeOf: { dana: 'home-1' }, output: { lines: [] } });
+    recordDossierBuild(f.db, { nodeId: 'dana', pageTitle: 'Dana Whitfield Dossier', homeId: 'home-1', outputRevisionId: 'output-0',
+      builtAt: '2026-11-20T12:00:00.000Z', memoryTotal: 3 });
+    const result = await f.call({ node_id: 'dana', dry_run: false });
+    expect(result).toMatchObject({ ok: true, status: 'error' });
+    expect(f.statusWrites).toEqual([['dana', 'building'], ['dana', 'failed']]);
+    expect(f.placeholders).toEqual([]);
+  });
+
+  it('writes no placeholder where the Engine would name it a wiki, and builds anyway', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const f = setup({ placeholderTitle: 'Dana Whitfield Wiki' });
+    const result = await f.call({ node_id: 'dana', dry_run: false });
+    warn.mockRestore();
+    expect(result).toMatchObject({ ok: true, status: 'written' });
+    expect(f.placeholders.map(p => p.dryRun)).toEqual([true]);
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM dossier_placeholders').get()).toEqual({ n: 0 });
+  });
+
+  it('never writes a placeholder over a page a build has published (Codex, #777)', async () => {
+    const f = setup({ builds: true });
+    await f.call({ node_id: 'dana', dry_run: false });
+    await Promise.all(f.keepAlive);
+    // A second first-build request, made before it knew of the first: its turn finds the page built.
+    await f.call({ node_id: 'dana', dry_run: false });
+    await Promise.all(f.keepAlive);
+    expect(f.placeholders.filter(p => !p.dryRun)).toHaveLength(1);
+  });
+
+  it('checks the note again in the lane and writes nothing for one that became a project meanwhile (Codex, #777)', async () => {
+    const f = setup({ builds: true });
+    let release!: () => void;
+    const busy = f.deps.queue.enqueue('other work', () => new Promise<void>(resolve => { release = resolve; }));
+    await f.call({ node_id: 'dana', dry_run: false });
+    (await f.engine.getNode('dana')).types = ['project'];
+    release();
+    await busy;
+    await Promise.all(f.keepAlive);
+    expect(f.placeholders).toEqual([]);
+    expect(f.statusWrites).toEqual([]);
+    expect(f.calls()).toBe(0);
+  });
+
+  it('lets remove-dossier take a placeholder by its page (Codex, #777)', async () => {
+    const f = setup({ output: { lines: [] } });
+    await f.call({ node_id: 'dana', dry_run: false }); // a first build that wrote nothing: the placeholder stays
+    const handler = makeRemoveDossierHandler(f.deps);
+    const remove = async (args: Record<string, unknown>) => JSON.parse((await handler({ dry_run: true, ...args } as never,
+      { authInfo: { scopes: ['curate:trigger'] } })).content[0]!.text) as Record<string, any>;
+    expect(await remove({ node_id: 'home-1' })).toMatchObject({ ok: true, page: { node_id: 'home-1', title: 'Dana Whitfield Dossier' } });
+    expect(await remove({ node_id: 'home-1', dry_run: false })).toMatchObject({ ok: true, removed: true });
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM dossier_placeholders').get()).toEqual({ n: 0 });
+  });
+
+  describe('a first build whose page write lost its answer (Codex, #777)', () => {
+    const lostAnswer = (input: WikiReconcileInput) => {
+      if (!input.dry_run && input.home.provenance) throw new EngineError('REQUEST_TIMEOUT', 'the request timed out');
+      return undefined;
+    };
+    const engineSays = (f: ReturnType<typeof setup>, outputs: unknown[]) => {
+      const original = f.engine.inspectProvenance.getMockImplementation()!;
+      f.engine.inspectProvenance.mockImplementation((async (request: { select: string }) => request.select === 'node'
+        ? { select: 'node', outputs } : original(request as never)) as never);
+    };
+
+    it('keeps a page that went out, and records the build', async () => {
+      const f = setup({ reconcile: lostAnswer });
+      engineSays(f, [{ receipt: { output_revision_id: 'output-9', committed_at: '2999-01-01T00:00:00.000Z' } }]);
+      const result = await f.call({ node_id: 'dana', dry_run: false });
+      expect(result).toMatchObject({ ok: true, status: 'error' });
+      // Only the placeholder's own write: no failure text over the page that went out.
+      expect(f.placeholders.filter(p => !p.dryRun).map(p => p.text)).toEqual([expect.stringMatching(/Curator is building/)]);
+      expect(getDossier(f.db, 'dana')).toMatchObject({ homeId: 'home-1', outputRevisionId: 'output-9' });
+      expect(f.db.prepare('SELECT COUNT(*) AS n FROM dossier_placeholders').get()).toEqual({ n: 0 });
+    });
+
+    it('says the build failed on a placeholder the Engine shows no write to', async () => {
+      const f = setup({ reconcile: lostAnswer });
+      engineSays(f, []);
+      await f.call({ node_id: 'dana', dry_run: false });
+      expect(f.placeholders.filter(p => !p.dryRun).at(-1)!.text).toMatch(/^_This dossier's first build did not finish\./);
+      expect(getDossier(f.db, 'dana')).toBeNull();
+    });
+
+    it('leaves the text when the Engine can\'t tell', async () => {
+      const f = setup({ reconcile: lostAnswer });
+      await f.call({ node_id: 'dana', dry_run: false });
+      expect(f.placeholders.filter(p => !p.dryRun)).toHaveLength(1);
+    });
+  });
+});
+

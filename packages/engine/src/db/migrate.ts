@@ -1479,6 +1479,29 @@ export function upgradeToWikiStatusVersions(db: Database.Database): void {
 
 export { upgradeToProvenance } from '../provenance/migrate.js';
 
+/** Silent fallbacks (#757): a search provider passed over, a memory added without merging, a setting
+ *  read as defaults (`src/fallbacks/record.ts`). A row counts the fallbacks of one kind in at most
+ *  `FALLBACK_COALESCE_MS` from its `first_at`. The Curator keeps the same table in its own database
+ *  (its migration 43). Idempotent; run on every boot. */
+export function upgradeToFallbackEvents(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fallback_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      service TEXT NOT NULL,
+      failed TEXT NOT NULL,
+      fallback TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      attention INTEGER NOT NULL DEFAULT 0,
+      count INTEGER NOT NULL DEFAULT 1,
+      first_at TEXT NOT NULL,
+      last_at TEXT NOT NULL,
+      detail TEXT
+    );
+    CREATE INDEX IF NOT EXISTS fallback_events_first_at ON fallback_events(first_at);
+    CREATE INDEX IF NOT EXISTS fallback_events_kind ON fallback_events(service, failed, fallback, reason, first_at);
+  `);
+}
+
 /** Nullable classification metadata; does not activate consumers or touch node data. */
 export function upgradeToEnumGroups(db: Database.Database): void {
   db.transaction(() => {

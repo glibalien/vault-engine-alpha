@@ -233,6 +233,38 @@ describe('parseMemoryNote + validateParsedMemoryNote round-trip', () => {
     }
   });
 
+  // `predecessors` (other memories' superseded_by) and `embedded` (a vector is
+  // attached) change without the memory's own revision moving, so a block
+  // rendered before such a change reads as current. They are not the
+  // memory's to edit and are never compared.
+  it('a predecessor or vector the database gained after rendering is not read as an edit', () => {
+    const rendered = renderMemoryNote([SAMPLE_ROW], []);
+    const now = { ...SAMPLE_ROW, predecessors: [7, 9], embedded: true };
+    const parsed = parseMemoryNote(rendered.bytes);
+    if (!parsed.ok) throw new Error('parse failed');
+    const plan = validateParsedMemoryNote(parsed, [now]);
+    if (!plan.ok) throw new Error(`validate failed: ${plan.errors.map((e) => e.message).join('; ')}`);
+    expect(plan.ops.map((o) => o.kind)).toEqual(['noop']);
+
+    const edited = parseMemoryNote(rendered.bytes.replace('concise implementation plans', 'short plans'));
+    if (!edited.ok) throw new Error('parse failed');
+    const editPlan = validateParsedMemoryNote(edited, [now]);
+    if (!editPlan.ok) throw new Error(`validate failed: ${editPlan.errors.map((e) => e.message).join('; ')}`);
+    expect(editPlan.ops.map((o) => o.kind)).toEqual(['content-or-category']);
+  });
+
+  it('an edit to predecessors or embedded is ignored, not applied or rejected', () => {
+    const rendered = renderMemoryNote([SAMPLE_ROW], []);
+    expect(rendered.bytes).toContain('predecessors: []');
+    expect(rendered.bytes).toContain('embedded: false');
+    const edited = rendered.bytes.replace('predecessors: []', 'predecessors: [99]').replace('embedded: false', 'embedded: true');
+    const parsed = parseMemoryNote(edited);
+    if (!parsed.ok) throw new Error('parse failed');
+    const plan = validateParsedMemoryNote(parsed, [SAMPLE_ROW]);
+    if (!plan.ok) throw new Error(`validate failed: ${plan.errors.map((e) => e.message).join('; ')}`);
+    expect(plan.ops.map((o) => o.kind)).toEqual(['noop']);
+  });
+
   it('deletion-by-omission: a canonical block missing from the note is an absent no-op', () => {
     const other = row({ id: 2, content: 'other', source: 'chat', updated_at: '2026-01-01T00:00:00.000Z' });
     const rendered = renderMemoryNote([SAMPLE_ROW], []);

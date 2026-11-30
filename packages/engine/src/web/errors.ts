@@ -14,3 +14,15 @@ export class WebError extends Error {
     this.name = 'WebError';
   }
 }
+
+/**
+ * A keyless search engine answered with a block (a captcha or challenge page, HTTP 202, 403
+ * or 429) rather than results. The search chain rests that engine for a while (#539), so a
+ * backend that is refusing us is not asked again on every call.
+ */
+export class WebBlockedError extends WebError {
+  constructor(message: string) {
+    super('UPSTREAM_ERROR', message);
+    this.name = 'WebBlockedError';
+  }
+}

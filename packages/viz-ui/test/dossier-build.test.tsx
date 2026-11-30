@@ -17,7 +17,7 @@ const status = (over: Partial<WikiRebuildStatus> = {}): WikiRebuildStatus => ({ 
 const preview = (over: Partial<DossierPreview> = {}): DossierPreview => ({ status: 'ready', page_title: 'Dana Whitfield Dossier', action: 'create',
   subject_kind: 'person', reads: { memories: 74, memories_shown: 60, past: 2, rules: 3, notes: 4, meetings: 3, read_in_full: 5 },
   sections: ['Who', 'Relationships', 'Preferences', 'History', 'Open items'], model: 'home-model', calls: 2,
-  estimated_usd: 0.006, worst_case_usd: 0.05, fits: true, refusal: null, remaining_usd: 2, cap_usd: 3, rebuild: 'manual', ...over });
+  estimated_usd: 0.006, worst_case_usd: 0.05, fits: true, refusal: null, remaining_usd: 2, cap_usd: 3, rebuild: 'manual', web: null, ...over });
 const BUILD = 'Build dossier';
 
 function api(over: Partial<DossierApi> = {}) {
@@ -157,4 +157,91 @@ it('turns nightly rebuilds off with the build when the box is cleared', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild dossier' }));
   await screen.findByText(/^Sent to Curator\. This usually takes/);
   expect(a.start).toHaveBeenCalledWith('dana', 'manual');
+});
+
+// Web search (#745): a box in the dialog, as nightly rebuilds have.
+const WEB_BOX = 'Also search the web';
+const webPreview = (web: Partial<NonNullable<DossierPreview['web']>> = {}, over: Partial<DossierPreview> = {}) => preview({ web: { on: false, can_search: true,
+  why_not: null, query: 'Dana Whitfield Northwind', with_web: { estimated_usd: 0.008, worst_case_usd: 0.09, fits: true, refusal: null }, without_web: null, ...web }, ...over });
+
+it('offers no web box when the Curator says nothing of the web', async () => {
+  show(api());
+  await screen.findByRole('button', { name: BUILD });
+  expect(screen.queryByRole('checkbox', { name: WEB_BOX })).toBeNull();
+});
+
+it('ticking the web box shows the cost with the search and sets it with the build', async () => {
+  const a = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview()) });
+  show(a);
+  const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  expect(document.body.textContent).toContain('about $0.006, at most $0.050');
+  expect(document.body.textContent).toContain('It is built from the vault alone.');
+  fireEvent.click(box);
+  const text = document.body.textContent ?? '';
+  expect(text).toContain('about $0.008, at most $0.090');
+  expect(text).toContain('2 paid model calls, after one web search');
+  expect(text).toContain('Saved on Dana Whitfield as dossier_web: true when the build starts');
+  expect(text).toContain('One web search for “Dana Whitfield Northwind”');
+  fireEvent.click(screen.getByRole('button', { name: BUILD }));
+  await screen.findByText(/^Sent to Curator\. This usually takes/);
+  expect(a.start).toHaveBeenCalledWith('dana', undefined, true);
+});
+
+it('turns the web search off with the build when the box is cleared, and leaves it alone otherwise', async () => {
+  const a = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ on: true, with_web: null })) });
+  show(a);
+  const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
+  expect(box.checked).toBe(true);
+  fireEvent.click(box);
+  expect(document.body.textContent).toContain('Taken off Dana Whitfield when the build starts');
+  fireEvent.click(screen.getByRole('button', { name: BUILD }));
+  await screen.findByText(/^Sent to Curator\. This usually takes/);
+  expect(a.start).toHaveBeenCalledWith('dana', undefined, false);
+  cleanup();
+  const kept = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ on: true, with_web: null })) });
+  show(kept);
+  fireEvent.click(await screen.findByRole('button', { name: BUILD }));
+  await screen.findByText(/^Sent to Curator\. This usually takes/);
+  expect(kept.start).toHaveBeenCalledWith('dana');
+});
+
+it('clearing a search the note asks for shows the cost without it, so a build that fits only without it can go ahead (Codex, #765)', async () => {
+  const a = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ on: true, with_web: null,
+    without_web: { estimated_usd: 0.004, worst_case_usd: 0.03, fits: true, refusal: null } },
+    { estimated_usd: 0.008, worst_case_usd: 0.09, fits: false, refusal: 'daily budget: this build could cost up to $0.0900' })) });
+  show(a);
+  await screen.findByRole('checkbox', { name: WEB_BOX });
+  expect((screen.getByRole('button', { name: BUILD }) as HTMLButtonElement).disabled).toBe(true);
+  expect(document.body.textContent).toContain('daily budget: this build could cost up to $0.0900');
+  fireEvent.click(screen.getByRole('checkbox', { name: WEB_BOX }));
+  expect(document.body.textContent).toContain('about $0.004, at most $0.030');
+  expect(document.body.textContent).not.toContain('daily budget: this build could cost up to');
+  fireEvent.click(screen.getByRole('button', { name: BUILD }));
+  await screen.findByText(/^Sent to Curator\. This usually takes/);
+  expect(a.start).toHaveBeenCalledWith('dana', undefined, false);
+});
+
+it('a person with no company gets a disabled box with the reason, and the note\'s setting is left as it is', async () => {
+  const a = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ on: true, can_search: false, query: null, with_web: null,
+    why_not: 'A person is searched for only with the company their note links them to, and "Dana Whitfield" names none in company.' })) });
+  show(a);
+  const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
+  expect(box.disabled).toBe(true);
+  expect(box.checked).toBe(false);
+  expect(document.body.textContent).toContain('names none in company. It is built from the vault alone.');
+  fireEvent.click(screen.getByRole('button', { name: BUILD }));
+  await screen.findByText(/^Sent to Curator\. This usually takes/);
+  expect(a.start).toHaveBeenCalledWith('dana');
+});
+
+it('a search that would not fit today\'s budget stops the build while its box is ticked', async () => {
+  const a = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ with_web: { estimated_usd: 0.008, worst_case_usd: 3, fits: false,
+    refusal: 'daily budget: this build could cost up to $3.0000' } })) });
+  show(a);
+  fireEvent.click(await screen.findByRole('checkbox', { name: WEB_BOX }));
+  expect((screen.getByRole('button', { name: BUILD }) as HTMLButtonElement).disabled).toBe(true);
+  expect(document.body.textContent).toContain('daily budget: this build could cost up to $3.0000');
+  fireEvent.click(screen.getByRole('checkbox', { name: WEB_BOX }));
+  expect((screen.getByRole('button', { name: BUILD }) as HTMLButtonElement).disabled).toBe(false);
 });

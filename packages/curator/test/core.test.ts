@@ -93,6 +93,7 @@ import type { Config } from '../src/config.js';
 import { CAPTURE_COVERAGE_SYSTEM_PROMPT } from '../src/conversation-capture-prompts.js';
 import type { CoreDeps } from '../src/core.js';
 import { UsageReporter } from '../src/usage-reporter.js';
+import { ActionRecorder } from '../src/journal/recorder.js';
 import { enrolProjects } from './project-wiki-fixtures.js';
 
 const BASE_CONFIG = {
@@ -1184,6 +1185,94 @@ describe('correction threading', () => {
   });
 });
 
+describe('plain dry runs do not wait in the build lane (#774)', () => {
+  // The plugin's Rebuild dialog sat at "Checking…" while another wiki built: its free check, a
+  // dry run, queued behind that build.
+  const waited = Symbol('waited');
+  const within = <T>(work: Promise<T>, ms = 200): Promise<T | typeof waited> =>
+    Promise.race([work, new Promise<typeof waited>(resolve => setTimeout(() => resolve(waited), ms))]);
+
+  function laneDeps() {
+    const db = new Database(':memory:'); runMigrations(db); enrolProjects(db, 'Atlas', 'Busy');
+    registerWikiRoot(db, { root_title: 'Topic', root_node_id: 'topic-1', kind: 'topic', source: 'vault', cadence: null, brief: 'b',
+      created_at: new Date().toISOString(), created_by: 'tester' });
+    const engine = {
+      listActiveProjects: vi.fn(async () => [{ id: 'p-1', title: 'Atlas', file_path: '', status: 'open' },
+        { id: 'p-2', title: 'Busy', file_path: '', status: 'open' }]),
+      getNode: vi.fn(async (id: string) => ({ id, title: id === 'p-1' ? 'Atlas' : 'Topic', types: ['project'], fields: {}, body: '' })),
+      findNodesByExactTitle: vi.fn(async () => [] as Array<{ id: string; types: string[] }>),
+      projectEvidence: vi.fn(async () => ({ project: { id: 'p-1', title: 'Atlas', file_path: 'Projects/Atlas.md', status: 'open' },
+        existing_wiki: { home_id: 'home-1', home: { id: 'home-1', wiki_evidence_hash: 'h' }, subpages: [], topology_hash: 't', catalog_valid: true } })),
+      wikiStatus: vi.fn(async (root: string) => ({ root_id: root, home_node_id: null, previous_status: null, status: null, version: 1, written: false })),
+    };
+    const recorder = new ActionRecorder(db);
+    const usage = { setContext: vi.fn(), withContext: vi.fn(async (_context: unknown, work: () => Promise<unknown>) => work()) };
+    const d: CoreDeps = { engine: engine as never, llm: {} as never, queue: new CurationQueue(), db, recorder, usage: usage as never,
+      config: makeConfig({ activeStatuses: ['open'] }) };
+    // Another wiki's build holds the lane, with its run contexts set, until released.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const building = d.queue.enqueue('Busy', async () => {
+      recorder.setContext({ runRef: 'busy-run', trigger: 'on-demand', fn: 'wiki-curation', project: 'Busy' });
+      await held;
+      recorder.record({ action: 'page-created', target: 'Busy', detail: 'written after the dry run' });
+      recorder.setContext(null);
+    });
+    const finish = async () => { release(); await building; };
+    return { db, d, usage, finish };
+  }
+
+  it('answers a project wiki\'s dry run at once, without touching the running build\'s contexts', async () => {
+    const { db, d, usage, finish } = laneDeps();
+    (curateProject as Mock).mockImplementationOnce(async (_e, _l, _c, project: ProjectRef) => {
+      // As the Engine client records a dry-run call.
+      d.recorder!.record({ action: 'wiki-reconciled', target: project.title, detail: 'would reconcile', dryRun: true });
+      return { project: project.title, outcome: 'would_curate', dryRun: true };
+    });
+    const answered = await within(triggerCuration(d, { project: 'Atlas', force: true, dryRun: true }, 'on-demand'));
+    expect(answered).not.toBe(waited);
+    expect((answered as CurateResult[])[0]).toMatchObject({ project: 'Atlas', outcome: 'would_curate', dryRun: true });
+    expect(usage.setContext).not.toHaveBeenCalled();
+    expect(usage.withContext).toHaveBeenCalledWith(expect.objectContaining({ project: 'Atlas' }), expect.any(Function));
+    await finish();
+    // Each kept its own run: the dry run's records under its run ref, the build's under its own.
+    const dryRef = (answered as CurateResult[])[0]!.runRef;
+    expect(db.prepare('SELECT run_ref, kind, action, "function" AS fn, dry_run FROM journal_events ORDER BY id').all()).toEqual([
+      { run_ref: dryRef, kind: 'action', action: 'wiki-reconciled', fn: 'wiki-curation', dry_run: 1 },
+      { run_ref: dryRef, kind: 'summary', action: null, fn: 'wiki-curation', dry_run: 1 },
+      { run_ref: 'busy-run', kind: 'action', action: 'page-created', fn: 'wiki-curation', dry_run: 0 },
+    ]);
+    db.close();
+  });
+
+  it('still queues a paid preview behind the build', async () => {
+    const { db, d, finish } = laneDeps();
+    const preview = triggerCuration(d, { project: 'Atlas', force: true, dryRun: true, preview: true }, 'on-demand');
+    expect(await within(preview)).toBe(waited);
+    await finish();
+    expect((await preview)[0]).toMatchObject({ project: 'Atlas', dryRun: true });
+    db.close();
+  });
+
+  it('answers a topic wiki\'s dry run at once', async () => {
+    const { db, d, finish } = laneDeps();
+    const answered = await within(triggerCuration(d, { project: 'Topic', force: true, dryRun: true }, 'on-demand'));
+    expect(answered).not.toBe(waited);
+    expect((answered as CurateResult[])[0]).toMatchObject({ project: 'Topic', dryRun: true });
+    await finish();
+    db.close();
+  });
+
+  it('answers create-project-wiki\'s dry run at once', async () => {
+    const { db, d, finish } = laneDeps();
+    const answered = await within(createProjectWiki(d, { project: 'Atlas', dryRun: true }));
+    expect(answered).not.toBe(waited);
+    expect(answered).toMatchObject({ ok: true, dry_run: true });
+    await finish();
+    db.close();
+  });
+});
+
 describe('triggerCuration', () => {
   it('curates a single named project (length-1 result, sweep not run)', async () => {
     const active: ProjectRef[] = [
@@ -1936,7 +2025,7 @@ describe('runSweep — topic wikis', () => {
       getNode: vi.fn(async () => ({
         id: 'journal', title: journal.titleAtCommit, types: ['note'], fields: {}, body: 'new journal entry',
       })),
-      webSearch: vi.fn(async () => []),
+      webSearch: vi.fn(async () => ({ results: [], provider: 'exa' })),
     };
     const llm = { structuredCall: vi.fn() };
     const d: CoreDeps = {
@@ -1971,7 +2060,7 @@ describe('runSweep — topic wikis', () => {
       getNode: vi.fn(async () => ({
         id: 'observed-1', title: 'Changed source', types: ['note'], fields: {}, body: 'changed body',
       })),
-      webSearch: vi.fn(async () => []),
+      webSearch: vi.fn(async () => ({ results: [], provider: 'exa' })),
     };
     const d: CoreDeps = {
       engine: engine as never,
@@ -2008,7 +2097,7 @@ describe('runSweep — topic wikis', () => {
     });
     const engine = {
       projectEvidence: vi.fn(async () => freshWikiEvidence('Web Change')),
-      webSearch: vi.fn(async () => current.results),
+      webSearch: vi.fn(async () => ({ results: current.results, provider: 'exa' })),
     };
     const llm = { structuredCall: vi.fn(async () => ({
       output: { verdict: 'material', reasonCode: 'new_development', changedUrls: [current.results[0]!.url] },
@@ -2051,7 +2140,7 @@ describe('runSweep — topic wikis', () => {
     });
     const engine = {
       projectEvidence: vi.fn(async () => freshWikiEvidence(title)),
-      webSearch: vi.fn(async () => current.results),
+      webSearch: vi.fn(async () => ({ results: current.results, provider: 'exa' })),
     };
     const llm = { structuredCall: vi.fn(async () => ({
       output: {
@@ -2084,6 +2173,44 @@ describe('runSweep — topic wikis', () => {
     });
     expect(result).not.toHaveProperty('committedWebHash');
     expect(result).not.toHaveProperty('currentWebHash');
+    db.close();
+  });
+
+  it('pays for no assessment when the probe came from another search provider than the baseline (#539)', async () => {
+    const db = new Database(':memory:'); runMigrations(db); enrolProjects(db, 'A', 'B', 'Project', 'Stale', 'Fresh', 'Done');
+    const title = 'Exa Baseline';
+    registerWebTopic(db, title);
+    const committed = canonicalProbe('https://example.com/from-exa');
+    commitTopicRefreshBaseline(db, {
+      rootTitle: title, sourceProjections: [], observedSourceNodeIds: [],
+      sourceCommittedAt: REFRESH_TS, webProbe: committed, webCommittedAt: REFRESH_TS,
+    });
+    // As a baseline recorded before #539 reads: no provider stored.
+    db.prepare('UPDATE topic_refresh_state SET committed_web_provider = NULL WHERE root_title = ?').run(title);
+    const fromBing = canonicalProbe('https://example.com/from-bing');
+    const engine = {
+      projectEvidence: vi.fn(async () => freshWikiEvidence(title)),
+      webSearch: vi.fn(async () => ({ results: fromBing.results, provider: 'bing' })),
+    };
+    const llm = { structuredCall: vi.fn() };
+    const d: CoreDeps = {
+      engine: engine as never, llm: llm as never,
+      config: makeConfig({ topicEarlyRefreshEnabled: true }), queue: new CurationQueue(), db,
+    };
+
+    const result = await curateTopicTimed(
+      d,
+      { id: `root-${title}`, title, file_path: '', status: null },
+      { source: 'vault+web', cadence: '7d', brief: `Brief ${title}` },
+      { dryRun: false, force: false, trigger: 'scheduled' },
+    );
+
+    expect(engine.webSearch).toHaveBeenCalledTimes(1);
+    expect(llm.structuredCall).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ outcome: 'skipped_cadence_not_due', refreshTrigger: 'not_due', refreshWarnings: ['web_probe_other_provider'] });
+    expect(topicRefreshState(db, title)).toMatchObject({
+      committed_web_hash: committed.hash, committed_web_provider: null, last_probe_hash: null,
+    });
     db.close();
   });
 
@@ -2144,7 +2271,7 @@ describe('runSweep — topic wikis', () => {
       const recordUsage = vi.fn(async () => undefined);
       const engine = {
         projectEvidence: vi.fn(async () => freshWikiEvidence(title)),
-        webSearch: vi.fn(async () => current.results),
+        webSearch: vi.fn(async () => ({ results: current.results, provider: 'exa' })),
         recordUsage,
       };
       const rawLlm = { structuredCall: vi.fn(async () => ({
@@ -2207,7 +2334,7 @@ describe('runSweep — topic wikis', () => {
     });
     const engine = {
       projectEvidence: vi.fn(async () => freshWikiEvidence(title)),
-      webSearch: vi.fn(async () => current.results),
+      webSearch: vi.fn(async () => ({ results: current.results, provider: 'exa' })),
     };
     const usageContext = vi.fn();
     const recorderContext = vi.fn();
@@ -2265,7 +2392,7 @@ describe('runSweep — topic wikis', () => {
       }),
       webSearch: vi.fn(async (query: string) => {
         const title = topics.find(candidate => query.startsWith(candidate));
-        return title === undefined ? [] : currentByTitle.get(title)!.results;
+        return { results: title === undefined ? [] : currentByTitle.get(title)!.results, provider: 'exa' };
       }),
     };
     const llm = { structuredCall: vi.fn(async () => ({

@@ -9,6 +9,7 @@ import { createTestDb } from '../helpers/db.js';
 import { createTempVault } from '../helpers/vault.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
 import { SettingsService } from '../../src/settings/service.js';
+import { setStoredSettings } from '../../src/settings/store.js';
 import { executeMutation } from '../../src/pipeline/execute.js';
 import { ModelCatalog } from '../../src/settings/models.js';
 import { registerAddModel } from '../../src/mcp/tools/add-model.js';
@@ -90,6 +91,7 @@ interface HandlerOpts {
   catalog?: ModelCatalog;
   onCatalogChange?: () => void;
 }
+const NOW = Date.UTC(2026, 10, 29, 12);
 function handler(opts: HandlerOpts) {
   const captured: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {};
   const fake = {
@@ -100,7 +102,7 @@ function handler(opts: HandlerOpts) {
   const catalog = opts.catalog ?? new ModelCatalog(db, { settingsDir: 'Settings' });
   registerAddModel(fake, {
     catalog, noteDeps: noteDeps(), env: opts.env ?? {},
-    fetchImpl: opts.fetchImpl, onCatalogChange: opts.onCatalogChange,
+    fetchImpl: opts.fetchImpl, onCatalogChange: opts.onCatalogChange, now: () => NOW,
   });
   return { fn: captured['add-model']!, catalog };
 }
@@ -290,6 +292,62 @@ describe('add-model', () => {
     const { fn, catalog } = handler({ env: { OPENAI_API_KEY: 'sk' }, fetchImpl: keyedFetch(OPENAI_FIXTURE, []) });
     expect(parse(await fn({ provider: 'openai', model: 'gpt-6-luna', title: 'GPT-6 Luna' })).ok).toBe(true);
     expect(catalog.resolve('GPT-6 Luna')).toMatchObject({ vision: true, pricing: { input: 0.1, output: 0.5 } });
+  });
+
+  // #569: a new note records where its price came from and the day it was checked.
+  describe('price source', () => {
+    beforeEach(() => setStoredSettings(db, 'curator', { tz: 'UTC' }));
+
+    it('records OpenRouter, the static table and a caller\'s price as their sources', async () => {
+      const or = handler({ fetchImpl: openRouterFetch() });
+      expect(parse(await or.fn({ provider: 'openrouter', model: 'vendor/fancy-vision' })).ok).toBe(true);
+      expect(or.catalog.resolve('Fancy Vision')).toMatchObject({ priceSource: 'openrouter', priceChecked: '2026-11-29' });
+      expect(readFileSync(join(vaultPath, 'Settings/Models/Fancy Vision.md'), 'utf8')).toContain('price_source: openrouter');
+
+      const an = handler({ env: { ANTHROPIC_API_KEY: 'ak' }, fetchImpl: keyedFetch(ANTHROPIC_FIXTURE, []) });
+      expect(parse(await an.fn({ provider: 'anthropic', model: 'claude-sonnet-4-6', title: 'Sonnet' })).ok).toBe(true);
+      expect(an.catalog.resolve('Sonnet')).toMatchObject({ priceSource: 'static-table', priceChecked: '2026-11-29' });
+
+      const oa = handler({ env: { OPENAI_API_KEY: 'sk' }, fetchImpl: keyedFetch(OPENAI_FIXTURE, []) });
+      expect(parse(await oa.fn({ provider: 'openai', model: 'gpt-test-chat', pricing: { input: 1, output: 2 } })).ok).toBe(true);
+      expect(oa.catalog.resolve('gpt-test-chat')).toMatchObject({ priceSource: 'manual', priceChecked: '2026-11-29' });
+    });
+
+    it('records a Fireworks price as the page\'s, or the static table\'s when the page gave none', async () => {
+      const alpha = 'accounts/fireworks/models/alpha';
+      const page: typeof fetch = async (url) => String(url).startsWith('https://api.fireworks.ai/')
+        ? jsonResponse(FIREWORKS_FIXTURE)
+        : new Response(ratePage(alpha, '$2 / $0.25 / $6'));
+      const live = handler({ env: { FIREWORKS_API_KEY: 'key' }, fetchImpl: page });
+      expect(parse(await live.fn({ provider: 'fireworks', model: alpha })).ok).toBe(true);
+      expect(live.catalog.resolve('Alpha Model')).toMatchObject({ priceSource: 'fireworks-page', priceChecked: '2026-11-29' });
+
+      const gptOss = 'accounts/fireworks/models/gpt-oss-120b';
+      const fixture = { models: [{ ...FIREWORKS_FIXTURE.models[0]!, name: gptOss, displayName: 'GPT OSS' }], nextPageToken: '' };
+      const down: typeof fetch = async (url) => {
+        if (String(url).startsWith('https://api.fireworks.ai/')) return jsonResponse(fixture);
+        throw new Error('Pricing source down');
+      };
+      const fallback = handler({ env: { FIREWORKS_API_KEY: 'key' }, fetchImpl: down });
+      expect(parse(await fallback.fn({ provider: 'fireworks', model: gptOss })).ok).toBe(true);
+      expect(fallback.catalog.resolve('GPT OSS')).toMatchObject({ pricing: { input: 0.15, output: 0.6 }, priceSource: 'static-table' });
+    });
+
+    it('writes no source for a model with no price', async () => {
+      const { fn, catalog } = handler({ env: { FIREWORKS_API_KEY: 'key' }, fetchImpl: fireworksFetch() });
+      expect(parse(await fn({ provider: 'fireworks', model: 'accounts/fireworks/models/alpha' })).ok).toBe(true);
+      const entry = catalog.resolve('Alpha Model')!;
+      expect(entry.priceSource).toBeUndefined();
+      expect(readFileSync(join(vaultPath, 'Settings/Models/Alpha Model.md'), 'utf8')).not.toContain('price_');
+    });
+
+    it('adds an OpenRouter router, which lists -1 per token, with no price', async () => {
+      const fixture = { data: [{ ...OPENROUTER_FIXTURE.data[1]!, id: 'openrouter/test-router', name: 'Test Router', pricing: { prompt: '-1', completion: '-1' } }] };
+      const { fn, catalog } = handler({ fetchImpl: (async () => jsonResponse(fixture)) as typeof fetch });
+      expect(parse(await fn({ provider: 'openrouter', model: 'openrouter/test-router' })).ok).toBe(true);
+      expect(catalog.resolve('Test Router')!.pricing).toBeUndefined();
+      expect(catalog.issues()).toEqual([]);
+    });
   });
 
   it.each([

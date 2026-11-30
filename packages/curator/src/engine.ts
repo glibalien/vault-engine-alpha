@@ -8,8 +8,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { nodeStatus, statusFields, vaultOf, type BootstrapConfig, type Config } from './config.js';
-import type { ProjectRef, ProjectEvidence, EngineNode, EngineNodeSummary, WikiSections, GapFillCandidate, WebSearchResult, Memory, ChangedNodeRef, SchemaRef, OrgNodeRef, HashedNodeRef, ConversationMeta, CreateNodeArgs, CreateNodePreview, CreateNodeResult, ThemedPageKind, WikiScopeV1, ExistingWiki } from './types.js';
-import type { Envelope, Issue } from '@vault/contract';
+import type { ProjectRef, ProjectEvidence, EngineNode, EngineNodeSummary, WikiSections, GapFillCandidate, WebSearchResult, WebSearchAnswer, Memory, ChangedNodeRef, SchemaRef, OrgNodeRef, HashedNodeRef, ConversationMeta, CreateNodeArgs, CreateNodePreview, CreateNodeResult, ThemedPageKind, WikiScopeV1, ExistingWiki } from './types.js';
+import type { Envelope, FallbackGroup, Issue } from '@vault/contract';
+import { LEGACY_WEB_PROVIDER } from './topic-refresh-evidence.js';
 import type { ActionRecorder } from './journal/recorder.js';
 import {
   captureIdMarkerQuery,
@@ -910,6 +911,17 @@ export class Engine {
     });
   }
 
+  /** A dossier's placeholder home (#762): "<root> Dossier" whose At a glance says how its first build
+   *  stands, with the live sections. An existing home keeps its title and every other section; only
+   *  At a glance is rewritten. `dryRun` names the page and writes nothing. An Engine from before #762
+   *  drops `title_suffix` and names it "<root> Wiki", which the caller checks on the dry run. */
+  async dossierPlaceholder(rootId: string, text: string, dryRun: boolean): Promise<{ node_id?: string; title: string; created: boolean }> {
+    return this.call<{ node_id?: string; title: string; created: boolean }>('wiki-write', {
+      project: rootId, refresh_live: true, dry_run: dryRun, title_suffix: 'Dossier',
+      sections: [{ name: 'At a glance', mode: 'replace', content: text }],
+    });
+  }
+
   /** Re-render only the home's Engine-owned live sections; narrative stays untouched and no model is called.
    *  Engine skips the write when the rendered bytes are unchanged. */
   async wikiRefreshLive(project: string, dryRun: boolean): Promise<void> {
@@ -1031,10 +1043,15 @@ export class Engine {
     });
   }
 
-  /** Public-web search via the engine's EXA-gated web-search tool. */
-  async webSearch(query: string, numResults = 5): Promise<WebSearchResult[]> {
-    const data = await this.call<{ results?: WebSearchResult[] }>('web-search', { query, num_results: numResults });
-    return data.results ?? [];
+  /**
+   * Public-web search via the engine's web-search tool: Exa when the Engine has a key, else (or when
+   * Exa fails) a keyless backup (#539). `provider` names the one that answered; an Engine from before
+   * #539 names none, and every answer it gave was Exa's.
+   */
+  async webSearch(query: string, numResults = 5): Promise<WebSearchAnswer> {
+    const data = await this.call<{ results?: WebSearchResult[]; provider?: unknown }>('web-search', { query, num_results: numResults });
+    const provider = typeof data.provider === 'string' && data.provider.trim() ? data.provider : LEGACY_WEB_PROVIDER;
+    return { results: data.results ?? [], provider };
   }
 
   /** List durable memories via the engine's list-memories tool (typically filtered to source:'curator'). */
@@ -1531,6 +1548,8 @@ export class Engine {
   /** Read-only accounting; retain warnings about unknown pricing. */
   async usageReport(args: Record<string, unknown>): Promise<{ data: {
     groups: Array<Record<string, unknown>>; group_count?: number; totals: Record<string, unknown>;
+    /** Silent fallbacks in range, when asked with include_fallbacks (#757); absent from an older Engine. */
+    fallbacks?: FallbackGroup[]; fallback_group_count?: number;
   }; warnings: Issue[] }> {
     return this.callWithWarnings('usage-report', args);
   }

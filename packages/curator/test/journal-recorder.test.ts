@@ -24,6 +24,30 @@ describe('ActionRecorder', () => {
     });
   });
 
+  it('scopes a context to work outside the queue without touching the shared slot (#774)', async () => {
+    const { db, recorder } = setup();
+    recorder.setContext({ runRef: 'lane', trigger: 'on-demand', fn: 'wiki-curation', project: 'Busy' });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    // Interleaved: the scoped work records while the lane's work is mid-flight, then the lane records again.
+    const scoped = recorder.withContext({ runRef: 'dry', trigger: 'on-demand', fn: 'wiki-curation', project: 'Atlas' }, async () => {
+      recorder.record({ action: 'wiki-reconciled', detail: 'would reconcile', dryRun: true });
+      await held;
+      recorder.summary('wiki-curation', 'Atlas — would curate', {}, true);
+    });
+    recorder.record({ action: 'page-created', detail: 'lane write' });
+    release();
+    await scoped;
+    recorder.record({ action: 'page-refreshed', detail: 'lane write after' });
+    const rows = db.prepare('SELECT run_ref, kind, action, dry_run FROM journal_events ORDER BY id').all();
+    expect(rows).toEqual([
+      { run_ref: 'dry', kind: 'action', action: 'wiki-reconciled', dry_run: 1 },
+      { run_ref: 'lane', kind: 'action', action: 'page-created', dry_run: 0 },
+      { run_ref: 'dry', kind: 'summary', action: null, dry_run: 1 },
+      { run_ref: 'lane', kind: 'action', action: 'page-refreshed', dry_run: 0 },
+    ]);
+  });
+
   it('persists a null-context action AND warns (never a silent drop)', () => {
     const { db, recorder } = setup();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

@@ -48,7 +48,7 @@ it('migration 17 preserves prior controls and rolls back atomically if its table
   expect(db.pragma('user_version', { simple: true })).toBe(16);
   expect(db.prepare("SELECT name FROM sqlite_master WHERE name='home_refresh_requests'").get()).toBeUndefined();
   runMigrations(db);
-  expect(db.pragma('user_version', { simple: true })).toBe(41);
+  expect(db.pragma('user_version', { simple: true })).toBe(44);
   expect(db.prepare('SELECT * FROM provenance_identity').all()).toEqual(identity);
 });
 it('migration 18 preserves existing requests and rolls back alias creation atomically', () => {

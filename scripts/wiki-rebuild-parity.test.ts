@@ -297,7 +297,7 @@ async function topicFixture() {
   const searches: string[] = [];
   f.deps.engine.webSearch = async query => {
     searches.push(query);
-    return [{ url: 'https://example.com/tides', title: 'Tide report', snippet: `web result ${searches.length}` }];
+    return { results: [{ url: 'https://example.com/tides', title: 'Tide report', snippet: `web result ${searches.length}` }], provider: 'exa' };
   };
   f.deps.engine.fetchUrl = async url => ({ url, content: `web page ${searches.length}` });
   f.setPlan({ reviewed_page_ids: [], actions: ['Decisions', 'Risks'].map(facet => ({

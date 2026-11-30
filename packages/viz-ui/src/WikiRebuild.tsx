@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { WikiRebuildRun } from '@vault/query-core';
 import { useWikiRebuild, type WikiRebuildProps } from './use-wiki-rebuild.js';
-import { plainWikiDetail, shortDay, usd } from './wiki-build-text.js';
+import { aheadInLane, laneBusyWith, plainWikiDetail, shortDay, usd, waitingInLane } from './wiki-build-text.js';
 import { Icon } from './icon.js';
 
 function outcome(run: WikiRebuildRun | null, project: string): string {
@@ -28,6 +28,10 @@ export function WikiRebuild(props: WikiRebuildProps) {
   const cap = status?.daily_budget.cap_usd ?? null;
   const left = status?.daily_budget.remaining_usd ?? null;
   const started = phase === 'starting' || phase === 'running' || phase === 'unconfirmed' || phase === 'finished';
+  // Another wiki's build in the lane: this one would wait its turn (#774).
+  const busy = phase === 'ready' ? laneBusyWith(status, props.project) : null;
+  const ahead = phase === 'running' && status?.queue?.running && waitingInLane(status, props.project)
+    ? aheadInLane(status, props.project) ?? 'the work ahead of it' : null;
   return <section className="vp-dialog" aria-label="Rebuild the whole wiki">
     <h2 ref={heading} tabIndex={-1}>Rebuild the whole {props.project} wiki?</h2>
     {!started && <>
@@ -62,10 +66,13 @@ export function WikiRebuild(props: WikiRebuildProps) {
           {cap !== null && left !== null && <><dt>Today’s Curator budget</dt><dd>{usd(left)} of {usd(cap)} left</dd></>}
         </dl>
       </div>
+      {busy && <p className="vp-hint">Curator is busy with {busy} now. This rebuild will start after it.</p>}
       <p className="vp-free"><Icon name="b-circle-check" />This check was free. Nothing has been spent yet.</p>
     </>}
     {phase === 'starting' && <p role="status">Starting…</p>}
-    {phase === 'running' && <p role="status">Rebuilding. This usually takes a few minutes.</p>}
+    {phase === 'running' && <p role="status">{ahead
+      ? `Queued: it starts when ${ahead === 'the work ahead of it' ? ahead : `“${ahead}”`} finishes.`
+      : 'Rebuilding. This usually takes a few minutes.'}</p>}
     {phase === 'finished' && <div role="status">
       <p>{outcome(run, props.project)}</p>
     </div>}

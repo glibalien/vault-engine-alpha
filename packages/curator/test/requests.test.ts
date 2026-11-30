@@ -29,8 +29,8 @@ const row = (over: Partial<PageRequestInsert> = {}): PageRequestInsert => ({
 describe('page_requests migration', () => {
   it('migration #2 creates the table (runMigrations applies all, user_version is current max)', () => {
     const db = freshDb();
-    expect(db.pragma('user_version', { simple: true })).toBe(41);
-    expect(MIGRATIONS.map(m => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
+    expect(db.pragma('user_version', { simple: true })).toBe(44);
+    expect(MIGRATIONS.map(m => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]);
     db.close();
   });
 });

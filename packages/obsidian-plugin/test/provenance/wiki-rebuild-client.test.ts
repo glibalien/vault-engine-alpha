@@ -261,7 +261,7 @@ it('previews and builds a dossier with build-dossier, the tool an AI caller has,
   expect(await dossier.check('dana')).toEqual({ status: 'ready', page_title: 'Dana Whitfield Dossier', action: 'create', subject_kind: 'person',
     reads: { memories: 74, memories_shown: 60, past: 2, rules: 1, notes: 4, meetings: 3, read_in_full: 5 },
     sections: ['Who', 'Relationships', 'History'], model: 'Home Model', calls: 2,
-    estimated_usd: 0.006, worst_case_usd: 0.05, fits: true, refusal: null, remaining_usd: 2, cap_usd: 3, rebuild: 'on-change' });
+    estimated_usd: 0.006, worst_case_usd: 0.05, fits: true, refusal: null, remaining_usd: 2, cap_usd: 3, rebuild: 'on-change', web: null });
   expect(await dossier.start('dana')).toEqual({ status: 'queued', page_title: 'Dana Whitfield Dossier' });
   // Nightly rebuilds set with the build, which writes the note's field before it reads the note (#714).
   expect(await dossier.start('dana', 'manual')).toEqual({ status: 'queued', page_title: 'Dana Whitfield Dossier' });
@@ -272,6 +272,26 @@ it('previews and builds a dossier with build-dossier, the tool an AI caller has,
     { name: 'build-dossier', arguments: { node_id: 'dana', dry_run: false, rebuild: 'manual' } },
     { name: 'curator-status', arguments: { project: 'Dana Whitfield Dossier' } },
   ]);
+});
+
+it('reads what a dossier\'s dry run says of the web, and asks for it with the build (#745)', async () => {
+  const { conn, dossier } = client(async req => reply(req.arguments.dry_run
+    ? { ...dossierPreview, web: { current: 'off', searches: false, can_search: true, query: 'Dana Whitfield Northwind', keeps: 'results…',
+      with_web: { estimated_usd: 0.008, worst_case_usd: 0.09, fits: true, refusal: null }, note: 'Off.' } }
+    : { ok: true, dry_run: false, status: 'queued', subject: dossierPreview.subject, page: { title: 'Dana Whitfield Dossier' },
+      queued_at: 'now', detail: 'Queued.', follow: { tool: 'curator-status', arguments: { project: 'Dana Whitfield Dossier' } } }));
+  expect((await dossier.check('dana') as { web: unknown }).web).toEqual({ on: false, can_search: true, why_not: null, query: 'Dana Whitfield Northwind',
+    with_web: { estimated_usd: 0.008, worst_case_usd: 0.09, fits: true, refusal: null }, without_web: null });
+  await dossier.start('dana', undefined, true);
+  await dossier.start('dana', 'on-change', false);
+  expect(conn.call.mock.calls.slice(1).map(([req]) => req.arguments)).toEqual([
+    { node_id: 'dana', dry_run: false, web: true },
+    { node_id: 'dana', dry_run: false, rebuild: 'on-change', web: false },
+  ]);
+  const refused = client(async () => reply({ ...dossierPreview, web: { current: 'on', searches: false, can_search: false,
+    why_not: 'A person is searched for only with the company their note links them to.', note: '' } }));
+  expect((await refused.dossier.check('dana') as { web: unknown }).web).toEqual({ on: true, can_search: false,
+    why_not: 'A person is searched for only with the company their note links them to.', query: null, with_web: null, without_web: null });
 });
 
 it('reads a dossier rebuild that does not fit the cap, an answer given at once, and a refusal (#715)', async () => {

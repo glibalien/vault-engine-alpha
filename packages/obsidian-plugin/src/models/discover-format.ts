@@ -26,11 +26,16 @@ export interface CatalogEntry {
   enabled: boolean;
 }
 
-/** The three item shapes a single modal renders across its modes. */
+/** The item shapes a single modal renders across its modes. `refresh` opens the
+ *  "Refresh prices" window (#755) from both the provider list and the catalog list. */
 export type DiscoverItem =
   | { kind: 'provider'; provider: ModelProvider }
   | { kind: 'remote'; m: DiscoveredModelRow }
-  | { kind: 'catalog'; title: string; enabled: boolean; provider: ModelProvider };
+  | { kind: 'catalog'; title: string; enabled: boolean; provider: ModelProvider }
+  | { kind: 'refresh' };
+
+/** The refresh row's label, also what a catalog filter is matched against. */
+export const REFRESH_PRICES_LABEL = 'Refresh prices of the catalog models…';
 
 /** Compact context-window label: 2000000 → "2M", 1500000 → "1.5M", 200000 → "200k", 512 → "512".
  *  Million-scale windows are ordinary now, and "1000k ctx" reads as a rendering bug. */

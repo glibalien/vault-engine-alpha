@@ -135,3 +135,28 @@ describe('makeModelService.toggle with another settings folder (#449)', () => {
     expect(call).toHaveBeenCalledWith({ name: 'get-node', arguments: { file_path: 'Settings/Models/My Model.md' } });
   });
 });
+
+// #755
+describe('makeModelService.refreshPrices and undo', () => {
+  it('runs refresh-model-pricing with the dry-run and overwrite flags and returns its report', async () => {
+    const report = { dry_run: true, would_write: 0, counts: {}, models: [] };
+    const { connect, call } = fakeConnect(() => ({ ok: true, data: report }));
+    const svc = makeModelService(SETTINGS, connect);
+    expect(await svc.refreshPrices({ dryRun: true, overwriteManual: true })).toEqual({ ok: true, report });
+    expect(call).toHaveBeenCalledWith({ name: 'refresh-model-pricing', arguments: { dry_run: true, overwrite_manual: true } });
+  });
+
+  it('surfaces a refusal and a transport error as a message', async () => {
+    const { connect } = fakeConnect(() => ({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'boom' } }));
+    expect(await makeModelService(SETTINGS, connect).refreshPrices({ dryRun: false, overwriteManual: false })).toEqual({ ok: false, message: 'boom' });
+    const down = vi.fn(async () => { throw new Error('no engine'); });
+    expect(await makeModelService(SETTINGS, down as never).undo('op')).toEqual({ ok: false, message: 'no engine' });
+  });
+
+  it('commits the undo of one operation and reports what it put back', async () => {
+    const { connect, call } = fakeConnect(() => ({ ok: true, data: { dry_run: false, operations: [], conflicts: [], total_undone: 2, total_conflicts: 1, total_skipped: 0 } }));
+    const svc = makeModelService(SETTINGS, connect);
+    expect(await svc.undo('op-1')).toEqual({ ok: true, undone: 2, conflicts: 1 });
+    expect(call).toHaveBeenCalledWith({ name: 'undo-operations', arguments: { operation_ids: ['op-1'], dry_run: false } });
+  });
+});

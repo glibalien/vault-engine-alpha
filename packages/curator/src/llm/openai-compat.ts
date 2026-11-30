@@ -1,5 +1,6 @@
 import { createCallDiagnostics, validTokenCount, type CallDiagnosticsCollector } from './diagnostics.js';
 import { countSdkAttempts, type SdkAttemptTally } from './sdk-attempts.js';
+import { keepCutOffSample } from './cut-off-sample.js';
 import type OpenAI from 'openai';
 import { openAiCompatUsage, reportsCacheWrites, type OpenAiCompatProvider } from '@vault/llm';
 import { PROVIDERS } from '@vault/settings-registry';
@@ -356,13 +357,15 @@ export class OpenAiCompatLlmClient implements LlmClient {
         throw redactedOutputFailure('invalid_content_type', choice.finish_reason, failureUsage);
       }
       if (choice.finish_reason === 'length') {
-        if (failClosed) {
-          throw redactedOutputFailure('truncated', choice.finish_reason, failureUsage);
-        }
-        throw new StructuredCallFailure(
-          `synthesis output truncated at ${req.maxTokens} tokens (model ${req.model}) — raise max_tokens`,
-          failureUsage,
-        );
+        const failure = failClosed
+          ? redactedOutputFailure('truncated', choice.finish_reason, failureUsage)
+          : new StructuredCallFailure(
+            `synthesis output truncated at ${req.maxTokens} tokens (model ${req.model}) — raise max_tokens`,
+            failureUsage,
+          );
+        // Beside the failure, never on it: for a caller's server log only.
+        keepCutOffSample(failure, choice.message);
+        throw failure;
       }
       if (choice.finish_reason === 'content_filter') {
         throw redactedOutputFailure('content_filtered', choice.finish_reason, failureUsage);

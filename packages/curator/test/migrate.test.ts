@@ -17,6 +17,41 @@ function getConversationCaptureLedger(db: Database.Database, conversationId: str
 }
 
 describe('runMigrations', () => {
+  it('adds the dossier placeholders at 44 (#762)', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, MIGRATIONS.filter(migration => migration.version <= 43));
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'dossier_placeholders'").get()).toBeUndefined();
+    runMigrations(db);
+    runMigrations(db);
+    expect(version(db)).toBe(44);
+    expect(columnNames(db, 'dossier_placeholders')).toEqual(['node_id', 'page_title', 'home_id', 'written_at']);
+  });
+
+  it('adds the fallback record and the journal\'s marks at 43 (#757)', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, MIGRATIONS.filter(migration => migration.version <= 42));
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'fallback_events'").get()).toBeUndefined();
+    runMigrations(db);
+    runMigrations(db);
+    expect(version(db)).toBe(44);
+    expect(columnNames(db, 'fallback_events')).toEqual(['id', 'service', 'failed', 'fallback', 'reason', 'attention', 'count', 'first_at', 'last_at', 'detail']);
+    expect(columnNames(db, 'fallback_journal_marks')).toEqual(['source', 'through']);
+  });
+
+  it('adds the topic web providers at 42, leaving baselines from before NULL (#539)', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, MIGRATIONS.filter(migration => migration.version <= 41));
+    db.prepare("INSERT INTO topic_refresh_state (root_title, committed_web_hash) VALUES ('Topic', ?)").run('a'.repeat(64));
+    expect(columnNames(db, 'topic_refresh_state')).not.toContain('committed_web_provider');
+    runMigrations(db);
+    runMigrations(db);
+    expect(version(db)).toBe(44);
+    expect(columnNames(db, 'topic_refresh_state')).toEqual(expect.arrayContaining(['committed_web_provider', 'last_probe_provider']));
+    expect(db.prepare("SELECT committed_web_provider, last_probe_provider FROM topic_refresh_state WHERE root_title = 'Topic'").get())
+      .toEqual({ committed_web_provider: null, last_probe_provider: null });
+    db.close();
+  });
+
   it('keeps the link sweep\'s notes past 37 and lets a note be applied (#332)', () => {
     const db = new Database(':memory:');
     runMigrations(db, MIGRATIONS.filter(migration => migration.version <= 36));
@@ -24,7 +59,7 @@ describe('runMigrations', () => {
     expect(() => db.prepare("UPDATE link_sweep_notes SET status = 'applied' WHERE node_id = 'a'").run()).toThrow(/CHECK/);
     runMigrations(db);
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('SELECT node_id, status, proposals, failures, checked_at FROM link_sweep_notes ORDER BY node_id').all()).toEqual([
       { node_id: 'a', status: 'reported', proposals: 3, failures: 0, checked_at: '2026-11-18T05:00:00Z' },
       { node_id: 'b', status: 'pending', proposals: 0, failures: 2, checked_at: '2026-11-19T05:00:00Z' },
@@ -39,7 +74,7 @@ describe('runMigrations', () => {
     runMigrations(db, MIGRATIONS.filter(migration => migration.version <= 37));
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'subject_run_verdicts'").get()).toBeUndefined();
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(columnNames(db, 'subject_run_verdicts')).toEqual(['memory_id', 'shown_hash', 'call_hash', 'model', 'decided_at']);
     db.close();
   });
@@ -49,7 +84,7 @@ describe('runMigrations', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'link_sweep_names'").get()).toBeUndefined();
     runMigrations(db);
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(columnNames(db, 'link_sweep_names')).toEqual(['name_key', 'target_id', 'seen_at']);
     expect(columnNames(db, 'link_sweep_names_seeded')).toEqual(['id', 'seeded_at']);
     expect(columnNames(db, 'link_sweep_rechecks')).toEqual(['node_id', 'name', 'queued_at']);
@@ -60,7 +95,7 @@ describe('runMigrations', () => {
     runMigrations(db, MIGRATIONS.filter(migration => migration.version <= 40));
     runMigrations(db);
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(columnNames(db, 'dossier_builds')).toEqual(['run_ref', 'node_id', 'page_title', 'state', 'scheduled', 'queued_at', 'updated_at', 'host', 'pid', 'process_ref']);
     db.close();
   });
@@ -70,7 +105,7 @@ describe('runMigrations', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'dossiers'").get()).toBeUndefined();
     runMigrations(db);
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(columnNames(db, 'dossiers')).toEqual(['node_id', 'page_title', 'home_id', 'output_revision_id', 'built_at', 'memory_total', 'status', 'checked_at']);
     db.close();
   });
@@ -81,13 +116,13 @@ describe('runMigrations', () => {
     db.exec('CREATE TABLE wiki_page_fact_states (page_id TEXT PRIMARY KEY, built_at TEXT NOT NULL, nodes_json TEXT NOT NULL)');
     db.pragma('user_version = 31');
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'wiki_page_fact_states'").get()).toBeUndefined();
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'wiki_page_note_states'").get()).toEqual({ name: 'wiki_page_note_states' });
     // A fresh DB takes the same path without the table.
     const fresh = new Database(':memory:');
     runMigrations(fresh);
-    expect(version(fresh)).toBe(41);
+    expect(version(fresh)).toBe(44);
     db.close();
     fresh.close();
   });
@@ -104,7 +139,7 @@ describe('runMigrations', () => {
     runMigrations(db);
     runMigrations(db);
 
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(columnNames(db, 'page_requests').filter(name => name === 'execution_json')).toEqual(['execution_json']);
     expect(db.prepare('SELECT execution_json FROM page_requests WHERE id=?').get(id)).toEqual({ execution_json: null });
     expect(pinnedPageTitles(db, 'Project')).toEqual(new Set(['Project — Decisions']));
@@ -112,9 +147,9 @@ describe('runMigrations', () => {
   });
   it('applies the real MIGRATIONS list and creates the runs + page_requests tables', () => {
     const db = new Database(':memory:');
-    expect(MIGRATIONS).toHaveLength(41);
+    expect(MIGRATIONS).toHaveLength(44);
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('PRAGMA table_info(runs)').all()).toContainEqual(expect.objectContaining({ name: 'topology_json', type: 'TEXT' }));
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'")
@@ -140,7 +175,7 @@ describe('runMigrations', () => {
     const db = new Database(':memory:');
     runMigrations(db);
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     db.close();
   });
 
@@ -154,7 +189,7 @@ describe('runMigrations', () => {
     runMigrations(db);
 
     // Then
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('PRAGMA table_info(runs)').all().filter((column: unknown) =>
       typeof column === 'object' && column !== null && 'name' in column && column.name === 'topology_json')).toHaveLength(1);
     db.close();
@@ -174,7 +209,7 @@ describe('runMigrations', () => {
 
     runMigrations(db);
 
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('SELECT * FROM runs').get()).toEqual({ ...(before as object), output_policy_hash: null });
     expect(db.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='field_guess_attempts'",
@@ -205,7 +240,7 @@ describe('runMigrations', () => {
     runMigrations(db);
     runMigrations(db);
 
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('SELECT * FROM field_guess_attempts').all()).toEqual(before.map(row => ({ ...(row as Record<string, unknown>), evidence_hash: null, evidence_version: null })));
     expect(db.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='conversation_capture_artifacts'",
@@ -224,7 +259,7 @@ describe('runMigrations', () => {
 
     runMigrations(db);
 
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(columnNames(db, 'conversation_capture_ledger')).toEqual(expect.arrayContaining(['decision_evidence_hash', 'decision_evidence_version']));
     expect(getConversationCaptureLedger(db, 'legacy')).toMatchObject({ decision_evidence_hash: null, decision_evidence_version: null });
     db.close();
@@ -263,7 +298,7 @@ describe('runMigrations', () => {
 
     runMigrations(db);
 
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(getWikiRoot(db, 'Legacy Topic')).toMatchObject({ root_node_id: 'legacy-root' });
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='topic_refresh_sources'").all()).toHaveLength(1);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_topic_refresh_sources_root_kind'").all()).toHaveLength(1);
@@ -302,10 +337,12 @@ describe('runMigrations', () => {
     const db = new Database(':memory:');
     db.exec('CREATE TABLE maintenance_jobs (job_id TEXT PRIMARY KEY)');
     db.exec('CREATE TABLE runs (id INTEGER PRIMARY KEY)');
+    // Migration 14 made it on every deployed database; migration 42 adds to it.
+    db.exec('CREATE TABLE topic_refresh_state (root_title TEXT PRIMARY KEY)');
     db.prepare("INSERT INTO maintenance_jobs VALUES ('job-1')").run();
     db.pragma('user_version = 25');
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('SELECT job_id FROM maintenance_jobs').all()).toEqual([{ job_id: 'job-1' }]);
     expect(columnNames(db, 'wiki_evidence_manifests')).toEqual(['project', 'evidence_hash', 'components_json', 'curated_at']);
     expect(columnNames(db, 'wiki_deferred_creates')).toEqual(['root_title', 'evidence_hash', 'count']);
@@ -317,7 +354,7 @@ describe('runMigrations', () => {
     runMigrations(db, MIGRATIONS.filter(m => m.version <= 26));
     db.prepare("INSERT INTO wiki_evidence_manifests VALUES ('Project', 'h', '{}', '2026-10-25T05:00:00.000Z')").run();
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('SELECT project FROM wiki_evidence_manifests').all()).toEqual([{ project: 'Project' }]);
     expect(db.prepare('SELECT COUNT(*) AS c FROM wiki_deferred_creates').get()).toEqual({ c: 0 });
     db.close();
@@ -328,7 +365,7 @@ describe('runMigrations', () => {
     runMigrations(db, MIGRATIONS.filter(m => m.version <= 27));
     db.prepare("INSERT INTO wiki_deferred_creates VALUES ('Project', 'h', 2)").run();
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('SELECT root_title, count FROM wiki_deferred_creates').all()).toEqual([{ root_title: 'Project', count: 2 }]);
     expect(columnNames(db, 'wiki_stage_checkpoints')).toEqual(['root_title', 'fingerprint', 'planning_json', 'pages_json', 'created_at']);
     expect(db.prepare('SELECT COUNT(*) AS c FROM wiki_stage_checkpoints').get()).toEqual({ c: 0 });
@@ -340,7 +377,7 @@ describe('runMigrations', () => {
     runMigrations(db, MIGRATIONS.filter(m => m.version <= 28));
     db.prepare("INSERT INTO wiki_stage_checkpoints VALUES ('Project', 'fp', '{}', '[]', '2026-10-25T12:00:00.000Z')").run();
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare('SELECT root_title FROM wiki_stage_checkpoints').all()).toEqual([{ root_title: 'Project' }]);
     expect(columnNames(db, 'budget_charges')).toEqual(['charged_at', 'amount_usd']);
     expect(db.prepare('SELECT COUNT(*) AS c FROM budget_charges').get()).toEqual({ c: 0 });
@@ -352,7 +389,7 @@ describe('runMigrations', () => {
     runMigrations(db, MIGRATIONS.filter(m => m.version <= 20));
     expect(version(db)).toBe(20);
     runMigrations(db);
-    expect(version(db)).toBe(41);
+    expect(version(db)).toBe(44);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'maintenance_%'").all()).toEqual([]);
     db.close();
   });

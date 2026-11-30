@@ -11,7 +11,7 @@ import { EngineError } from './engine.js';
 import type { Engine } from './engine.js';
 import type { CurationQueue } from './queue.js';
 import { projectBuildKey, projectBuildKeys, SWEEP_BUILD_KEY, type BackgroundBuilds, type InFlightBuild } from './background-builds.js';
-import type { UsageReporter } from './usage-reporter.js';
+import type { UsageReporter, UsageRunContext } from './usage-reporter.js';
 import { curateProject, curateRequestedPage, type PageRequestSpec, type RequestedPageOutcome } from './curate.js';
 import { curateTopic, topicRefreshCommitMaterial } from './topic.js';
 import {
@@ -35,6 +35,7 @@ import {
   explicitTopicRefreshSources,
   observedTopicRefreshSources,
   replaceExplicitTopicRefreshSources,
+  storedWebProvider,
   storeTopicProbeCache,
   topicRefreshState,
 } from './db/topic-refresh.js';
@@ -75,7 +76,7 @@ import { runMemoryNoteRefresh } from './memory-note-refresh.js';
 import { runFieldGuessSweep } from './field-guess/sweep.js';
 import type { RunBudgetFactory } from './budget.js';
 import type { FieldGuessSweepResult } from './field-guess/types.js';
-import type { ActionRecorder } from './journal/recorder.js';
+import type { ActionRecorder, JournalRunContext } from './journal/recorder.js';
 import { budgetRefusalDetail, type BudgetGate } from './budget.js';
 import { deleteEvidenceManifest, readEvidenceManifest, writeEvidenceManifest, type EvidenceManifest } from './db/evidence-manifests.js';
 import { deletePageNoteStates, pageNoteEntries, readPageNoteStates, writePageNoteStates, type PageNoteState } from './db/page-note-states.js';
@@ -601,6 +602,7 @@ function uniqueWarnings(
 function canonicalProbeFromStored(
   hash: string | null | undefined,
   snapshotJson: string | null | undefined,
+  provider: string | null | undefined,
 ): CanonicalWebProbe | undefined {
   if (hash == null || snapshotJson == null) return undefined;
   const parsed = JSON.parse(snapshotJson) as { version?: unknown; results?: unknown };
@@ -620,7 +622,7 @@ function canonicalProbeFromStored(
       published: item['published'] as string | null,
     });
   }
-  const built = buildCanonicalWebProbe(inputs);
+  const built = buildCanonicalWebProbe(inputs, storedWebProvider(provider));
   if (!built.ok || built.probe.hash !== hash || built.probe.snapshotJson !== snapshotJson) return undefined;
   return built.probe;
 }
@@ -650,8 +652,13 @@ function topicRefreshSnapshot(deps: CoreDeps, rootTitle: string): TopicRefreshSt
   const committedWebProbe = canonicalProbeFromStored(
     state?.committed_web_hash,
     state?.committed_web_snapshot_json,
+    state?.committed_web_provider,
   );
-  const lastProbe = canonicalProbeFromStored(state?.last_probe_hash, state?.last_probe_snapshot_json);
+  const lastProbe = canonicalProbeFromStored(
+    state?.last_probe_hash,
+    state?.last_probe_snapshot_json,
+    state?.last_probe_provider,
+  );
   const lastAssessment = storedAssessment(state);
   return {
     pendingSourceChange: state?.pending_source_change === 1,
@@ -733,13 +740,13 @@ async function scheduledTopicAdmissionSafe(
     }),
     probeWeb: async () => {
       const query = [root.title, spec.brief ?? ''].filter(Boolean).join(' ');
-      const results = await deps.engine.webSearch(query, deps.config.webSearchResults);
-      return buildCanonicalWebProbe(results.map(result => ({
+      const answer = await deps.engine.webSearch(query, deps.config.webSearchResults);
+      return buildCanonicalWebProbe(answer.results.map(result => ({
         url: result.url,
         title: result.title,
         snippet: result.snippet,
         published: result.published ?? null,
-      })));
+      })), answer.provider);
     },
     assessWeb: async (committed, current) => {
       deps.usage?.setContext({
@@ -916,6 +923,31 @@ async function fulfillPendingRequests(deps: CoreDeps, project: ProjectRef, trigg
 }
 
 /**
+ * A dry run with no paid preview: no model calls and no writes. It doesn't wait in the build lane
+ * (#774): a rebuild dialog's free check used to queue behind another wiki's build until that build
+ * ended. Outside the lane it must not touch the shared run slots a build in the lane is using, so
+ * it runs `inOwnContext`. A paid preview stays in the lane.
+ */
+export function isPlainDryRun(opts: { readonly dryRun: boolean; readonly preview?: boolean | undefined }): boolean {
+  return opts.dryRun && !(opts.preview ?? false);
+}
+
+/** `work` in the build lane, or at once for a plain dry run (#774). */
+function inLaneUnlessPlainDryRun<T>(deps: CoreDeps, label: string, opts: { readonly dryRun: boolean; readonly preview?: boolean | undefined },
+  work: () => Promise<T>): Promise<T> {
+  return isPlainDryRun(opts) ? work() : deps.queue.enqueue(label, work);
+}
+
+/** A plain dry run's body, attributed by scope and never through the shared `setContext` slots
+ *  (#774): a build in the lane is using those, and a dry run setting then clearing them took the
+ *  build's journal and spend attribution with it. What the dry run records keeps its own run. */
+function inOwnContext<T>(deps: CoreDeps, journal: JournalRunContext, work: () => Promise<T>): Promise<T> {
+  const usage: UsageRunContext = { project: journal.project ?? '', runRef: journal.runRef ?? '' };
+  const recorded = deps.recorder ? () => deps.recorder!.withContext(journal, work) : work;
+  return deps.usage ? deps.usage.withContext(usage, recorded) : recorded();
+}
+
+/**
  * Curate one project, timing the work inside the queue thunk (so duration_ms
  * excludes queue-wait and curateProject stays pure), then record the run. `ts`
  * is also captured at work-start, not at record-time, so the row reflects when
@@ -927,14 +959,17 @@ async function curateTimed(deps: CoreDeps, requested: ProjectRef, opts: CurateOp
   let durationMs = 0;
   let ts = new Date().toISOString(); // overwritten at work-start inside the thunk
   const runRef = randomUUID();
-  const result = await queue.enqueue(requested.title, async () => {
+  const plain = isPlainDryRun(opts);
+  const result = await inLaneUnlessPlainDryRun(deps, requested.title, opts, async () => {
     // A rename is followed here, in the queue, so the title below is the one its state now lives under.
     const project = resolveProjectRenames(deps, [requested], opts.dryRun)[0]!;
     ts = new Date().toISOString();
     const t0 = Date.now();
-    deps.usage?.setContext({ project: project.title, runRef });
-    deps.recorder?.setContext({ runRef, trigger: opts.trigger, fn: 'wiki-curation', project: project.title });
-    try {
+    if (!plain) {
+      deps.usage?.setContext({ project: project.title, runRef });
+      deps.recorder?.setContext({ runRef, trigger: opts.trigger, fn: 'wiki-curation', project: project.title });
+    }
+    const curate = async (): Promise<CurateResult> => {
       // remove-wiki may have run while this waited in the queue.
       if (registeredProjects(deps, [project]).length === 0) {
         return { project: project.title, outcome: 'error' as const, detail: noProjectWikiDetail(project.title), dryRun: opts.dryRun };
@@ -966,10 +1001,17 @@ async function curateTimed(deps: CoreDeps, requested: ProjectRef, opts: CurateOp
       deps.recorder?.summary('wiki-curation', wikiSummaryLine(project.title, res),
         { outcome: res.outcome, errors: res.outcome === 'error' ? 1 : 0 }, opts.dryRun);
       return res;
+    };
+    try {
+      return plain
+        ? await inOwnContext(deps, { runRef, trigger: opts.trigger, fn: 'wiki-curation', project: project.title }, curate)
+        : await curate();
     } finally {
       durationMs = Date.now() - t0;
-      deps.usage?.setContext(null);
-      deps.recorder?.setContext(null);
+      if (!plain) {
+        deps.usage?.setContext(null);
+        deps.recorder?.setContext(null);
+      }
     }
   });
   const withRef: CurateResult = { ...result, runRef };
@@ -1105,11 +1147,14 @@ async function curateTopicInLane(
   const ts = new Date().toISOString();
   const runRef = randomUUID();
   let refreshEvidence: NonNullable<RunContext['refreshEvidence']> | undefined;
+  const plain = isPlainDryRun(opts);
   const result = await (async () => {
     const t0 = Date.now();
-    deps.usage?.setContext({ project: root.title, runRef });
-    deps.recorder?.setContext({ runRef, trigger: opts.trigger, fn: 'topic-curation', project: root.title });
-    try {
+    if (!plain) {
+      deps.usage?.setContext({ project: root.title, runRef });
+      deps.recorder?.setContext({ runRef, trigger: opts.trigger, fn: 'topic-curation', project: root.title });
+    }
+    const curate = async (): Promise<CurateResult> => {
       let admission: RuntimeTopicAdmission;
       try {
         admission = await scheduledTopicAdmissionSafe(
@@ -1197,10 +1242,17 @@ async function curateTopicInLane(
           ...topicRefreshJournalStats(res),
         }, opts.dryRun);
       return res;
+    };
+    try {
+      return plain
+        ? await inOwnContext(deps, { runRef, trigger: opts.trigger, fn: 'topic-curation', project: root.title }, curate)
+        : await curate();
     } finally {
       durationMs = Date.now() - t0;
-      deps.usage?.setContext(null);
-      deps.recorder?.setContext(null);
+      if (!plain) {
+        deps.usage?.setContext(null);
+        deps.recorder?.setContext(null);
+      }
     }
   })();
   const withRef: CurateResult = { ...result, runRef };
@@ -1219,8 +1271,10 @@ export function curateTopicTimed(
   ),
   catalogEvidence?: ProjectEvidence & { readonly existing_wiki: ExistingWiki },
 ): Promise<CurateResult> {
-  return deps.queue.enqueue(
+  return inLaneUnlessPlainDryRun(
+    deps,
     root.title,
+    opts,
     () => curateTopicInLane(deps, root, spec, opts, budget, catalogEvidence),
   );
 }
@@ -1653,7 +1707,7 @@ function startTopicBuild(deps: CoreDeps, builds: BackgroundBuilds, topic: string
  * caller, before the queue; the run leaves it as it was. A live run gets its journal entry.
  */
 async function curateTopicOnDemand(deps: CoreDeps, title: string, opts: CurateOpts): Promise<CurateResult> {
-  const result = await deps.queue.enqueue(title, async () => {
+  const result = await inLaneUnlessPlainDryRun(deps, title, opts, async () => {
     const row = wikiRootSafe(deps, title);
     if (row?.kind === 'topic') {
       return curateTopicInLane(deps, { id: row.root_node_id, title: row.root_title, file_path: '', status: null }, topicSpecOf(row), opts);
@@ -1894,7 +1948,8 @@ export async function createProjectWiki(deps: CoreDeps, args: CreateProjectWikiA
     return { ok: true, project: args.project, project_id: inFlight.projectId, dry_run: args.dryRun, created: false,
       home_created: false, first_build: 'in_progress', detail: inFlightDetail(`A build for "${args.project}"`, inFlight) };
   }
-  const opened = await deps.queue.enqueue(`create wiki: ${args.project}`, async () => {
+  // Its dry run (the dialog's free check) only reads, so it doesn't wait behind a build (#774).
+  const opened = await inLaneUnlessPlainDryRun(deps, `create wiki: ${args.project}`, { dryRun: args.dryRun }, async () => {
     let evidence: Awaited<ReturnType<Engine['projectEvidence']>>;
     try {
       evidence = await engine.projectEvidence(args.project, deps.config.meetingReads);
@@ -2368,7 +2423,8 @@ export interface QueuedCuration {
  * queued and reported at once, except a single project that can't be curated (no wiki,
  * paused), which is answered right away. A registered topic wiki's name runs the topic
  * curation the same way (#425). Returns null for a dry run with nothing in flight, which
- * the caller runs synchronously as before.
+ * the caller runs synchronously as before; a plain one doesn't wait behind another wiki's
+ * build either (#774).
  */
 export async function startOnDemandCuration(
   deps: CoreDeps,

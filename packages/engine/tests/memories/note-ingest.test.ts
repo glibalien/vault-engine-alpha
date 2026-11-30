@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -428,6 +428,26 @@ node_id:
       expect(subjectRows(result.data.id)).toEqual([{ name: 'Dana Whitfield', node_id: 'dana', set_by: 'tool' }]);
     });
 
+    it('a memory retired into another after the note was rendered leaves the note editable', async () => {
+      // No subjects on the retired memory, so nothing touches the winner's
+      // revision: only its derived `predecessors` change.
+      const { result: kept } = await service.create({ source: 'chat', content: 'Survivor fact', scope: 'vault', evidence: EV });
+      const { result: gone } = await service.create({ source: 'chat', content: 'Zz retired fact', scope: 'vault', evidence: EV });
+      const { result: other } = await service.create({ source: 'chat', content: 'Other fact', scope: 'vault', evidence: EV, category: 'fact' });
+      if (!kept.ok || !gone.ok || !other.ok) throw new Error('create failed');
+      const rendered = renderMemoryNote(service.snapshotAll(), []);
+      const keptRevision = (db.prepare('SELECT updated_at FROM memories WHERE id = ?').get(kept.data.id) as { updated_at: string }).updated_at;
+      await new Promise((r) => setTimeout(r, 5));
+      await service.expire({ id: gone.data.id, reason: 'contradicted', superseded_by: kept.data.id });
+      expect(db.prepare('SELECT updated_at FROM memories WHERE id = ?').get(kept.data.id)).toEqual({ updated_at: keptRevision });
+
+      writeAndIndexNote(rendered.bytes.replace('category: fact', 'category: preference'));
+      ingest.onFileEvent(NOTE_PATH, 'change');
+      await ingest.drain();
+      expect(db.prepare('SELECT category FROM memories WHERE id = ?').get(other.data.id)).toEqual({ category: 'preference' });
+      expect(db.prepare("SELECT COUNT(*) c FROM edits_log WHERE event_type = 'memory-note-rejected'").get()).toEqual({ c: 0 });
+    });
+
     it('subjects carried onto a memory after the note was rendered make its block stale, not a rejected note', async () => {
       const { result: kept } = await service.create({ source: 'chat', content: 'Survivor fact', scope: 'vault', evidence: EV });
       const { result: gone } = await service.create({ source: 'chat', content: 'Zz retired fact', scope: 'vault', evidence: EV, subjects: ['Rowan Hale'] });
@@ -493,6 +513,55 @@ node_id:
     // Source should still be 'chat'
     const row = db.prepare('SELECT source FROM memories WHERE expired_at IS NULL').get() as { source: string };
     expect(row.source).toBe('chat');
+  });
+
+  it('a rejected note delivered again (a restart) records its rejection receipt once, without a collision', async () => {
+    const { result } = await service.create({ source: 'chat', content: 'chat fact', scope: 'vault', evidence: EV });
+    if (!result.ok) throw new Error('create failed');
+    writeAndIndexNote(renderMemoryNote(service.snapshotAll(), []).bytes.replace('source: chat', 'source: owner'));
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (let i = 0; i < 2; i++) {
+        ingest.onFileEvent(NOTE_PATH, 'change');
+        await ingest.drain();
+      }
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('receipt collision'))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(receipts.findByBlockKey(`mem:${result.data.id}`).map((r) => r.outcome)).toEqual(['rejected']);
+  });
+
+  it('a rejection names the block it is about in edits_log, an existing block and a new: block alike', async () => {
+    const { result } = await service.create({ source: 'chat', content: 'chat fact', scope: 'vault', evidence: EV });
+    if (!result.ok) throw new Error('create failed');
+    const issueKeys = (): string[] => (db.prepare("SELECT details FROM edits_log WHERE event_type = 'memory-note-rejected' ORDER BY id").all() as Array<{ details: string }>)
+      .flatMap((row) => (JSON.parse(row.details) as { issues: Array<{ block_key: string }> }).issues.map((i) => i.block_key));
+
+    // A read-only edit on an existing block (whole-note validation).
+    writeAndIndexNote(renderMemoryNote(service.snapshotAll(), []).bytes.replace('source: chat', 'source: owner'));
+    ingest.onFileEvent(NOTE_PATH, 'change');
+    await ingest.drain();
+    expect(issueKeys()).toEqual([`mem:${result.data.id}`]);
+
+    // A node-scoped draft with no such note (the owner-draft preflight).
+    const uuid = '880e8400-e29b-41d4-a716-446655440000';
+    writeAndIndexNote(`
+<!-- ve:memory:new:${uuid} revision="new" base="sha256:dummy" -->
+~~~~yaml
+id: new:${uuid}
+status: live
+content: A fact about a missing note.
+category: fact
+scope: node
+node_id: no-such-node
+~~~~
+<!-- /ve:memory:new:${uuid} -->
+`);
+    ingest.onFileEvent(NOTE_PATH, 'change');
+    await ingest.drain();
+    expect(issueKeys()).toEqual([`mem:${result.data.id}`, `mem:new:${uuid}`]);
   });
 
   it('duplicate receipt: DUPLICATE_MEMORY is receipted as duplicate, not retried forever', async () => {

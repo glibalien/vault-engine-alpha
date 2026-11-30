@@ -1,6 +1,6 @@
 import type { CoreDeps } from '../core.js';
 import { vaultOf } from '../config.js';
-import { forgetDossier, getDossier, getDossierByHome } from '../db/dossiers.js';
+import { forgetDossier, getDossier, getDossierByHome, getDossierPlaceholderByHome } from '../db/dossiers.js';
 import { wikiRootFor } from '../db/wiki-roots.js';
 import { EngineError } from '../engine.js';
 import type { EngineNode } from '../types.js';
@@ -48,7 +48,9 @@ async function findDossier(deps: Pick<CoreDeps, 'engine' | 'db' | 'config'>, tar
   const wikiType = vaultOf(deps.config).wikiType;
   const isPage = wikiType !== null && (node.types ?? []).includes(wikiType);
   const record = deps.db ? (isPage ? getDossierByHome(deps.db, node.id) : getDossier(deps.db, node.id)) : null;
-  let subjectId = record?.nodeId ?? (isPage ? null : node.id);
+  // A placeholder a first build left (#762) has no build record, only its own (Codex, #777).
+  const placeholder = !record && isPage && deps.db ? getDossierPlaceholderByHome(deps.db, node.id) : null;
+  let subjectId = record?.nodeId ?? placeholder?.nodeId ?? (isPage ? null : node.id);
   let homeId = record?.homeId ?? (isPage ? node.id : null);
   if (subjectId === null) {
     throw new DossierError('NOT_A_DOSSIER', `"${node.title ?? node.id}" is a wiki page the Curator has no dossier record of. Give the person's or company's note instead, or delete the page with delete-node.`);

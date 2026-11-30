@@ -31,7 +31,10 @@ export function dossierPageTitle(dossier: PageDossier | null): string | null {
 
 /**
  * The dossier's status from Curator, read again every few seconds while a build is in flight. When one
- * the panel saw running ends, `onFinished` is called, so the panel can read the page it wrote.
+ * the panel saw running ends, `onFinished` is called, so the panel can read the page it wrote. While the
+ * page itself says `building` and Curator reports no build (another process's, or no Curator connected;
+ * #762), `onFinished` is called at each turn instead, so the panel reads the page again until its status
+ * moves on (Codex, #777).
  */
 export function useDossierStatus(api: DossierApi | undefined, dossier: PageDossier | null, refreshKey = 0,
   onFinished?: () => void): DossierLive {
@@ -42,19 +45,30 @@ export function useDossierStatus(api: DossierApi | undefined, dossier: PageDossi
   const finished = useRef(onFinished);
   finished.current = onFinished;
   const title = dossierPageTitle(dossier);
+  const pageBuilding = dossier?.homeStatus === 'building';
 
   useEffect(() => {
     const turn = ++epoch.current;
     setStatus(null); setError(null);
-    if (!api || !title) { setLoading(false); return; }
-    setLoading(true);
+    if (!title) { setLoading(false); return; }
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // The page read again, then (with Curator) its status, while the page says building.
+    const pageTurn = (then?: () => void): void => {
+      timer = setTimeout(() => { if (turn !== epoch.current) return; finished.current?.(); then?.(); }, DOSSIER_POLL_MS);
+    };
+    if (!api) {
+      setLoading(false);
+      if (pageBuilding) { const again = (): void => pageTurn(again); again(); }
+      return () => { epoch.current++; if (timer !== undefined) clearTimeout(timer); };
+    }
+    setLoading(true);
     let running = false;
     const read = (): void => {
       void api.status(title).then(next => {
         if (turn !== epoch.current) return;
         setStatus(next); setLoading(false); setError(null);
         if (next.in_progress) { running = true; timer = setTimeout(read, DOSSIER_POLL_MS); return; }
+        if (pageBuilding) { pageTurn(read); return; }
         if (running) { running = false; finished.current?.(); }
       }, () => {
         if (turn !== epoch.current) return;
@@ -66,7 +80,7 @@ export function useDossierStatus(api: DossierApi | undefined, dossier: PageDossi
     };
     read();
     return () => { epoch.current++; if (timer !== undefined) clearTimeout(timer); };
-  }, [api, title, refreshKey]);
+  }, [api, title, refreshKey, pageBuilding]);
 
   return { status, loading, error };
 }
@@ -138,9 +152,21 @@ export type DossierChanges = {
 };
 
 /**
+ * What the dossier page's own `wiki_status` says when the Curator can't (#762): a build under way, or
+ * one that ended without writing the page. Null for any other status, which only the Curator explains.
+ */
+export function dossierPageState(dossier: PageDossier): RowState | null {
+  if (dossier.homeStatus === 'building') return { dot: 'busy', label: 'Building now', detail: 'Curator is building this dossier.' };
+  if (dossier.homeStatus === 'failed')
+    return { dot: 'error', label: 'Last build failed', detail: dossier.pageId ? 'Its last build did not finish; the page says what happened.' : null };
+  return null;
+}
+
+/**
  * The dossier's state in a word and a sentence: Curator knows about a build in flight and a failed one;
- * the page's `wiki_status`, which the Curator writes every 30 minutes, says whether it is behind; and
- * on the page itself the panel counts what changed since the build.
+ * the page's `wiki_status` says a build is under way or failed (#762), which shows even when Curator
+ * reports no build (another process's, or one it lost track of), and whether it is behind, which the
+ * Curator writes every 30 minutes; and on the page itself the panel counts what changed since the build.
  */
 export function dossierState(dossier: PageDossier, live: DossierLive, changes: DossierChanges | null = null): RowState {
   const status = live.status;
@@ -151,6 +177,7 @@ export function dossierState(dossier: PageDossier, live: DossierLive, changes: D
       ? { dot: 'busy', label: 'Queued', detail: `Curator is finishing ${ahead ? `“${ahead}”` : 'other work'} first. This build starts after it.` }
       : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. This usually takes a minute or two.` };
   }
+  if (dossier.homeStatus === 'building') return dossierPageState(dossier)!;
   const latest = status?.latest_run ?? null;
   const written = status?.last_written ?? null;
   const failed = latest?.outcome === 'error' && (!written || latest.id > written.id) ? latest : null;
@@ -161,6 +188,8 @@ export function dossierState(dossier: PageDossier, live: DossierLive, changes: D
       label: 'Last build failed',
       detail: `${shortDay(failed.ts)}: ${failed.error?.replace(/\.$/, '') ?? 'it failed'}.${written ? ` The page still shows its ${shortDay(written.ts)} build.` : ''}`,
     };
+  if (dossier.homeStatus === 'failed')
+    return { dot: 'error', label: 'Last build failed', detail: written ? `The page still shows its ${shortDay(written.ts)} build.` : 'Its first build did not finish; the page says what happened.' };
   const counted = changes !== null && changes.sources + changes.memories > 0;
   if (dossier.homeStatus === 'behind' || counted) {
     const parts = changes

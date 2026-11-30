@@ -1,4 +1,5 @@
 import { bindWikiStageClient, type ResolvedWikiStagePolicy } from './wiki-output-policy.js';
+import { recordWikiReadFallback } from './fallbacks.js';
 import { buildHomeRequest } from './home-request.js';
 import { readCaptureLimits, type CaptureLimits } from './provenance-budget.js';
 import { selectHomeEvidence } from './provenance-selection.js';
@@ -79,6 +80,7 @@ export async function gatherGapFillCandidates(
     // But surface it: a silent empty result hides engine/transport problems from the operator.
     collector?.omissions.push({ code: 'gap_fill_unavailable', source: null });
     console.warn(`[curator] gap-fill skipped for ${project.title}: ${errMessage(err)}`);
+    recordWikiReadFallback('wiki-gap-fill', project.title, 'built without leads', err);
     return [];
   }
 }
@@ -198,6 +200,7 @@ export async function projectMemories(
   } catch (error) {
     collector?.omissions.push({ code: 'memory_read_unavailable', source: null });
     console.warn(`[curator] memory fetch skipped for ${project.title}: ${errMessage(error)}`);
+    recordWikiReadFallback('wiki-memories', project.title, 'built without memories', error);
     return [];
   }
 }

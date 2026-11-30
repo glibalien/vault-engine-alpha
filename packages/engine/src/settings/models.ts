@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
-import { resolveModelRef, defaultsFor, FALLBACK_MODELS, MODEL_PROVIDERS, normalizeModelRef, PROVIDERS } from '@vault/settings-registry';
-import type { ModelCatalogEntry, ModelEntryPricing, ModelProvider } from '@vault/settings-registry';
+import { resolveModelRef, defaultsFor, FALLBACK_MODELS, MODEL_PROVIDERS, normalizeModelRef, PRICE_SOURCES, PROVIDERS } from '@vault/settings-registry';
+import type { ModelCatalogEntry, ModelEntryPricing, ModelProvider, PriceSource } from '@vault/settings-registry';
 import { LIKE_ESCAPE, literalPrefixPattern } from '../db/like-pattern.js';
 import { resolveFieldValue, type FieldRow } from '../mcp/field-value.js';
 import { readJson, writeJson } from './store.js';
@@ -37,6 +37,33 @@ function optNum(
 
 const isPositive = (n: number): boolean => n > 0;
 const isNonNegative = (n: number): boolean => n >= 0;
+
+const VALID_PRICE_SOURCES: ReadonlySet<string> = new Set<PriceSource>(PRICE_SOURCES);
+const CHECKED_DAY = /^(\d{4})-(\d{2})-(\d{2})(?:T\S*)?$/;
+
+/** `price_source`: one of {@link PRICE_SOURCES}; anything else is an issue and reads as absent (manual). */
+function optPriceSource(fields: Map<string, unknown>, path: string, issues: CatalogIssue[]): PriceSource | undefined {
+  const raw = fields.get('price_source');
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'string' && VALID_PRICE_SOURCES.has(raw)) return raw as PriceSource;
+  issues.push({ path, message: `price_source must be one of ${PRICE_SOURCES.join(', ')}: ${JSON.stringify(raw)}` });
+  return undefined;
+}
+
+/** `price_checked`: a calendar day (YYYY-MM-DD; a longer ISO time is read as its day); anything
+ *  else is an issue and reads as never checked. */
+function optCheckedDay(fields: Map<string, unknown>, path: string, issues: CatalogIssue[]): string | undefined {
+  const raw = fields.get('price_checked');
+  if (raw === undefined || raw === null) return undefined;
+  const m = typeof raw === 'string' ? CHECKED_DAY.exec(raw.trim()) : null;
+  if (m) {
+    const day = `${m[1]}-${m[2]}-${m[3]}`;
+    const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (date.toISOString().slice(0, 10) === day) return day;
+  }
+  issues.push({ path, message: `price_checked must be a date (YYYY-MM-DD): ${JSON.stringify(raw)}` });
+  return undefined;
+}
 
 /** The two engine settings that hold a model-ref and are resolved via {@link resolveEngineModelEntry}. */
 export type EngineModelKey = 'visionModel' | 'memoryConsolidationModel';
@@ -142,6 +169,7 @@ export class ModelCatalog {
 
   private cachedEntries: ModelCatalogEntry[] | null = null;
   private cachedIssues: CatalogIssue[] = [];
+  private cachedPaths = new Map<string, string>();
 
   constructor(db: Database.Database, opts: { settingsDir: string; env?: Record<string, string | undefined> }) {
     this.db = db;
@@ -158,12 +186,20 @@ export class ModelCatalog {
   invalidate(): void {
     this.cachedEntries = null;
     this.cachedIssues = [];
+    this.cachedPaths = new Map();
   }
 
   /** Cached DB assembly; invalid notes excluded. */
   entries(): ModelCatalogEntry[] {
     this.assemble();
     return this.cachedEntries!;
+  }
+
+  /** The vault path of the note behind a catalog entry (a note in a subfolder of Models/
+   *  keeps its title, so the title alone does not give the path). */
+  pathOf(title: string): string | undefined {
+    this.assemble();
+    return this.cachedPaths.get(title);
   }
 
   /** Per-note validation problems from the last assembly. */
@@ -203,6 +239,7 @@ export class ModelCatalog {
     const entries: ModelCatalogEntry[] = [];
     const issues: CatalogIssue[] = [];
     const seenTitles = new Set<string>();
+    const paths = new Map<string, string>();
 
     for (const row of rows) {
       const fieldRows = this.db.prepare(
@@ -267,12 +304,18 @@ export class ModelCatalog {
         }
       }
 
+      // Where the price came from and when it was last checked. A note without them reads as
+      // a manual price that was never checked (#569).
+      const priceSource = optPriceSource(fields, row.file_path, issues);
+      const priceChecked = optCheckedDay(fields, row.file_path, issues);
+
       // Duplicate titles: first by path order wins, later ones get an issue.
       if (seenTitles.has(title)) {
         issues.push({ path: row.file_path, message: `duplicate model title: ${JSON.stringify(title)}` });
         continue;
       }
       seenTitles.add(title);
+      paths.set(title, row.file_path);
 
       entries.push({
         title, provider: provider as ModelProvider, model, enabled,
@@ -280,10 +323,13 @@ export class ModelCatalog {
         ...(tools !== undefined ? { tools } : {}),
         ...(contextLength !== undefined ? { contextLength } : {}),
         ...(pricing !== undefined ? { pricing } : {}),
+        ...(priceSource !== undefined ? { priceSource } : {}),
+        ...(priceChecked !== undefined ? { priceChecked } : {}),
       });
     }
 
     this.cachedEntries = entries;
     this.cachedIssues = issues;
+    this.cachedPaths = paths;
   }
 }

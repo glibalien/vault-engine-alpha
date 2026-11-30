@@ -135,7 +135,7 @@ export function curatorServerFactory(depsProvider: () => Promise<CoreDeps>, star
     server.registerTool(
       'curator-status',
       {
-        description: 'Read-only curator run history, queue state, and health. Pass project (a project title or a topic wiki\'s name) to get just that wiki: whether it is a project or topic wiki, whether a build is running, its latest run and last written build, its models and today\'s budget. Requires the curate:read scope.',
+        description: 'Read-only curator run history, queue state, and health, including fallbacks: the silent fallbacks of the window (Curator\'s and Engine\'s: a web search Exa failed and a backup answered, a wiki built without its memories, a model setting that matches no model), each with a plain line; attention: true marks one that will not fix itself, so tell the user about those. Pass project (a project title or a topic wiki\'s name) to get just that wiki: whether it is a project or topic wiki, whether a build is running, its latest run and last written build, its models and today\'s budget. Requires the curate:read scope.',
         inputSchema: curatorStatusInput,
       },
       fresh((d) => makeCuratorStatusHandler(d, startedAt)),

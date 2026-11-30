@@ -301,7 +301,7 @@ function closedRefreshWarning(value: unknown): TopicRefreshAdmissionWarning | nu
   switch (value) {
     case 'source_baseline_not_ready': case 'source_read_unavailable':
     case 'web_baseline_not_ready': case 'web_probe_unavailable':
-    case 'web_probe_overflow': case 'assessment_cap_exhausted':
+    case 'web_probe_overflow': case 'web_probe_other_provider': case 'assessment_cap_exhausted':
     case 'assessment_failed': case 'refresh_state_persist_failed':
       return value;
     default: return null;

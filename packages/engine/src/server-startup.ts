@@ -19,6 +19,7 @@ import {
   upgradeToMemoryNoteReceipts,
   upgradeToMemoryHistory,
   upgradeToMemoryConsolidationPending, upgradeToMemoryChangedBy, upgradeToMemorySubjects, upgradeToOAuthReuseTimes,
+  upgradeToFallbackEvents,
   dropRetiredNodeFacts,
   upgradeToProvenance,
   upgradeToWikiStatusVersions,
@@ -50,6 +51,7 @@ import { createProviderClients, providerKeyRef, providerKeysFromEnv } from '@vau
 import { MODEL_PROVIDERS, PROVIDERS } from '@vault/settings-registry';
 import { buildExtractors } from './extraction/setup.js';
 import { buildWebSearch } from './web/setup.js';
+import { recordFallback } from './fallbacks/record.js';
 import { KnownWebAddresses } from './web/known-addresses.js';
 import { ExtractionCache } from './extraction/cache.js';
 import { TranscriptStore } from './extraction/transcript-store.js';
@@ -100,6 +102,8 @@ const databaseWasNew = !existsSync(dbPath);
 if (!databaseWasNew) preflightReferencePolicyVersion(dbPath);
 const db = openDatabase(dbPath);
 createSchema(db);
+// First, so a fallback met by any later step (a settings row read as defaults) can be recorded (#757).
+upgradeToFallbackEvents(db);
 upgradeToPhase2(db);
 upgradeToPhase3(db);
 upgradeToPhase4(db);
@@ -379,8 +383,9 @@ rearmVisionIfChanged = (): void => {
   console.log(`[settings] vision extractor set re-armed (provider=${nextProvider}, modelProvider=${nextEntry.provider})`);
 };
 
-const { provider: webSearchProvider } = buildWebSearch(process.env as Record<string, string | undefined>, usageRecorder);
-if (webSearchProvider) console.log(`Web search enabled (${webSearchProvider.name})`);
+const { search: webSearch } = buildWebSearch(process.env as Record<string, string | undefined>, usageRecorder, fetch,
+  (event) => recordFallback(db, event));
+console.log(`Web search enabled (${webSearch.providers.join(' → ')})`);
 // What web-search has returned to each signed-in client, kept across that client's sessions.
 const knownWebAddresses = new KnownWebAddresses();
 
@@ -691,7 +696,7 @@ const serverFactory = (options?: { surface?: ToolSurface }) => createServer(db, 
   modelCatalog,
   onCatalogChange,
   ...(memoryConsolidator ? { memoryConsolidator } : {}),
-  ...(webSearchProvider ? { webSearchProvider } : {}),
+  webSearch,
   knownWebAddresses,
 });
 

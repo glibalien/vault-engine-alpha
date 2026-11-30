@@ -120,7 +120,8 @@ and `vault-doctor` and `describe-schema` only list it as an orphan field, for in
 ### 4. Preview a curation
 
 Start with a dry run. It reads evidence and reports whether each wiki would be curated and
-why (`would_curate`), without any model calls or vault mutations.
+why (`would_curate`), without any model calls or vault mutations. It answers at once even while
+another wiki is building, since it doesn't wait in the build queue (#774); a `--preview` does.
 
 ```bash
 npm run curate -w vault-curator -- --dry-run --project "Some Project"
@@ -185,7 +186,7 @@ Curator exposes these tools:
 
 | Tool | Scope | Purpose |
 | --- | --- | --- |
-| `curator-status` | `curate:read` | Read run history, queue state, wiki controls, topics, spend, and server health. A run's `topology` is large, so ask for one with `topology_run_id`. `project` returns just that wiki, small enough to poll while it rebuilds, with `kind` (`project`, `topic` or null), `root_node_id` and a topic's `source` |
+| `curator-status` | `curate:read` | Read run history, queue state, wiki controls, topics, spend, silent fallbacks (`fallbacks`), and server health. A run's `topology` is large, so ask for one with `topology_run_id`. `project` returns just that wiki, small enough to poll while it rebuilds, with `kind` (`project`, `topic` or null), `root_node_id` and a topic's `source` |
 | `create-project-wiki` | `curate:trigger` | Start keeping a wiki for a project: empty home, then its first curation, queued so the call replies at once. `wiki: true` on the project note does the same within 15 minutes |
 | `curate-project-wiki` | `curate:trigger` | Preview or curate one project wiki or one topic wiki (by its name), or process all active project wikis. Live runs are queued and the call replies at once; `curator-status` shows the outcome |
 | `reconcile-wiki-pages` | `curate:trigger` | Audit or reconcile the page topology for one exact project or registered topic; defaults to dry-run |
@@ -1306,6 +1307,21 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   then queues the build and replies with `status: "queued"`. `curator-status` with `project`
   set to the page title follows it (`in_progress`, then the run's outcome). The call is
   paid from the daily cap and recorded under the spend purpose `entity-dossier`.
+- **The page shows its build** (#762), as a wiki's home does. A first build writes the page
+  when its turn in the build lane comes, before anything else, once the note is checked
+  again: "<Name> Dossier", saying Curator is building it, with `wiki_status: building`. The
+  build then writes over it. (In the lane, as a wiki's empty home is written: outside it, a
+  second request could write the placeholder over a page the first had just published.)
+  While it waits in the lane, `curator-status` and the panel show it queued. Any build marks the page `building` when it starts, and one that ends
+  without writing it `failed`; a written page is `current`. A first build that never writes
+  the page leaves it, marked `failed`, its text saying the build did not finish, why, and how
+  to build it again (owner, 2026-11-29: keep it rather than delete it; `remove-dossier`
+  deletes it). A `failed` page stays so until a build writes it, whatever the 30-minute
+  check finds; a `building` no build is queued or running for (the Curator was stopped) is
+  settled by that check: `current` or `behind` for a dossier that was built, `failed` for a
+  placeholder. The Obsidian panel shows `building` and `failed` from the page itself, with or
+  without a Curator connection. An Engine from before #762 can't name the placeholder, so
+  none is written and the build runs as before.
 - **The rule check** (#721; owner, 2026-11-21: "drop the breaking lines"). When the subject
   has rules on what may be said, a second call on the same model reads the rules and the
   lines as the page will write them (their days and sources included, and the "Last
@@ -1318,6 +1334,47 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   counts two calls, estimates the check from the last 30 days' checks on the model (else
   4,000 tokens), and holds both calls' worst case against the cap; the check is recorded as
   `entity-dossier-rules`, so the page's own estimate is not averaged with it.
+- **A failed model call** says what happened in plain words, in the run's error (which
+  `curator-status`, the Obsidian dialog and panel, the journal and AI callers show): which call
+  failed (the page or the rule check), what it left (nothing written), and what to try. A call
+  that ran into its output limit says whether it spent the whole limit reasoning and wrote no
+  answer (try a reasoning budget for the wiki home stage, `wikiHomeReasoningBudget` with
+  `wikiHomeReasoningEffort` at `inherit`) or was cut off part way through its answer (raise
+  `wikiHomeMaxTokens`). The server log gets one line per failed call: the reason, the finish
+  reason, the model and the one the provider reported, the limit, the output and reasoning
+  tokens, the answer's size, the provider's request id and how long it ran. For a cut-off answer
+  it adds the first 1,000 and last 2,000 characters of the reasoning and the first 1,000 of the
+  answer, which is how to tell a model going round in circles from one with too much to say.
+  That text goes to the server log only: never to the run record, the usage ledger or the
+  journal.
+- **Web search** (#745; owner, 2026-11-29). Off by default. `web: true` on `build-dossier`
+  writes `dossier_web: true` on the person's or company's note when a live build is queued
+  (`web: false` removes it; it can be set by hand), so that build, later ones and nightly
+  rebuilds also search the web. A company is searched for by its name; a person only with the
+  company their note links them to (the vault map's company field), name and company together,
+  so someone with no company (family, a friend) is never searched for: their dossier is built
+  from the vault alone and the reply and the Log say why. The build makes one `web-search`
+  through the Engine (`webSearchResults` results, the first `webFetchTop` read in full with
+  `fetch-url`, each cut at `webFetchCharCap` characters: the settings topic wikis use; every
+  result keeps its snippet beside the page), then keeps only the results whose title, snippet
+  or page text names the subject (title or alias,
+  accents and case folded, a company's legal ending optional) and, for a person, one of their
+  companies or its aliases. What the kept pages add goes in a section of its own, "From the
+  web", after the vault's sections, each line as
+  `- text · published 2026-10-03 · [Page title](https://…)`; a line citing a page anywhere else
+  is left out, and so is a line there that cites none. A link in such a line stays only when it
+  names a note the build knows (the subject, what it cites, the memories' notes, the people and
+  companies around it); any other is written as plain text, since a name only a web page gives
+  has no note (the first eval on a real model linked a chief executive's name). The prompt tells
+  the model the vault wins where the two disagree, and to leave such a web fact out. The pages are recorded as the page's
+  inputs, as outside sources (no note or memory stands behind them), so they never put a
+  dossier behind; a rebuild searches again. A failed search, or none about the subject, builds
+  from the vault alone and says so in the Log. Pages that would take the capture past the
+  Engine's limits are left out from the last. The dry run searches nothing: it says the note's
+  setting, what `web` would set, the query, what a result must name, and the search's recent
+  average cost (it is recorded on the Engine's account), and counts the pages the build would
+  add in the estimate (at a typical size) and the worst case (every page at its cap). Searching
+  sends the name, and a person's company, to the search provider.
 - **A build cut off by a restart** (#722): a build that never sent its call is started again
   after the restart, through the same checks (a nightly rebuild only if its note still asks for
   it and it is behind); one whose call was out may have been paid, so it is reported (a run
@@ -1330,13 +1387,17 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   dossier (a project or topic wiki: `remove-wiki` deregisters those) and a dossier with a build
   queued or running. The note's `dossier` field is left as it is (#723).
 - **From Obsidian** (#715): **Build dossier for this note**, on a person or company note, shows the
-  dry run (what it reads, the page, the cost and today's budget), builds on confirm, follows the
+  dry run (what it reads, the page, the cost and today's budget), with boxes for nightly rebuilds
+  and for web search (#745: changed from the note's setting, it shows the dry run's
+  `web.with_web` or `web.without_web` cost; greyed out with `web.why_not` when the subject can't
+  be searched for), builds on confirm, follows the
   build with `curator-status` under the page title and opens the page once written. The build runs
   in the lane under its page title, as wiki builds do, so `curator-status`'s `queue.current` names it.
 - **Not built yet:** a CLI.
-- **Golden evals:** `npm run eval:dossier` runs four fictional cases on the configured home
+- **Golden evals:** `npm run eval:dossier` runs five fictional cases on the configured home
   model (a dated timeline with a passed deadline, a company with a fact said only in a meeting,
-  a subject with a rule, an employer a newer memory replaced beside a corrected fact), paid from the daily cap, and checks the pages as code writes them.
+  a subject with a rule, an employer a newer memory replaced beside a corrected fact, a company
+  with web pages one of which the vault contradicts), paid from the daily cap, and checks the pages as code writes them.
   `--dry-run` lists them for free.
 
 ### Scheduled wiki mutation safety
@@ -1547,6 +1608,31 @@ Other names Curator reads from the vault map: a memory's note date (`dateField`,
 last date in the note's title), and gap-fill's search, which leaves out pages of the
 `wikiType` and reads each candidate's status from `projectStatusField` for a project note
 and `taskStatusField` for anything else.
+
+### Silent fallbacks
+
+Some paths carry on with less instead of failing (#757). The Curator records its own in
+`fallback_events` (migration 43): a wiki built without its memories, or a home built without its
+related-note leads, because the read failed; and a model setting that matches no enabled model,
+so the home model or the default model was used, recorded at every settings build until it is
+fixed. The Engine keeps its own record (web search providers that failed, memories added without
+merging, settings read as defaults), read through `usage-report`.
+
+Every journal entry starts with a **Service problems** part when either record has something
+since the last entry: one line per kind, such as "Web search: Exa failed 14 times (HTTP 402).
+Instead: Bing 12, DuckDuckGo 2." A fallback that will not fix itself (a paid provider refusing
+the key or its credit, a model setting that matches nothing, a setting the Engine could not
+read) is marked **Needs attention**, and the entry's first paragraph repeats it ahead of the
+lede, which no model writes. Every fallback needing attention gets its own line, and others do
+up to 20 lines in all; one more line counts the rest by kind, and another the kinds the Engine
+recorded past the 50 it reports at once, so an entry never passes over one in silence. An entry
+reports each record from where the last one stopped
+(`fallback_journal_marks`), up to two minutes before it is written so a fallback is never counted
+twice; the first entry looks back a day, and none looks back more than a week. When the Engine's
+record can't be read the entry says so, and the next one reports it. `curator-status` lists both
+records over its `window_hours` as `fallbacks` (`needs_attention`, `groups` with their `source`,
+up to 50 from each record, `omitted_groups` for the rest, and `engine`: `read`, `not_reported` for
+an Engine from before #757, or `unavailable`).
 
 ### Sweep cost breakdown
 

@@ -56,3 +56,19 @@ export {
 } from './field-guess.js';
 export { isValidWikiPageTitle, WIKI_TITLE_FORBIDDEN_CHARACTERS, wikiPageTitlePrefix, wikiTitleKey } from './wiki-title.js';
 export { withoutWikiLinks } from './wiki-links.js';
+export {
+  FALLBACK_SERVICES,
+  FALLBACK_COALESCE_MS,
+  FALLBACK_RETENTION_DAYS,
+  NO_FALLBACK,
+  classifyFailure,
+  cleanFailureDetail,
+  fallbackLine,
+  fallbackServiceLabel,
+  groupFallbacks,
+  settledUntil,
+  type FallbackEvent,
+  type FallbackGroup,
+  type FallbackKindRow,
+  type FallbackService,
+} from './fallbacks.js';

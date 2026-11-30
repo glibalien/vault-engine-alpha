@@ -147,11 +147,12 @@ export class MemoryNoteIngest {
     const plan = validateParsedMemoryNote(parsed, snapshot);
     if (!plan.ok) {
       this.logRejection(memoryNoteNodeId, plan.errors.map((e) => `${e.block_key}: ${e.message}`));
-      // Receipt the rejected blocks so they don't retry forever on identical input.
+      // Receipt the rejected blocks (audit). The same note is delivered again
+      // at every start, so a rejection already receipted is not recorded twice.
       for (const err of plan.errors) {
-        const blockKey = err.block_key;
-        const editHash = editableMemoryHash({ content: '', category: null, status: 'live' }); // synthetic
-        this.recordReceiptSafe(blockKey, `rejected:${err.message}`, { outcome: 'rejected', details: { message: err.message } });
+        const editHash = `rejected:${err.message}`;
+        if (this.deps.receipts.find(err.block_key, editHash)) continue;
+        this.recordReceiptSafe(err.block_key, editHash, { outcome: 'rejected', details: { message: err.message } });
       }
       return;
     }
@@ -426,7 +427,8 @@ export class MemoryNoteIngest {
         'INSERT INTO edits_log (node_id, timestamp, event_type, details) VALUES (?, ?, ?, ?)',
       ).run(nodeId, Date.now(), 'memory-note-rejected', JSON.stringify({
         messages,
-        issues: messages.map((message) => ({ block_key: message.match(/^(mem:[^:]+(?::[^:]+)?)/)?.[1] ?? 'note', message })),
+        // `mem:<id>: …` or `mem:new:<uuid>: …`; a parse error (`line N: …`) is the note's.
+        issues: messages.map((message) => ({ block_key: message.match(/^(mem:(?:new:)?[^:]+)/)?.[1] ?? 'note', message })),
       }));
     } catch {
       // best-effort

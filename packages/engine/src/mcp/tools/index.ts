@@ -54,6 +54,7 @@ import { registerGetSettings, registerUpdateSettings } from './settings.js';
 import { registerPromptDefaults } from './prompt-defaults.js';
 import { registerDiscoverModels } from './discover-models.js';
 import { registerAddModel } from './add-model.js';
+import { registerRefreshModelPricing } from './refresh-model-pricing.js';
 import { registerListFieldGuessCandidates } from './list-field-guess-candidates.js';
 import { registerSurveyNodes } from './survey-nodes.js';
 import { registerCleanupReport } from './cleanup-report.js';
@@ -62,17 +63,17 @@ import { registerFindMissingNodes } from './find-missing-nodes.js';
 import { registerListInlineTags } from './list-inline-tags.js';
 import { registerMergeNodes } from './merge-nodes.js';
 import { registerRecoverDates } from './recover-dates.js';
-import type { WebSearchProvider } from '../../web/provider.js';
+import type { WebSearch } from '../../web/provider.js';
 import { KnownWebAddresses } from '../../web/known-addresses.js';
 import { resolveAttachmentDir } from '../../pipeline/attachment-dir.js';
 
-export function registerAllTools(server: McpServer, db: Database.Database, ctx?: { writeLock?: import('../../sync/write-lock.js').WriteLockManager; syncLogger?: import('../../sync/sync-logger.js').SyncLogger; vaultPath?: string; attachmentDir?: string; extractionCache?: import('../../extraction/cache.js').ExtractionCache; extractorRegistry?: import('../../extraction/registry.js').ExtractorRegistry; embeddingIndexer?: import('../../search/indexer.js').EmbeddingIndexer; embedder?: import('../../search/embedder.js').Embedder; memoryConsolidator?: import('./memory-consolidation.js').MemoryConsolidator; memoryService?: MemoryService; memoryNoteProjection?: import('../../memories/note-projection.js').MemoryNoteProjection; transcriptStore?: import('../../extraction/transcript-store.js').TranscriptStore; webSearchProvider?: WebSearchProvider; knownWebAddresses?: KnownWebAddresses; usageRecorder?: import('../../usage/recorder.js').UsageRecorder; settingsService?: import('../../settings/service.js').SettingsService; settingsNoteDeps?: import('../../settings/note.js').NoteWriterDeps; modelCatalog?: import('../../settings/models.js').ModelCatalog; onCatalogChange?: () => void }): void {
+export function registerAllTools(server: McpServer, db: Database.Database, ctx?: { writeLock?: import('../../sync/write-lock.js').WriteLockManager; syncLogger?: import('../../sync/sync-logger.js').SyncLogger; vaultPath?: string; attachmentDir?: string; extractionCache?: import('../../extraction/cache.js').ExtractionCache; extractorRegistry?: import('../../extraction/registry.js').ExtractorRegistry; embeddingIndexer?: import('../../search/indexer.js').EmbeddingIndexer; embedder?: import('../../search/embedder.js').Embedder; memoryConsolidator?: import('./memory-consolidation.js').MemoryConsolidator; memoryService?: MemoryService; memoryNoteProjection?: import('../../memories/note-projection.js').MemoryNoteProjection; transcriptStore?: import('../../extraction/transcript-store.js').TranscriptStore; webSearch?: WebSearch; knownWebAddresses?: KnownWebAddresses; usageRecorder?: import('../../usage/recorder.js').UsageRecorder; settingsService?: import('../../settings/service.js').SettingsService; settingsNoteDeps?: import('../../settings/note.js').NoteWriterDeps; modelCatalog?: import('../../settings/models.js').ModelCatalog; onCatalogChange?: () => void }): void {
   registerVaultStats(server, db, ctx?.extractorRegistry, ctx?.embeddingIndexer);
   // One list for the whole process when the caller supplies it; a session of its own otherwise.
   const knownWebAddresses = ctx?.knownWebAddresses ?? new KnownWebAddresses();
   registerFetchUrl(server, undefined, undefined, knownWebAddresses);
-  if (ctx?.webSearchProvider) {
-    registerWebSearch(server, ctx.webSearchProvider, knownWebAddresses);
+  if (ctx?.webSearch) {
+    registerWebSearch(server, ctx.webSearch, knownWebAddresses);
   }
   registerVaultDoctor(server, db);
   if (ctx?.usageRecorder) {
@@ -179,6 +180,11 @@ export function registerAllTools(server: McpServer, db: Database.Database, ctx?:
         catalog: ctx.modelCatalog,
         noteDeps: ctx.settingsNoteDeps,
         env: process.env,
+        ...(ctx.onCatalogChange ? { onCatalogChange: ctx.onCatalogChange } : {}),
+      });
+      registerRefreshModelPricing(server, {
+        catalog: ctx.modelCatalog,
+        noteDeps: ctx.settingsNoteDeps,
         ...(ctx.onCatalogChange ? { onCatalogChange: ctx.onCatalogChange } : {}),
       });
     }

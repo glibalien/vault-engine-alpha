@@ -1,7 +1,9 @@
 import type Database from 'better-sqlite3';
 import type { CoreDeps } from '../core.js';
 import { getDossier, listDossiers, setDossierStatus, type DossierRecord, type DossierStatus } from '../db/dossiers.js';
-import type { Engine } from '../engine.js';
+import type { Engine, WikiStatus } from '../engine.js';
+import { hasDossierBuild } from '../db/dossier-builds.js';
+import { settleDossierPlaceholders } from './placeholder.js';
 import { fieldValue } from '../evidence.js';
 import type { InspectData } from '../provenance-types.js';
 import { DossierError, readDossierMemories } from './evidence.js';
@@ -92,9 +94,25 @@ async function settle(deps: Pick<CoreDeps, 'engine'> & { db: Database.Database }
   setDossierStatus(deps.db, record.nodeId, record.outputRevisionId, status, new Date().toISOString());
 }
 
-/** Check every recorded dossier and write the status of each home that changed. Best effort per dossier. */
+/** The page's own status (#762): `in_flight` while a build of it is queued or running, which stamps
+ *  its own; null when it has none or can't be read, which the check treats as before #762. */
+async function pageStatus(deps: Pick<CoreDeps, 'engine'> & { db: Database.Database }, record: DossierRecord): Promise<WikiStatus | null | 'in_flight'> {
+  if (hasDossierBuild(deps.db, record.nodeId)) return 'in_flight';
+  try {
+    return (await deps.engine.wikiStatus(record.nodeId)).status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Check every recorded dossier and write the status of each home that changed, then settle the
+ * placeholders no build is running for (#762). A page reading `failed` keeps it until a build
+ * writes the page, as a wiki's home does; one reading `building` with no build queued or running
+ * was left by a stopped build and gets the status the check finds. Best effort per dossier.
+ */
 export async function checkDossiers(deps: Pick<CoreDeps, 'engine'> & { db: Database.Database }, log: (line: string) => void,
-  stopped: () => boolean = () => false): Promise<{ checked: number; behind: number }> {
+  stopped: () => boolean = () => false): Promise<{ checked: number; behind: number; placeholdersFailed: number }> {
   let checked = 0;
   let behind = 0;
   for (const record of listDossiers(deps.db)) {
@@ -110,12 +128,16 @@ export async function checkDossiers(deps: Pick<CoreDeps, 'engine'> & { db: Datab
     checked += 1;
     const status: DossierStatus = freshness.behind ? 'behind' : 'current';
     if (freshness.behind) behind += 1;
-    if (status !== record.status) {
-      if (freshness.behind) log(`dossier "${record.pageTitle}" is behind: ${freshness.reasons.join('; ')}`);
+    const page = await pageStatus(deps, record);
+    if (page === 'in_flight' || page === 'failed') continue;
+    if (status !== record.status || page === 'building') {
+      if (freshness.behind && status !== record.status) log(`dossier "${record.pageTitle}" is behind: ${freshness.reasons.join('; ')}`);
+      if (page === 'building') log(`dossier "${record.pageTitle}": a stopped build left it building; now ${status}`);
       await settle(deps, record, status, log);
     }
   }
-  return { checked, behind };
+  const placeholdersFailed = stopped() ? 0 : await settleDossierPlaceholders(deps, log, stopped);
+  return { checked, behind, placeholdersFailed };
 }
 
 /**

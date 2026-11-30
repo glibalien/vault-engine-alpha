@@ -263,7 +263,7 @@ checked is kept with a warning. Exa has no free endpoint, so its key is not chec
 | OpenAI | OpenAI models (GPT-6.1 Terra and GPT-6 Luna offered); memory consolidation; image and scanned-PDF vision | `OPENAI_API_KEY` for Engine and Curator | <https://platform.openai.com/api-keys> |
 | Gemini | Image vision and scanned-PDF text | `GEMINI_API_KEY` for Engine, unless image vision is off | <https://aistudio.google.com/apikey> |
 | Deepgram | Audio transcription | `DEEPGRAM_API_KEY` for Engine | <https://console.deepgram.com/signup?jump=keys> |
-| Exa | Web search | `EXA_API_KEY` for Engine | <https://dashboard.exa.ai/api-keys> |
+| Exa | Better web search; web search works without a key | `EXA_API_KEY` for Engine | <https://dashboard.exa.ai/api-keys> |
 
 Engine extracts attachments, a paid call, as soon as it starts if it has a key that can
 read them. So `engine.env` also sets `EXTRACTION_ENABLED=false`, which Engine reads on its

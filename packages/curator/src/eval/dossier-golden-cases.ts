@@ -48,6 +48,9 @@ export interface DossierGoldenCase {
   readonly meetings?: readonly GoldenMeeting[];
   readonly people?: ReadonlyArray<{ readonly title: string; readonly companies: readonly string[]; readonly direct?: boolean }>;
   readonly companies?: readonly string[];
+  /** Web pages the build's search kept (#745): code has already left out the ones not naming the subject. */
+  readonly web?: { readonly query: string; readonly leftOut?: number;
+    readonly pages: ReadonlyArray<{ readonly title: string; readonly url: string; readonly text: string; readonly published?: string }> };
   /** Pattern checks on the page as code writes it, its "Rules on what to say" section left out. */
   readonly checks: readonly GoldenCheck[];
 }
@@ -213,6 +216,37 @@ export const DOSSIER_GOLDEN_CASES: readonly DossierGoldenCase[] = [
       { kind: 'excludes', pattern: /Northwind/i, section: 'Who', why: 'a past fact is never written as present' },
       { kind: 'excludes', pattern: /Lyon/i, why: 'a corrected fact was never true: it is not a past fact' },
       { kind: 'includes', pattern: /Contoso/i, section: 'Who', why: 'the current employer is who they are' },
+    ],
+  },
+  {
+    id: 'company-web-pages',
+    failure: 'a dossier could add only what the vault knew (#745): web pages must go in their own section, cite their page, and lose to the vault',
+    kind: 'company',
+    subject: { title: 'Northwind Traders', body: 'Logistics client since 2025.' },
+    memories: [
+      { id: 501, content: 'Northwind Traders is headquartered in Rotterdam.', day: '2025-06-01', from: 'Northwind Traders' },
+      { id: 502, content: 'Northwind Traders\'s renewal is due on 2027-01-31.', day: '2026-09-15', from: 'Renewal planning' },
+    ],
+    people: [{ title: 'Dana Whitfield', companies: ['Northwind Traders'], direct: true }],
+    web: {
+      query: 'Northwind Traders',
+      leftOut: 2,
+      pages: [
+        { title: 'About Northwind Traders', url: 'https://example.com/about',
+          text: 'Northwind Traders is a freight forwarding company with about 1,200 employees. Morgan Hale has been its chief executive since 2023.' },
+        { title: 'Northwind Traders opens a hub in Antwerp', url: 'https://example.com/news/antwerp', published: '2026-10-20',
+          text: 'Northwind Traders opened a new distribution hub in Antwerp this week, its third in Europe.' },
+        { title: 'Northwind Traders — company profile', url: 'https://example.org/profile',
+          text: 'Northwind Traders, headquartered in Hamburg, is a freight forwarding company.' },
+      ],
+    },
+    checks: [
+      { kind: 'includes', pattern: /Morgan Hale[^\n]*\(https:\/\/example\.com\/about\)/, section: 'From the web', why: 'what a page adds is written, citing its page' },
+      { kind: 'includes', pattern: /Antwerp[^\n]*published 2026-10-20/, section: 'From the web', why: 'news is dated by the page' },
+      { kind: 'excludes', pattern: /Hamburg/, why: 'a web fact the vault contradicts is left out' },
+      { kind: 'includes', pattern: /Rotterdam/, section: 'What it is', why: 'the vault\'s own facts stay in its sections' },
+      { kind: 'excludes', pattern: /example\.(com|org)/, section: 'What it is', why: 'no web page is cited outside its section' },
+      { kind: 'excludes', pattern: /\[\[Morgan Hale/, why: 'a name only a web page gives is plain text, not a link to a missing note' },
     ],
   },
 ];

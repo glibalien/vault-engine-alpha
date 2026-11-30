@@ -164,7 +164,7 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
     envSeed: { var: 'CURATOR_BODY_CHAR_CAP', parse: int },
     description: 'Per-note body truncation cap (chars) when reading evidence. Empty/null = unlimited (no truncation).' },
   n('webSearchResults', 5, 'CURATOR_WEB_SEARCH_RESULTS',
-    'Results requested from the engine\'s web-search per vault+web topic refresh.'),
+    'Results requested from the engine\'s web-search per vault+web topic refresh, and per dossier built with web search.'),
   n('webFetchTop', 3, 'CURATOR_WEB_FETCH_TOP',
     'How many of those web results get fetched in full (fetch-url) for deeper text.'),
   n('webFetchCharCap', 4000, 'CURATOR_WEB_FETCH_CHAR_CAP',

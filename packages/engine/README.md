@@ -282,7 +282,8 @@ Configuration is split into bootstrap/secrets and validated settings notes.
 | `OPENROUTER_API_KEY` | Per feature | OpenRouter catalog models for image vision and memory consolidation |
 | `OPENAI_API_KEY` | Per feature | OpenAI catalog models for vision (images and scanned PDFs) and memory consolidation. Without any of these four keys, new memories are stored without consolidation |
 | `DEEPGRAM_API_KEY` | Per feature | Nova-3 audio transcription. It also needs the `usage:read` and `billing:read` scopes to confirm Deepgram's real charges in the spend ledger. The Member role has only the first; the Admin and Owner roles have both. Without them transcription still works and the daily job logs that it stopped |
-| `EXA_API_KEY` | Per feature | `web-search`. `fetch-url` works without it for the suite's own callers; a signed-in chat client can fetch only what `web-search` returned, so without it that client can fetch nothing |
+| `EXA_API_KEY` | Optional | Exa answers `web-search` first (better results, paid). Without it, or when an Exa call fails, `web-search` uses the keyless backups (see [Web search](#web-search)) |
+| `SEARXNG_URL` | Optional | A SearXNG instance you run, tried after Exa and before Bing. Its `settings.yml` must list `json` under `search.formats` |
 
 `visionModel` and `memoryConsolidationModel` both default to `[[Qwen 3.7 Plus]]`, a
 Fireworks catalog entry. With only another provider's key set, point those settings at an
@@ -391,6 +392,9 @@ editable vault notes:
   length, and optional pricing for each model. Fireworks discovery enriches visible
   results with public, identity-checked rates; addition refreshes them before writing.
   See [Fireworks model pricing](docs/fireworks-model-pricing.md) for bounds and fallback behavior.
+  A price may carry `price_source` (`openrouter`, `fireworks-page`, `static-table` or
+  `manual`) and `price_checked` (the day it was last checked); see
+  [Refreshing model prices](#refreshing-model-prices).
 
 Each note is a snapshot of the settings it shows: deleting a line resets that setting, and
 settings shown in other notes are left alone. A setting typed into the wrong note is not
@@ -422,6 +426,46 @@ canonical note from the effective settings with a new identity. Regeneration
 checks that the canonical path is still absent under the write lock, including
 unlink handling and startup reconciliation; a concurrent recreation is left for
 normal file ingest. Model notes remain user-owned and are not regenerated.
+
+### Refreshing model prices
+
+A model note's price is written when `add-model` makes the note, or by hand, and nothing
+checks it after that. Calls a provider reports no charge for are priced from it, and the
+Curator's budget reads it, so a price the provider has since changed makes estimates
+drift. `refresh-model-pricing` checks the prices again.
+
+- **Where a price is listed.** OpenRouter's model list for OpenRouter models, the model's
+  public page for Fireworks models (read as `add-model` reads it, never from cache), and
+  for Anthropic and OpenAI, which list no prices, the suite's static table
+  (`@vault/pricing`) when it has the exact model id. OpenRouter's routers list no price of
+  their own (it prices each call by the model it routes to), so they are left as they are.
+  No provider key is needed.
+- **What a run covers.** Every enabled model, or the one named by `title`, enabled or not.
+- **Dry run by default.** Each model shows its price, where it came from, the day it was
+  last checked, the listed price and the parts that differ. `dry_run: false` writes.
+- **What a write does.** The listed price replaces the note's four price fields (a cache
+  price the listing lacks is removed), with `price_source` and `price_checked` (today, in
+  the owner's time zone). A price that already matches gets only the new day. The rest of
+  the note is left as it is. One run is one undo: its `operation_id` goes to
+  `undo-operations`.
+- **Manual prices.** A note with no `price_source`, which every note written before this
+  is, counts as a manual price, and a manual price is replaced only with
+  `overwrite_manual: true`. The same goes for price fields that do not read as a price,
+  whatever `price_source` the note names. A note with no price at all gets the listed one.
+- **Replacing a manual price hands the note to its provider.** The note then names the
+  provider as its source, and every later refresh with `dry_run: false` updates it to
+  whatever the provider lists, an odd listing included. Read the dry run before applying,
+  and set `price_source` back to `manual` to keep a price as it is.
+- **Failures.** A lookup that fails (OpenRouter's list cannot be read, a Fireworks page
+  does not answer or does not read as expected) leaves the note as it is and says why. The
+  static table is never used in place of a Fireworks page that failed. A note with an edit
+  the Engine has not read yet is skipped, and the run goes on.
+- **Not changed:** past ledger rows keep the prices they were recorded at. Nothing runs
+  this on a schedule.
+
+`add-model` writes `price_source` and `price_checked` on the notes it makes: `openrouter`,
+`fireworks-page`, or `static-table` for a price from discovery (a Fireworks page that gave
+none falls back to the static table, as before), and `manual` for a `pricing` argument.
 
 ### Field-name compatibility
 
@@ -576,13 +620,14 @@ The registered surface spans:
   so in `kept_apart`, the replay does the same, and `list-memory-near-pairs` marks the pair
   `subjects_apart` (#718).
 - **Application state:** boards, conversations, document links, settings, model
-  discovery/addition, and prompt defaults.
+  discovery/addition, model price refresh (`refresh-model-pricing`, see
+  [Refreshing model prices](#refreshing-model-prices)), and prompt defaults.
 - **Operations:** undo, vault statistics, integrity diagnostics, sync/edit logs,
   usage recording, and usage reports.
 
-Some tools register only when their dependency is available: for example,
-`web-search` needs `EXA_API_KEY`, while mutation and extraction tools require their
-normal server context. Clients should use MCP discovery rather than hard-code a tool
+Some tools register only when their dependency is available: mutation and extraction
+tools require their normal server context, for example. `web-search` is on every
+server, keyed or not (see [Web search](#web-search)). Clients should use MCP discovery rather than hard-code a tool
 count.
 
 Examples in tool descriptions name the vault's own kinds, fields and statuses from
@@ -765,10 +810,33 @@ Search combines:
 - Reciprocal-rank fusion across lexical and semantic lanes.
 
 Extraction is content-hash cached. Markdown, Office documents, and text PDFs work
-without provider keys. Images, scanned PDFs, audio, and web research activate only
-when their corresponding provider is configured. Search-version migrations can roll
-forward existing embeddings; `--reindex-search` is the manual clear-and-rebuild escape
-hatch.
+without provider keys. Images, scanned PDFs and audio activate only when their
+corresponding provider is configured. Search-version migrations can roll forward existing
+embeddings; `--reindex-search` is the manual clear-and-rebuild escape hatch.
+
+### Web search
+
+`web-search` asks its providers in this order and returns the first answer:
+
+1. Exa, when `EXA_API_KEY` is set (paid; the only one recorded in the spend ledger).
+2. SearXNG, when `SEARXNG_URL` names an instance you run.
+3. Bing's results page, then DuckDuckGo's. Both are free and need nothing, and both are
+   read by scraping, so a change to the page or a challenge in place of results can stop
+   one. DuckDuckGo often answers scripted requests with a challenge.
+
+Any error moves on to the next provider, and so does an empty answer from a backup; Exa's
+empty answer is final. A backup that answers with a block (HTTP 202, 403 or 429, or a
+challenge page) is left alone for 15 minutes. Each provider gets one request per call and
+at most 10 results. The answer names its `provider`, and a warning
+`WEB_SEARCH_FALLBACK` lists the providers passed over and why. Only Exa and SearXNG give
+`published`. Every provider sees the query text, so on an install without an Exa key the
+search engines see it instead of Exa.
+
+Each provider that fails a search is recorded as a silent fallback (below), never with the
+query: Exa refusing its key or credit (HTTP 401, 402 or 403) is marked as needing attention,
+while a timeout, an outage, a backup's block or a backup finding nothing is only counted. A
+backup that finds nothing is counted even when no other provider finds anything, so a reader
+that a page change broke shows as a run of "Bing found no results … Instead: no answer".
 
 ## Maintenance commands
 
@@ -1704,6 +1772,24 @@ The existing raw and summary exports remain compatible. Curator's separate
 `curator-cost-report` adds its local wiki-publication outcome join. All reporting
 is read-only apart from the existing CSV projections. There is no database
 migration, new provider lookup, billing backfill, or narrative model call.
+
+### Silent fallbacks
+
+Some paths carry on with less instead of failing (#757), and the Engine records each time in
+`fallback_events`: a web-search provider that failed (and which one answered instead, or none),
+a `create-memory` whose merge check failed so the memory was added without merging, and a stored
+setting that could not be read, so the built-in defaults served. A row counts one kind of
+fallback for at most a minute; rows older than 90 days are deleted as new ones are written. The
+record never holds a query, a prompt or a note's text, only the failure's own message with
+addresses removed.
+
+`usage-report` lists them as `fallbacks` (with `fallback_group_count`) when the report has no
+filter but time, or whenever `include_fallbacks: true` is passed (`false` leaves them out). Each
+group says what failed, why (`HTTP 402`, `timeout`, `blocked`), how often, what was used instead
+(`fell_back_to`), the latest message, and a plain `line`. A group that will not fix itself (a
+paid provider refusing the key or its credit, a setting that could not be read) has
+`attention: true`, and the report then warns `FALLBACKS_NEED_ATTENTION` with those lines. The
+Curator journal and `curator-status` show the same record.
 
 ## Package layout
 

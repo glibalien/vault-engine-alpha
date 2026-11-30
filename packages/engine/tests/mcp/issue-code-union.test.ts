@@ -56,6 +56,8 @@ const ALL_ISSUE_CODES: Record<IssueCode, true> = {
   STALE_NODE: true,
   WIKI_SUBPAGE_CAP: true,
   WIKI_SUBPAGE_REUSED: true,
+  WEB_SEARCH_FALLBACK: true,
+  FALLBACKS_NEED_ATTENTION: true,
 };
 
 describe('IssueCode union', () => {

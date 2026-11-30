@@ -20,6 +20,7 @@ import {
   upgradeToMemorySubjects,
   upgradeToProvenance,
   upgradeToWikiStatusVersions,
+  upgradeToFallbackEvents,
 } from '../../src/db/migrate.js';
 
 export function createTestDb(options: { verbose?: (message?: unknown) => void } = {}): Database.Database {
@@ -50,5 +51,6 @@ export function createTestDb(options: { verbose?: (message?: unknown) => void } 
   ensureMetaTable(db);
   upgradeToProvenance(db);
   upgradeToWikiStatusVersions(db);
+  upgradeToFallbackEvents(db);
   return db;
 }

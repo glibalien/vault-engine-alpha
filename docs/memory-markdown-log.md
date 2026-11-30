@@ -60,7 +60,9 @@ source: chat
 
 ### Read-only fields (rendered for review, editing is a validation error)
 
-`source`, `scope`, `node_id`, `created_at`, `updated_at`, `valid_at`, `invalid_at`, `expired_at`, `expire_reason`, `superseded_by`, `predecessors`, `evidence`, `metadata`, `embedded`
+`source`, `scope`, `node_id`, `created_at`, `updated_at`, `valid_at`, `invalid_at`, `expired_at`, `expire_reason`, `superseded_by`, `evidence`, `metadata`
+
+`predecessors` (the memories retired into this one) and `embedded` (whether it has a vector) are shown for review too, but an edit to them is ignored rather than rejected: they change without the memory's `revision` moving (another memory is retired into it, or the startup vector backfill embeds it), so a block rendered before such a change still reads as current. The next refresh renders them again.
 
 A block also carries a read-only `changed_by` line, right after `source`, when a chat AI (claude.ai, Claude Code, or the Obsidian chat) last wrote that memory through the memory tools: it rewrote the content, edited the category or metadata, or retired or reactivated it. The line names the client by the first eight characters of its id and the name it registered under, for example `changed_by: client 3f8a5c2e "Chat App"`. For the Obsidian chat it reads `changed_by: chat "Obsidian chat" (service-<token name>)`. A memory keeps its `source` across updates, so this line is what says an `owner` or `curator` memory is no longer in its source's own words. A block no chat client touched has no such line.
 

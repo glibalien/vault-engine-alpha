@@ -70,6 +70,12 @@ export function markDossierCalling(db: Database.Database, runRef: string, now = 
   db.prepare(`UPDATE dossier_builds SET state = 'calling', updated_at = ? WHERE run_ref = ?`).run(now, runRef);
 }
 
+/** Whether a build of the note's dossier is queued or running, in this process or another (its row
+ *  goes when it ends; one a gone process left is the restart's to settle). */
+export function hasDossierBuild(db: Database.Database, nodeId: string): boolean {
+  return db.prepare('SELECT 1 FROM dossier_builds WHERE node_id = ? LIMIT 1').get(nodeId) !== undefined;
+}
+
 export function finishDossierBuild(db: Database.Database, runRef: string): void {
   db.prepare('DELETE FROM dossier_builds WHERE run_ref = ?').run(runRef);
 }

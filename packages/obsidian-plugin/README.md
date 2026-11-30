@@ -110,13 +110,13 @@ The plugin registers four ribbon actions and these command-palette entries:
 | Search vault | Opens the Engine-backed search modal |
 | Ping engine (vault-stats) | Tests the MCP connection and reports node count |
 | Chat ping (one Fireworks turn) | Runs a small end-to-end model-stream check using the resolved default model |
-| Discover models | Searches a catalog provider (Fireworks, Anthropic, OpenRouter, or OpenAI) and adds a model to `Settings/Models/` |
-| Manage models | Lists catalog entries and changes their enabled state |
+| Discover models | Searches a catalog provider (Fireworks, Anthropic, OpenRouter, or OpenAI) and adds a model to `Settings/Models/`. Also offers **Refresh prices of the catalog models…** |
+| Manage models | Lists catalog entries and changes their enabled state. Also offers **Refresh prices of the catalog models…** |
 | Open wiki panel | Opens the wiki panel on the current note: the wiki it belongs to, whether the page is up to date, how it was built, and rebuilding |
 | Show pages built from current note | Opens the wiki panel on the current note with **Pages built from this note** open |
 | Create project wiki | On a project note with no wiki, checks for free, then registers the wiki and runs its first build once you confirm. Also in the note's context menu |
 | Create topic wiki from this note | On any note, checks for free, makes one small paid call to suggest the topic the note is about, then creates a paused topic wiki (or adds the note to a matching one) once you accept or edit it. Also in the note's context menu |
-| Build dossier for this note | On a person or company note, previews for free what a dossier would read and cost, then builds (or rebuilds) it once you confirm and offers to open the page. Also in the note's context menu as **Build dossier** |
+| Build dossier for this note | On a person or company note, previews for free what a dossier would read and cost, then builds (or rebuilds) it once you confirm and offers to open the page. **Also search the web** (#745) sets `dossier_web: true` on the note with the build, shows the cost with the search, and is greyed out with the reason for a person whose note names no company. Also in the note's context menu as **Build dossier** |
 
 ## Chat and model resolution
 
@@ -128,6 +128,17 @@ The model catalog and behavioral chat settings come from Engine:
   capabilities, context length, and optional pricing. **Manage models** enables or
   disables a model in its note under the settings folder Engine reports (`settingsDir`
   from `get-settings`; `Settings` for an Engine that reports none).
+- **Refresh prices of the catalog models…** (in both model windows) runs Engine's
+  `refresh-model-pricing` over every enabled model. It first shows a dry run: each
+  model's price now, where it came from and when it was checked, the listed price and
+  what changes, grouped into prices to write, hand-set prices kept, and models with no
+  listed price or a failed lookup (with Engine's reason). Nothing is written until you
+  press **Write N prices**. **Also replace hand-set prices** checks again with
+  `overwrite_manual`; a replaced price then follows its provider at later refreshes.
+  After a write the window lists what was written and offers **Undo this refresh**
+  (`undo-operations` for the run, kept for a day). If the write's answer does not
+  arrive, the window says its outcome is unknown and offers **Check again**. An AI caller
+  does the same with the tool.
 - The composer model picker stores a per-conversation `modelRef` in Engine's opaque
   `client_state`.
 

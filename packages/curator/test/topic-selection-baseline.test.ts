@@ -46,7 +46,7 @@ describe('excerpt baseline freshness', () => {
     expect(() => runMigrations(db, [{ ...m, up: database => { m.up(database); throw new Error('injected'); } }])).toThrow('injected');
     expect(db.pragma('user_version', { simple: true })).toBe(19);
     expect((db.pragma('table_info(topic_refresh_sources)') as { name: string }[]).map(r => r.name)).not.toContain('selection_json');
-    runMigrations(db); runMigrations(db); expect(db.pragma('user_version', { simple: true })).toBe(41);
+    runMigrations(db); runMigrations(db); expect(db.pragma('user_version', { simple: true })).toBe(44);
     db.close();
   });
 });

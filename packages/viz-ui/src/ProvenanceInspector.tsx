@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DossierApi, ProvenanceInputMetadata, WikiControlApi } from '@vault/query-core';
 import { useProvenanceInspector, type DossierKind, type FindWiki, type NoteKind } from './use-provenance-inspector.js';
 import { useWikiStatus, wikiState, WikiSection, type RowState } from './WikiSection.js';
-import { DossierSection, dossierState, useDossierNews, useDossierStatus } from './DossierSection.js';
+import { DossierSection, dossierPageState, dossierState, useDossierNews, useDossierStatus } from './DossierSection.js';
 import { shortDay } from './wiki-build-text.js';
 import { PagesBuiltFrom } from './PagesBuiltFrom.js';
 import type { ImpactCandidate } from './use-source-impact-review.js';
@@ -834,7 +834,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
       const known = dossierState(dossier, dossierLive, counted);
       let row: RowState;
       if (pageRow && !isLatest) row = pageRow;
-      else if (!props.dossierApi) row = pageRow ?? unavailable;
+      else if (!props.dossierApi) row = dossierPageState(dossier) ?? pageRow ?? unavailable;
       else if (known.dot === 'busy' || known.dot === 'error') row = known;
       else if (pageRow && (pageRow.label === 'Deleted' || pageRow.label === 'Edited after this build')) row = pageRow;
       else if (known.dot === 'warn') row = known;
@@ -875,7 +875,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
         />,
       );
     } else if (dossier.pageId) {
-      const row = props.dossierApi ? dossierState(dossier, dossierLive) : unavailable;
+      const row = props.dossierApi ? dossierState(dossier, dossierLive) : dossierPageState(dossier) ?? unavailable;
       rows.push(
         <StatusRow
           key="dossier"

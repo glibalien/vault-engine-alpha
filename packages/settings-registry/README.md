@@ -182,7 +182,7 @@ Disabled catalog entries do not resolve.
 | Registry | `DOMAINS`, `SETTINGS_REGISTRY`, `descriptorsFor`, `defaultsFor` |
 | Validation | `validateValue`, `validateDomainPatch`, `effectiveSettings`, `deviationsOnly` |
 | Environment seeding | `seedFromEnv`, `staleEnvVars` |
-| Model catalog | `ModelProvider`, `ModelCatalogEntry`, `normalizeModelRef`, `resolveModelRef`, `SEED_MODELS`, `FALLBACK_MODELS`, `FALLBACK_ENTRY` |
+| Model catalog | `ModelProvider`, `ModelCatalogEntry`, `PRICE_SOURCES`, `PriceSource`, `normalizeModelRef`, `resolveModelRef`, `SEED_MODELS`, `FALLBACK_MODELS`, `FALLBACK_ENTRY` |
 | Domain types | `EngineSettings`, `WikiSettings`, `ChatSettings`, `CuratorSettings`, `VaultSettings` and each descriptor array |
 | Settings notes | `SETTINGS_GROUPS`, `SettingsNote`, `settingsNotesOf`, `settingsNoteOfKey`, `settingsNotePath`, `settingsNoteTitle`, `settingsNoteLabel`, `settingsNotesForKeys`, `settingsNoteForIssue`, `settingsDomainTitle` |
 | Vault map | `vaultSettingsFrom`, `VAULT_KIND_KEYS`, `VAULT_FIELD_KEYS`, `VAULT_SELF_CREATED_KEYS`, `VAULT_ALIASES`, `vaultAliasFor`, `vaultAliasesOf`, `vaultAliasValues` |

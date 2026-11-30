@@ -8,7 +8,7 @@ import { addLinkSweepApplied, createLinkSweepNameTables, createLinkSweepTables }
 import { createFieldFillRunTables, generalizeRunTables } from './on-demand-runs.js';
 import { createTypeVerdictTable } from './type-verdicts.js';
 import { createSubjectVerdictTable } from './subject-verdicts.js';
-import { createDossierTable } from './dossiers.js';
+import { createDossierPlaceholderTable, createDossierTable } from './dossiers.js';
 import { createDossierBuildTable } from './dossier-builds.js';
 import { createHomeRefreshAliases, createHomeRefreshRequests } from './home-refresh.js';
 import type Database from 'better-sqlite3';
@@ -23,7 +23,7 @@ import { createReconcileTable } from './reconcile.js';
 import { createConversationSweepTables } from './conversation-sweep.js';
 import { createConversationCaptureTables } from './conversation-capture.js';
 import { createFieldGuessTables } from './field-guess.js';
-import { createTopicRefreshTables } from './topic-refresh.js';
+import { addTopicWebProviders, createTopicRefreshTables } from './topic-refresh.js';
 
 export interface Migration {
   /** Target `user_version` after this migration applies. Must be a positive integer, unique, monotonically increasing. */
@@ -169,7 +169,35 @@ export const MIGRATIONS: Migration[] = [
   { version: 39, name: 'link-sweep-names', up: createLinkSweepNameTables },
   { version: 40, name: 'dossiers', up: createDossierTable },
   { version: 41, name: 'dossier-builds', up: createDossierBuildTable },
+  // The search service behind each topic's web baseline and last probe (#539); NULL reads as Exa.
+  { version: 42, name: 'topic-web-providers', up: addTopicWebProviders },
+  // Silent fallbacks (#757), and how far the journal has reported them from each record.
+  { version: 43, name: 'fallback-events', up: createFallbackTables },
+  // Dossier pages written before their first build (#762).
+  { version: 44, name: 'dossier-placeholders', up: createDossierPlaceholderTable },
 ];
+
+/** The Curator's record of silent fallbacks (`src/fallbacks.ts`), the same table the Engine keeps
+ *  (its `upgradeToFallbackEvents`), and where the journal has reported each record to. */
+function createFallbackTables(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fallback_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      service TEXT NOT NULL,
+      failed TEXT NOT NULL,
+      fallback TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      attention INTEGER NOT NULL DEFAULT 0,
+      count INTEGER NOT NULL DEFAULT 1,
+      first_at TEXT NOT NULL,
+      last_at TEXT NOT NULL,
+      detail TEXT
+    );
+    CREATE INDEX IF NOT EXISTS fallback_events_first_at ON fallback_events(first_at);
+    CREATE INDEX IF NOT EXISTS fallback_events_kind ON fallback_events(service, failed, fallback, reason, first_at);
+    CREATE TABLE IF NOT EXISTS fallback_journal_marks (source TEXT PRIMARY KEY, through TEXT NOT NULL);
+  `);
+}
 
 /**
  * Applies every migration whose `version` exceeds the DB's current

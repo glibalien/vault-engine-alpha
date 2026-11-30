@@ -366,6 +366,23 @@ button.viz-ref {
   white-space: nowrap;
 }
 
+/* Refresh prices window (#755): a dry run grouped by what a write does, then the result. */
+.ve-refresh-prices .ve-refresh-intro,
+.ve-refresh-prices .ve-refresh-hint { color: var(--text-muted); margin-block: 0.4em; }
+.ve-refresh-prices .ve-refresh-hint { font-size: var(--font-smaller, 0.85em); margin-block-start: 0.2em; }
+.ve-refresh-prices .ve-refresh-option { display: flex; align-items: center; gap: 6px; margin-block-start: 0.8em; }
+.ve-refresh-body { max-height: 55vh; overflow-y: auto; margin-block: 0.8em; }
+.ve-refresh-summary { font-weight: var(--font-semibold, 600); }
+.ve-refresh-group h4 { margin-block: 1em 0.4em; }
+.ve-refresh-row { padding: 0.4em 0; border-top: 1px solid var(--background-modifier-border); }
+.ve-refresh-title { font-weight: var(--font-semibold, 600); }
+.ve-refresh-line { font-size: var(--font-smaller, 0.85em); color: var(--text-muted); overflow-wrap: anywhere; }
+.ve-refresh-kept .ve-refresh-title,
+.ve-refresh-none .ve-refresh-title { color: var(--text-muted); }
+.ve-refresh-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 0.6em; }
+.ve-refresh-undo .ve-refresh-line { flex-basis: 100%; }
+.ve-refresh-error { color: var(--text-error); }
+
 /* Wiki preview presentation only: existing Markdown and action nodes stay intact. */
 .ve-wiki-section-heading {
   margin-block: 1.4em 0.55em;

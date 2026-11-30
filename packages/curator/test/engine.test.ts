@@ -480,17 +480,25 @@ describe('Engine wiki mutation surface', () => {
 });
 
 describe('Engine.webSearch', () => {
-  it('passes query + num_results and returns the results array', async () => {
+  it('passes query + num_results and returns the results with their provider', async () => {
     let seen: { name: string; arguments: Record<string, unknown> } | undefined;
     const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never,
-      factoryReturning({ results: [{ title: 'A', url: 'https://a', snippet: 's', published: '2026-01-01' }] }, (r) => { seen = r; }));
+      factoryReturning({ results: [{ title: 'A', url: 'https://a', snippet: 's' }], provider: 'bing' }, (r) => { seen = r; }));
     const out = await engine.webSearch('owls', 8);
-    expect(out).toEqual([{ title: 'A', url: 'https://a', snippet: 's', published: '2026-01-01' }]);
+    expect(out).toEqual({ results: [{ title: 'A', url: 'https://a', snippet: 's' }], provider: 'bing' });
     expect(seen).toMatchObject({ name: 'web-search', arguments: { query: 'owls', num_results: 8 } });
+  });
+  it('reads an answer that names no provider as Exa, as every answer before #539 was', async () => {
+    const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never,
+      factoryReturning({ results: [{ title: 'A', url: 'https://a', snippet: 's', published: '2026-01-01' }] }));
+    expect(await engine.webSearch('q')).toEqual({
+      results: [{ title: 'A', url: 'https://a', snippet: 's', published: '2026-01-01' }],
+      provider: 'exa',
+    });
   });
   it('tolerates a missing results array', async () => {
     const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never, factoryReturning({}));
-    expect(await engine.webSearch('q')).toEqual([]);
+    expect(await engine.webSearch('q')).toEqual({ results: [], provider: 'exa' });
   });
 });
 

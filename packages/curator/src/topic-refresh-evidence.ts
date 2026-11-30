@@ -41,11 +41,22 @@ export interface CanonicalWebProbeResult {
   published: string | null;
 }
 
+/**
+ * The provider a probe is read as when nothing names one: every baseline recorded before web-search
+ * had backups (#539), and every answer from an Engine that does not say, came from Exa.
+ */
+export const LEGACY_WEB_PROVIDER = 'exa';
+
 export interface CanonicalWebProbe {
   version: 1;
   hash: string;
   snapshotJson: string;
   results: CanonicalWebProbeResult[];
+  /**
+   * The search service that answered (#539). Kept beside the probe, not in its hash: probes from
+   * different providers are never compared, and a baseline recorded before keeps its hash.
+   */
+  provider: string;
 }
 
 export type CanonicalWebProbeBuildResult =
@@ -171,6 +182,7 @@ function serialize(results: CanonicalWebProbeResult[]): string {
 
 export function buildCanonicalWebProbe(
   input: readonly CanonicalWebProbeInput[],
+  provider: string = LEGACY_WEB_PROVIDER,
 ): CanonicalWebProbeBuildResult {
   const byUrl = new Map<string, CanonicalWebProbeResult>();
 
@@ -212,6 +224,7 @@ export function buildCanonicalWebProbe(
       hash: sha256(snapshotJson),
       snapshotJson,
       results,
+      provider,
     },
   };
 }

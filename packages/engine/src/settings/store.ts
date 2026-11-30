@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { SettingsDomain } from '@vault/settings-registry';
+import { recordFallback } from '../fallbacks/record.js';
 
 const SETTINGS_NOTE_PENDING_FIELDS_KEY = 'settings.note_projection_pending_fields';
 
@@ -13,6 +14,10 @@ export function readJson<T>(db: Database.Database, key: string, fallback: T): T 
     // write repairs the row. Loud so operators see the data loss.
     console.error(`[settings] malformed JSON in meta.${key} — serving fallback:`,
       err instanceof Error ? err.message : err);
+    recordFallback(db, {
+      service: 'settings', failed: `meta.${key}`, fallback: 'built-in defaults', reason: 'malformed JSON',
+      attention: true, detail: err instanceof Error ? err.message : String(err),
+    });
     return fallback;
   }
 }

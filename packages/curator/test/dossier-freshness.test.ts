@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrate.js';
-import { getDossier, listDossiers, recordDossierBuild } from '../src/db/dossiers.js';
+import { getDossier, listDossiers, recordDossierBuild, recordDossierPlaceholder } from '../src/db/dossiers.js';
+import { queueDossierBuild } from '../src/db/dossier-builds.js';
 import { DOSSIER_NIGHTLY_LIMIT, checkDossiers, dossierFreshness, rebuildOf, runDossierRebuilds } from '../src/dossier/freshness.js';
 import { DossierError } from '../src/dossier/evidence.js';
 import type { CoreDeps } from '../src/core.js';
@@ -17,8 +18,11 @@ const input = ({ kind, id, comparison = 'unchanged' }: Input) => ({ id: `i-${kin
   source: { namespace: 'vault', kind, native_id: id }, comparison });
 
 /** An Engine whose outputs hold `inputs` (by output id, paged by `pageSize`) and whose subject memories are `memories`. */
-function fakeEngine(opts: { inputs: Record<string, Input[]>; memories?: Memory[]; past?: Memory[]; replacements?: Memory[]; total?: number; pageSize?: number; fields?: Record<string, unknown> }) {
+function fakeEngine(opts: { inputs: Record<string, Input[]>; memories?: Memory[]; past?: Memory[]; replacements?: Memory[]; total?: number; pageSize?: number; fields?: Record<string, unknown>;
+  pages?: Record<string, string>; gone?: string[] }) {
   const statuses: Array<[string, string]> = [];
+  const pages = new Map<string, string>(Object.entries(opts.pages ?? {}));
+  const texts: Array<[string, string]> = [];
   const engine = {
     inspectProvenance: vi.fn(async (request: { output_revision_id: string; cursor?: string }) => {
       const all = (opts.inputs[request.output_revision_id] ?? []).map(input);
@@ -34,10 +38,17 @@ function fakeEngine(opts: { inputs: Record<string, Input[]>; memories?: Memory[]
       const list = opts.memories ?? [memory(1), memory(2)];
       return { memories: list, total: opts.total ?? list.length };
     }),
-    wikiStatus: vi.fn(async (root: string, status: string) => { statuses.push([root, status]); return {}; }),
+    // Reads (no status) answer the page's status; writes are what the tests look at.
+    wikiStatus: vi.fn(async (root: string, status?: string) => {
+      if (status === undefined) return { home_node_id: opts.gone?.includes(root) ? null : `home-${root}`, status: pages.get(root) ?? null };
+      statuses.push([root, status]);
+      pages.set(root, status);
+      return {};
+    }),
     readNodeField: vi.fn(async (nodeId: string) => opts.fields?.[nodeId]),
+    dossierPlaceholder: vi.fn(async (root: string, text: string) => { texts.push([root, text]); return { title: `${root} Dossier`, created: false }; }),
   };
-  return { engine, statuses };
+  return { engine, statuses, texts };
 }
 
 function db(): Database.Database { const d = new Database(':memory:'); runMigrations(d); return d; }
@@ -103,7 +114,7 @@ describe('the dossier check writes each page\'s status (#714)', () => {
     const d = db();
     recordDossierBuild(d, build('dana', 'out'));
     const behind = fakeEngine({ inputs: { out: [{ kind: 'node', id: 'dana', comparison: 'changed' }] } });
-    expect(await checkDossiers({ engine: behind.engine as never, db: d }, () => {})).toEqual({ checked: 1, behind: 1 });
+    expect(await checkDossiers({ engine: behind.engine as never, db: d }, () => {})).toEqual({ checked: 1, behind: 1, placeholdersFailed: 0 });
     await checkDossiers({ engine: behind.engine as never, db: d }, () => {});
     expect(behind.statuses).toEqual([['dana', 'behind']]); // written once: the second check found it already behind
     expect(getDossier(d, 'dana')?.status).toBe('behind');
@@ -116,7 +127,10 @@ describe('the dossier check writes each page\'s status (#714)', () => {
     const d = db();
     recordDossierBuild(d, build('dana', 'out'));
     const { engine, statuses } = fakeEngine({ inputs: { out: [{ kind: 'node', id: 'dana', comparison: 'changed' }] } });
-    engine.wikiStatus.mockImplementationOnce(async () => { throw new Error('engine CONTENT_HASH_MISMATCH: an unread edit'); });
+    // The page's status reads as before; its write is refused.
+    engine.wikiStatus
+      .mockImplementationOnce(async () => ({ home_node_id: 'home-dana', status: 'current' }))
+      .mockImplementationOnce(async () => { throw new Error('engine CONTENT_HASH_MISMATCH: an unread edit'); });
     const lines: string[] = [];
     await checkDossiers({ engine: engine as never, db: d }, line => lines.push(line));
     expect(getDossier(d, 'dana')?.status).toBe('current'); // not recorded: the page still says current
@@ -208,3 +222,39 @@ describe('the nightly dossier rebuilds (#714)', () => {
     expect(listDossiers(d)).toHaveLength(1);
   });
 });
+
+describe('the dossier check and a page left building or failed (#762)', () => {
+  it('settles a building no build is running for, keeps one a build is running, and never overwrites failed', async () => {
+    const d = db();
+    for (const id of ['dana', 'lee', 'sam']) recordDossierBuild(d, build(id, `out-${id}`));
+    queueDossierBuild(d, { runRef: 'r-lee', nodeId: 'lee', pageTitle: 'lee Dossier' });
+    const shown: Input[] = [{ kind: 'memory', id: '1' }, { kind: 'memory', id: '2' }];
+    const { engine, statuses } = fakeEngine({ inputs: { 'out-dana': shown, 'out-lee': shown,
+      'out-sam': [...shown, { kind: 'node', id: 'sam', comparison: 'changed' }] },
+      pages: { dana: 'building', lee: 'building', sam: 'failed' } });
+    const lines: string[] = [];
+    const done = await checkDossiers({ engine: engine as never, db: d }, line => lines.push(line));
+    expect(done).toMatchObject({ checked: 3, behind: 1, placeholdersFailed: 0 });
+    // dana's build was cut off: current again; lee's is queued: left; sam failed and is behind: stays failed.
+    expect(statuses).toEqual([['dana', 'current']]);
+    expect(lines.join('\n')).toContain('a stopped build left it building; now current');
+  });
+
+  it('marks a placeholder whose build was cut off failed, saying so, and forgets one built or gone', async () => {
+    const d = db();
+    recordDossierPlaceholder(d, { nodeId: 'dana', pageTitle: 'Dana Whitfield Dossier', homeId: 'home-dana' });
+    recordDossierPlaceholder(d, { nodeId: 'lee', pageTitle: 'Lee Dossier', homeId: 'home-lee' });
+    recordDossierPlaceholder(d, { nodeId: 'sam', pageTitle: 'Sam Dossier', homeId: 'home-sam' });
+    recordDossierPlaceholder(d, { nodeId: 'kim', pageTitle: 'Kim Dossier', homeId: 'home-kim' });
+    queueDossierBuild(d, { runRef: 'r-lee', nodeId: 'lee', pageTitle: 'Lee Dossier' });
+    recordDossierBuild(d, build('sam', 'out-sam'));
+    const { engine, statuses, texts } = fakeEngine({ inputs: { 'out-sam': [{ kind: 'memory', id: '1' }, { kind: 'memory', id: '2' }] },
+      pages: { dana: 'building', lee: 'building', sam: 'current' }, gone: ['kim'] });
+    const done = await checkDossiers({ engine: engine as never, db: d }, () => {});
+    expect(done.placeholdersFailed).toBe(1);
+    expect(statuses).toEqual([['dana', 'failed']]);
+    expect(texts).toEqual([['dana', expect.stringMatching(/^_This dossier's first build did not finish\. The Curator stopped before it finished/)]]);
+    expect(d.prepare('SELECT node_id FROM dossier_placeholders ORDER BY node_id').all()).toEqual([{ node_id: 'dana' }, { node_id: 'lee' }]);
+  });
+});
+

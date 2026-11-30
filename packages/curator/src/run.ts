@@ -15,6 +15,7 @@ import { ProviderLimits, providerKeyReaders } from './provider-limits.js';
 import type { CurateResult, TokenUsage } from './types.js';
 import { openCuratorDb } from './db/connection.js';
 import { runMigrations } from './db/migrate.js';
+import { installFallbackStore } from './fallbacks.js';
 import { ActionRecorder } from './journal/recorder.js';
 import { formatConversationCaptureCliOutput } from './capture-cli-output.js';
 import { formatFieldGuessReport, formatTopicRefreshResult } from './report.js';
@@ -145,6 +146,7 @@ async function main(): Promise<void> {
   });
   const db = openCuratorDb(bootstrap.curatorDbPath);
   runMigrations(db);
+  installFallbackStore(db); // silent fallbacks, for the journal and curator-status (#757)
   const dailyBudget = new DailyBudget(ledgerSpend(engine), undefined, budgetChargeStore(db),
     new ProviderLimits(providerKeyReaders(bootstrap.llmKeys)));
   engine.setSpendObserver(usd => dailyBudget.charge(usd));

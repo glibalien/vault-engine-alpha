@@ -1,4 +1,5 @@
 import { resolvePricing } from '@vault/pricing';
+import { recordFallback } from './fallbacks.js';
 import {
   defaultsFor,
   descriptorsFor,
@@ -142,7 +143,13 @@ function normalizeVaultPathPrefix(raw: string): string | null {
   return value || null;
 }
 
-function warnDangling(ref: string): void {
+/** A model setting that matches no enabled model. Every build records it (#757), so the journal and
+ *  curator-status keep saying so until it is fixed; the log line is said once per value. */
+function warnDangling(ref: string, key: string, usedInstead: string): void {
+  recordFallback({
+    service: 'model-setting', failed: `${key} "${ref}"`, fallback: usedInstead,
+    reason: 'no enabled model matches', attention: true,
+  });
   if (warnedModel === ref) return;
   warnedModel = ref;
   console.warn(`[curator] model ref "${ref}" does not resolve to an enabled Settings/Models entry — falling back`);
@@ -156,10 +163,10 @@ function warnDangling(ref: string): void {
  * distinct failing value; a value that resolves clears the warn-dedup slot so a
  * ref that dangles → gets fixed → dangles again re-warns (Fix 3b).
  */
-function resolveModel(catalog: ModelCatalogEntry[], ref: string): { model: string; provider: ModelProvider } {
+function resolveModel(catalog: ModelCatalogEntry[], ref: string, key: string): { model: string; provider: ModelProvider } {
   const direct = resolveModelRef(catalog, ref);
   if (direct) { warnedModel = null; return { model: direct.model, provider: direct.provider }; }
-  warnDangling(ref);
+  warnDangling(ref, key, 'the default model');
   const registryDefaultRef = defaultsFor('curator')['model'] as string;
   const fromDefault = resolveModelRef(catalog, registryDefaultRef);
   if (fromDefault) return { model: fromDefault.model, provider: fromDefault.provider };
@@ -178,11 +185,11 @@ function resolveModel(catalog: ModelCatalogEntry[], ref: string): { model: strin
  * value produces at the call site. Resets the warn-dedup slot on success (Fix 3b).
  */
 function resolveSweepModel(
-  catalog: ModelCatalogEntry[], ref: string, home: { model: string; provider: ModelProvider },
+  catalog: ModelCatalogEntry[], ref: string, home: { model: string; provider: ModelProvider }, key: string,
 ): { model: string; provider: ModelProvider } {
   const direct = resolveModelRef(catalog, ref);
   if (direct) { warnedModel = null; return { model: direct.model, provider: direct.provider }; }
-  warnDangling(ref);
+  warnDangling(ref, key, 'the home model');
   return home;
 }
 
@@ -241,7 +248,7 @@ export function buildRuntimeConfig(
   }
   const modelProviders: Record<string, ModelProvider> = {};
 
-  const home = resolveModel(catalog, s.model);
+  const home = resolveModel(catalog, s.model, 'model');
   registerModelProviderRoute(modelProviders, home.model, home.provider);
 
   const fieldGuess = resolveStrictModel(catalog, s.fieldGuessModel);
@@ -249,61 +256,61 @@ export function buildRuntimeConfig(
     registerModelProviderRoute(modelProviders, fieldGuess.model, fieldGuess.provider);
   }
 
-  const wikiStageModel = (ref: string | null): string | null => {
+  const wikiStageModel = (ref: string | null, key: string): string | null => {
     if (ref === null) return null;
-    const resolved = resolveSweepModel(catalog, ref, home);
+    const resolved = resolveSweepModel(catalog, ref, home, key);
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
     return resolved.model;
   };
-  const wikiPlanningModel = wikiStageModel(s.wikiPlanningModel);
-  const wikiPageModel = wikiStageModel(s.wikiPageModel);
-  const wikiHomeModel = wikiStageModel(s.wikiHomeModel);
+  const wikiPlanningModel = wikiStageModel(s.wikiPlanningModel, 'wikiPlanningModel');
+  const wikiPageModel = wikiStageModel(s.wikiPageModel, 'wikiPageModel');
+  const wikiHomeModel = wikiStageModel(s.wikiHomeModel, 'wikiHomeModel');
 
   let memorySweepModel: string | null = null;
   if (s.memorySweepModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.memorySweepModel, home);
+    const resolved = resolveSweepModel(catalog, s.memorySweepModel, home, 'memorySweepModel');
     memorySweepModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
   let conversationSweepModel: string | null = null;
   if (s.conversationSweepModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.conversationSweepModel, home);
+    const resolved = resolveSweepModel(catalog, s.conversationSweepModel, home, 'conversationSweepModel');
     conversationSweepModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
   let conversationCaptureModel: string | null = null;
   if (s.conversationCaptureModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.conversationCaptureModel, home);
+    const resolved = resolveSweepModel(catalog, s.conversationCaptureModel, home, 'conversationCaptureModel');
     conversationCaptureModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
   let conversationCaptureCoverageModel: string | null = null;
   if (s.conversationCaptureCoverageModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.conversationCaptureCoverageModel, home);
+    const resolved = resolveSweepModel(catalog, s.conversationCaptureCoverageModel, home, 'conversationCaptureCoverageModel');
     conversationCaptureCoverageModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
   let orgSweepModel: string | null = null;
   if (s.orgSweepModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.orgSweepModel, home);
+    const resolved = resolveSweepModel(catalog, s.orgSweepModel, home, 'orgSweepModel');
     orgSweepModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
   let journalModel: string | null = null;
   if (s.journalModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.journalModel, home);
+    const resolved = resolveSweepModel(catalog, s.journalModel, home, 'journalModel');
     journalModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
   let reconcileModel: string | null = null;
   if (s.reconcileModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.reconcileModel, home);
+    const resolved = resolveSweepModel(catalog, s.reconcileModel, home, 'reconcileModel');
     reconcileModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
@@ -314,6 +321,7 @@ export function buildRuntimeConfig(
       catalog,
       s.topicEarlyRefreshAssessmentModel,
       home,
+      'topicEarlyRefreshAssessmentModel',
     );
     topicEarlyRefreshAssessmentModel = resolved.model;
     registerModelProviderRoute(

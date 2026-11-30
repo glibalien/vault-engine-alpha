@@ -1,7 +1,7 @@
 // packages/engine/src/mcp/tools/add-model.ts
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { MODEL_PROVIDERS, type ModelCatalogEntry } from '@vault/settings-registry';
+import { MODEL_PROVIDERS, type ModelCatalogEntry, type PriceSource } from '@vault/settings-registry';
 import { ok, fail } from './errors.js';
 import type { ModelCatalog } from '../../settings/models.js';
 import type { NoteWriterDeps } from '../../settings/note.js';
@@ -9,6 +9,7 @@ import { writeModelNoteIfAbsent } from '../../settings/note.js';
 import { discoverModels, DiscoveryKeyMissingError } from '../../settings/discovery.js';
 import { fireworksPricingResolver } from '../../settings/fireworks-pricing.js';
 import type { DiscoveredModel } from '../../settings/discovery.js';
+import { calendarDate, wikiTimeZone } from '../../wiki/today.js';
 
 export interface AddModelDeps {
   catalog: ModelCatalog;
@@ -16,6 +17,8 @@ export interface AddModelDeps {
   env: Record<string, string | undefined>;
   onCatalogChange?: () => void;
   fetchImpl?: typeof fetch;
+  /** The current time, for `price_checked`; injectable for tests. */
+  now?: () => number;
 }
 
 // Characters that are unsafe (or Obsidian-wikilink-hostile) in a note filename.
@@ -26,9 +29,18 @@ function sanitizeTitle(name: string): string {
   return name.replace(FILENAME_HOSTILE, '-').replace(/\s+/g, ' ').trim();
 }
 
+/** Where discovery's price for a provider comes from, when it has one: OpenRouter lists its
+ *  own; Anthropic's and OpenAI's come from the static table. Fireworks says per lookup. */
+const DISCOVERED_PRICE_SOURCE: Record<'openrouter' | 'anthropic' | 'openai', PriceSource> = {
+  openrouter: 'openrouter', anthropic: 'static-table', openai: 'static-table',
+};
+
 /** Map a DiscoveredModel to a ModelCatalogEntry — capability booleans always,
- *  contextLength/pricing only when the provider surfaced them. */
-function toCatalogEntry(discovered: DiscoveredModel, title: string, enabled: boolean): ModelCatalogEntry {
+ *  contextLength/pricing only when the provider surfaced them, and with a price the
+ *  source it came from and the day it was checked (#569). */
+function toCatalogEntry(
+  discovered: DiscoveredModel, title: string, enabled: boolean, priceSource: PriceSource | null, checked: string,
+): ModelCatalogEntry {
   return {
     title,
     provider: discovered.provider,
@@ -38,6 +50,7 @@ function toCatalogEntry(discovered: DiscoveredModel, title: string, enabled: boo
     tools: discovered.tools,
     ...(discovered.contextLength !== null ? { contextLength: discovered.contextLength } : {}),
     ...(discovered.pricing !== null ? { pricing: discovered.pricing } : {}),
+    ...(discovered.pricing !== null && priceSource !== null ? { priceSource, priceChecked: checked } : {}),
   };
 }
 
@@ -54,10 +67,11 @@ function toCatalogEntry(discovered: DiscoveredModel, title: string, enabled: boo
 export function registerAddModel(server: McpServer, deps: AddModelDeps): void {
   const { catalog, noteDeps, env, onCatalogChange } = deps;
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  const now = deps.now ?? Date.now;
 
   server.tool(
     'add-model',
-    "Add a model to the catalog by minting a Settings/Models/<Title>.md note. Give the exact provider model id (from discover-models); capabilities are pulled from the provider's live catalog. Fireworks pricing is revalidated against its public model page, with exact static fallback; Anthropic and OpenAI list no prices, so their price comes from the static table or the pricing argument. Pass pricing (USD per million tokens) to set or override a price, and vision to correct the image-input flag. Unavailable prices do not block addition. Fails if the id is unknown to the provider, or if that model id / title is already in the catalog. Optional title (defaults to the sanitized display name) and enabled (default true — disabled models are catalogued but do not resolve).",
+    "Add a model to the catalog by minting a Settings/Models/<Title>.md note. Give the exact provider model id (from discover-models); capabilities are pulled from the provider's live catalog. Fireworks pricing is revalidated against its public model page, with exact static fallback; Anthropic and OpenAI list no prices, so their price comes from the static table or the pricing argument. Pass pricing (USD per million tokens) to set or override a price, and vision to correct the image-input flag. Unavailable prices do not block addition. The note records where its price came from (price_source) and the day (price_checked); refresh-model-pricing re-checks prices later. Fails if the id is unknown to the provider, or if that model id / title is already in the catalog. Optional title (defaults to the sanitized display name) and enabled (default true — disabled models are catalogued but do not resolve).",
     {
       provider: z.enum(MODEL_PROVIDERS),
       model: z.string().describe('The full provider model id, e.g. accounts/fireworks/models/x, vendor/slug, claude-… or gpt-…'),
@@ -93,8 +107,11 @@ export function registerAddModel(server: McpServer, deps: AddModelDeps): void {
         // Revalidate only the selected identity, bypassing completed discovery cache.
         // Keep this await before collision checks so no async pricing gap separates
         // those checks from the synchronous mutation pipeline.
+        let priceSource: PriceSource | null = provider === 'fireworks' ? null : DISCOVERED_PRICE_SOURCE[provider];
         if (provider === 'fireworks') {
-          discovered.pricing = await fireworksPricingResolver(fetchImpl).resolve(model, true);
+          const lookup = await fireworksPricingResolver(fetchImpl).lookup(model, true);
+          discovered.pricing = lookup.pricing;
+          priceSource = lookup.source;
         }
         if (vision !== undefined) discovered.vision = vision;
         if (pricing !== undefined) {
@@ -104,6 +121,7 @@ export function registerAddModel(server: McpServer, deps: AddModelDeps): void {
             ...(pricing.cache_read !== undefined ? { cacheRead: pricing.cache_read } : {}),
             ...(pricing.cache_write !== undefined ? { cacheWrite: pricing.cache_write } : {}),
           };
+          priceSource = 'manual';
         }
 
         // ── Collision gate (against the live catalog + the target note path) ──
@@ -122,7 +140,9 @@ export function registerAddModel(server: McpServer, deps: AddModelDeps): void {
         }
 
         // ── Mint the note through the single mutation pipeline ────────────────
-        const entry = toCatalogEntry(discovered, resolvedTitle, enabled ?? true);
+        const entry = toCatalogEntry(
+          discovered, resolvedTitle, enabled ?? true, priceSource, calendarDate(now(), wikiTimeZone(noteDeps.db)),
+        );
         const written = writeModelNoteIfAbsent(noteDeps, entry);
         if (!written) {
           // Raced with a concurrent create between the checks above and the write.

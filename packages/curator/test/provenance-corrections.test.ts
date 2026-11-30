@@ -20,7 +20,7 @@ describe('provenance activation and correction identities', () => {
       expect(second[0]?.observation.source).toEqual(first[0]?.observation.source);
       expect(second[0]?.observation.observation_digest).not.toBe(first[0]?.observation.observation_digest);
       expect(second[0]?.observation.authority).toBe('caller');
-      expect(db.pragma('user_version', { simple: true })).toBe(41);
+      expect(db.pragma('user_version', { simple: true })).toBe(44);
     } finally { db.close(); }
   });
   it('scopes corrections without a Curator DB to the current run', () => {

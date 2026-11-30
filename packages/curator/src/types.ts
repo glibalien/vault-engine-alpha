@@ -24,6 +24,13 @@ export interface WebSearchResult {
   published?: string;
 }
 
+/** What the engine's web-search answers: its results and the provider that served them (#539). */
+export interface WebSearchAnswer {
+  results: WebSearchResult[];
+  /** `exa`, `searxng`, `bing` or `duckduckgo`; an Engine from before #539 sends none and means Exa. */
+  provider: string;
+}
+
 /** A cited external source on a vault+web topic wiki. */
 export interface WebSource { title: string; url: string }
 /** Rendered web evidence for a vault+web topic refresh. */

@@ -82,7 +82,7 @@ function rows(database: Database.Database): AttemptRow[] {
 describe('field_guess_attempts migration 11', () => {
   it('creates the amended append-only schema, exact terminal index, and no Engine-node foreign key', () => {
     const database = db();
-    expect(database.pragma('user_version', { simple: true })).toBe(41);
+    expect(database.pragma('user_version', { simple: true })).toBe(44);
     expect((database.prepare('PRAGMA table_info(field_guess_attempts)').all() as Array<{
       name: string; type: string; notnull: number; pk: number;
     }>).map(({ name, type, notnull, pk }) => ({ name, type, notnull, pk }))).toEqual([

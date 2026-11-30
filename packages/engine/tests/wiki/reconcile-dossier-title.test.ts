@@ -13,6 +13,7 @@ import { wikiReconcileInputShape } from '../../src/mcp/tools/wiki-reconcile.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
 import { createTestDb } from '../helpers/db.js';
 import { createTempVault } from '../helpers/vault.js';
+import { registerWikiWrite } from '../../src/mcp/tools/wiki-write.js';
 
 // A dossier (#554) is a wiki home whose root is a person's or a company's note. The Curator asks
 // for its name with home.title_suffix; everything else about the home is a wiki home's.
@@ -100,3 +101,37 @@ describe('wiki-reconcile home.title_suffix (#554)', () => {
     expect(schema.safeParse(input({ title_suffix: 'Notes' })).success).toBe(false);
   });
 });
+
+describe('wiki-write title_suffix: a dossier\'s placeholder (#762)', () => {
+  function wikiWrite(args: Record<string, unknown>) {
+    let handler: ((a: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>) | undefined;
+    registerWikiWrite({ tool: (_n: string, _d: string, _s: unknown, h: typeof handler) => { handler = h; } } as never, db, writeLock, vault.vaultPath);
+    return handler!(args).then((out) => JSON.parse(out.content[0]!.text));
+  }
+  const placeholder = { project: '', create_only: true, refresh_live: true, title_suffix: 'Dossier',
+    sections: [{ name: 'At a glance', mode: 'replace', content: '_Curator is building this dossier._' }] };
+
+  it('writes "<root> Dossier", and the first build takes that page over', async () => {
+    const written = await wikiWrite({ ...placeholder, project: personId });
+    expect(written.ok).toBe(true);
+    expect(written.data).toMatchObject({ title: 'Dana Whitfield Dossier', file_path: 'Wikis/Dana Whitfield Dossier.md', created: true });
+    const home = written.data.node_id as string;
+    expect(loadWikiNodeFields(db, home).wiki_for).toBe('People/Dana Whitfield.md');
+    // No build has stamped it: it carries no evidence hash.
+    expect(loadWikiNodeFields(db, home).wiki_evidence_hash).toBeUndefined();
+
+    const built = await executeWikiReconcile(deps(), plan('dossier-1', { title_suffix: 'Dossier' }), { dryRun: false });
+    expect(built.home).toMatchObject({ node_id: home, title: 'Dana Whitfield Dossier', created: false });
+    expect(db.prepare('SELECT body FROM nodes WHERE id = ?').get(home)).toEqual({ body: expect.stringContaining('Account lead at Northwind.') });
+    expect((db.prepare('SELECT body FROM nodes WHERE id = ?').get(home) as { body: string }).body).not.toContain('Curator is building');
+  });
+
+  it('leaves an existing home as it is, and names a sub-page by its own title', async () => {
+    const first = await wikiWrite({ ...placeholder, project: personId });
+    const again = await wikiWrite({ ...placeholder, project: personId });
+    expect(again.data).toMatchObject({ node_id: first.data.node_id, created: false, unchanged: true });
+    expect((await wikiWrite({ project: personId, create_only: true, refresh_live: true,
+      sections: [{ name: 'Now', mode: 'replace', content: 'x' }] })).data).toMatchObject({ node_id: first.data.node_id, created: false });
+  });
+});
+

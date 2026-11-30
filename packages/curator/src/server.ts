@@ -7,6 +7,7 @@ import { ownerPasswordWarning, validateAuthEnv } from './auth/env.js';
 import { openCuratorDb } from './db/connection.js';
 import { createAuthSchema } from './auth/schema.js';
 import { runMigrations } from './db/migrate.js';
+import { installFallbackStore } from './fallbacks.js';
 import { Engine } from './engine.js';
 import { CurationQueue } from './queue.js';
 import { BackgroundBuilds } from './background-builds.js';
@@ -57,6 +58,7 @@ async function main(): Promise<void> {
   const db = openCuratorDb(bootstrap.curatorDbPath);
   createAuthSchema(db);
   runMigrations(db);
+  installFallbackStore(db); // silent fallbacks, for the journal and curator-status (#757)
   // An on-demand run left queued or running by a process that is gone, such as this server
   // before it restarted (#644). A run a live CLI owns is left alone.
   const abandonedRuns = releaseAbandonedRuns(db);

@@ -423,3 +423,49 @@ describe('the nightly switch and the inspection', () => {
     expect(toggle().hasAttribute('disabled')).toBe(false);
   });
 });
+
+describe('a dossier page before or during a build (#762)', () => {
+  it('shows the page\'s own building status when the Curator reports no build, on the page and on the note', async () => {
+    show(engine([page('building'), jordan()]), { dossierApi: dossierApi(curator()), onBuildDossier: vi.fn() });
+    const row = within(await findStatusRow('This dossier'));
+    expect(await row.findByText('Building now')).toBeTruthy();
+    expect(row.getByText('Curator is building this dossier.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Rebuild this dossier… (paid)' })).toBeNull();
+    cleanup();
+    show(engine([page('building'), jordan()]), { target: { nodeId: 'jordan', title: 'Jordan Ellis', path: 'Jordan Ellis.md' },
+      dossierApi: dossierApi(curator()), onBuildDossier: vi.fn() });
+    expect(await within(await findStatusRow('Dossier')).findByText('Building now')).toBeTruthy();
+  });
+
+  it('shows a placeholder whose first build failed, with the rebuild offered, even with no Curator connected', async () => {
+    // No build ever wrote it: the Curator has no written run for it.
+    show(engine([page('failed'), jordan()]), { dossierApi: dossierApi(curator({ latest_run: null, last_written: null })), onBuildDossier: vi.fn() });
+    const failed = within(await findStatusRow('This dossier'));
+    expect(await failed.findByText('Last build failed')).toBeTruthy();
+    expect(failed.getByRole('alert').textContent).toMatch(/Its first build did not finish; the page says what happened\./);
+    expect(failed.getByRole('button', { name: 'Retry the dossier build… (paid)' })).toBeTruthy();
+    cleanup();
+    show(engine([page('failed'), jordan()]), {});
+    expect(await within(await findStatusRow('This dossier')).findByText('Last build failed')).toBeTruthy();
+  });
+});
+
+describe('a page left building, read again until it says otherwise (Codex, #777)', () => {
+  it('reads the page again while it says building and Curator reports no build, with or without Curator', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      for (const api of [dossierApi(curator()), undefined]) {
+        const nodes = [page('building'), jordan()];
+        show(engine(nodes), { ...(api ? { dossierApi: api } : {}), onBuildDossier: vi.fn() });
+        expect(await within(await findStatusRow('This dossier')).findByText('Building now')).toBeTruthy();
+        // Another process's build ends: the page says current now.
+        nodes[0] = page('current');
+        await act(async () => { await vi.advanceTimersByTimeAsync(DOSSIER_POLL_MS); });
+        await waitFor(() => expect(within(statusRow('This dossier')).queryByText('Building now')).toBeNull());
+        cleanup();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

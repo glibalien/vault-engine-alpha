@@ -12,6 +12,7 @@ import {
   storeTopicProbeCache,
 } from '../src/db/topic-refresh.js';
 import { buildCanonicalWebProbe } from '../src/topic-refresh-evidence.js';
+import { writeFallbackEvent as recordFallbackEvent } from '../src/fallbacks.js';
 
 const config = {
   curatorSweepAt: '05:00', curatorTz: 'UTC',
@@ -366,3 +367,30 @@ describe('curator-status', () => {
     db.close();
   });
 });
+
+describe('curator-status fallbacks (#757)', () => {
+  it('lists the window\'s fallbacks from both records, needing attention first', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    recordFallbackEvent(db, { service: 'model-setting', failed: 'journalModel "[[Gone Model]]"', fallback: 'the home model',
+      reason: 'no enabled model matches', attention: true }, new Date(Date.now() - 3_600_000));
+    recordFallbackEvent(db, { service: 'wiki-gap-fill', failed: '"Harbor Lights"', fallback: 'built without leads',
+      reason: 'timeout', attention: false }, new Date(Date.now() - 400 * 3_600_000));
+    const asked: Array<Record<string, unknown>> = [];
+    const engine = { usageReport: async (args: Record<string, unknown>) => {
+      asked.push(args);
+      return { data: { groups: [], totals: {}, fallbacks: [{ service: 'web-search', failed: 'duckduckgo', reason: 'blocked', attention: false,
+        count: 5, first_at: '', last_at: '', fell_back_to: { bing: 5 }, detail: null, line: 'Web search: DuckDuckGo refused the search 5 times. Instead: Bing 5.' }] }, warnings: [] };
+    } };
+    const res = await call(makeCuratorStatusHandler({ ...deps(db), engine: engine as never }, new Date()), ['curate:read']);
+    const body = JSON.parse((res.content[0] as { text: string }).text);
+    expect(body.fallbacks).toMatchObject({ window_hours: 168, needs_attention: 1, engine: 'read', omitted_groups: 0 });
+    expect(body.fallbacks.groups.map((g: { source: string; service: string }) => [g.source, g.service]))
+      .toEqual([['curator', 'model-setting'], ['engine', 'web-search']]);
+    expect(asked[0]).toMatchObject({ include_fallbacks: true, limit: 1 });
+
+    const unreachable = await call(makeCuratorStatusHandler(deps(db), new Date()), ['curate:read']);
+    expect(JSON.parse((unreachable.content[0] as { text: string }).text).fallbacks).toMatchObject({ engine: 'unavailable', needs_attention: 1 });
+  });
+});
+

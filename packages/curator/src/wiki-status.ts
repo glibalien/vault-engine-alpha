@@ -80,7 +80,7 @@ function rootRefOf(db: Database.Database | undefined, title: string): string {
 export interface BuildStatusTracker {
   readonly hooks: BuildStatusHooks;
   /** After the build: a home still reading `building` gets the build's end status. */
-  finish(result: CurateResult): Promise<void>;
+  finish(result: Pick<CurateResult, 'outcome'>): Promise<void>;
 }
 
 /**

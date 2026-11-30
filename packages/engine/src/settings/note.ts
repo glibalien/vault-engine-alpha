@@ -355,6 +355,8 @@ export function writeModelNoteIfAbsent(deps: NoteWriterDeps, entry: ModelCatalog
     fields['price_output'] = entry.pricing.output;
     if (entry.pricing.cacheRead !== undefined) fields['price_cache_read'] = entry.pricing.cacheRead;
     if (entry.pricing.cacheWrite !== undefined) fields['price_cache_write'] = entry.pricing.cacheWrite;
+    if (entry.priceSource !== undefined) fields['price_source'] = entry.priceSource;
+    if (entry.priceChecked !== undefined) fields['price_checked'] = entry.priceChecked;
   }
 
   // Body capabilities line (only the truthy/present ones): e.g.

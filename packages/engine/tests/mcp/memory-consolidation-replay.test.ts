@@ -1,3 +1,4 @@
+import { readFallbackGroups } from '../../src/fallbacks/record.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -102,6 +103,11 @@ describe('create-memory when consolidation fails (#346)', () => {
     expect(res.warnings[0].message).toContain('Key limit exceeded');
     expect(res.warnings[0].message).not.toContain('openrouter.example');
     expect(t.pendingIds()).toEqual([res.data.id]);
+    // The fallback record says so in plain words, and asks for attention: the key's limit (#757).
+    const { groups } = readFallbackGroups(db!, {});
+    expect(groups).toMatchObject([{ service: 'memory-consolidation', failed: 'the consolidation model', reason: 'HTTP 403',
+      attention: true, count: 1, fell_back_to: { 'added without merging': 1 } }]);
+    expect(groups[0]!.detail).not.toContain('openrouter.example');
   });
 
   it('flags nothing when consolidation answers', async () => {

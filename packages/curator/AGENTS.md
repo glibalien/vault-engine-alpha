@@ -31,7 +31,10 @@ from, deploy from, or run it; all current Curator work lives here.
   synthesis belongs in `curate.ts`; sweep policy, scheduling, recording, and cross-project
   phases belong in `core.ts` or their dedicated modules.
 - `CurationQueue` is the single serialization point. Do not introduce an execution path
-  that allows overlapping curations.
+  that allows overlapping curations. The one exception is a plain dry run (no paid preview: no
+  model calls, no writes), which answers outside the lane so a free check never waits behind
+  another wiki's build (#774). It must not touch the shared `setContext` slots: it runs through
+  `inOwnContext` in `core.ts`.
 - Best-effort observability may warn but must not fail curation. Business writes and state
   stamps retain their existing all-required-success semantics.
 

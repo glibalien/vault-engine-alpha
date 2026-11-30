@@ -1,4 +1,5 @@
 import { createEvidenceDiagnostics } from './topic-evidence-diagnostics.js';
+import { recordWikiReadFallback } from './fallbacks.js';
 import { webSourceId, type TopicEvidenceSource } from './topic-evidence-selection.js';
 import { createTopicSelectionRecorder } from './topic-selection-state.js';
 import type { TopicRequestBudgetContext } from './topic-request-budget.js';
@@ -431,13 +432,14 @@ export async function buildWebEvidence(
       probe = admittedProbe;
     } else {
       const query = [topic, brief ?? ''].filter(Boolean).join(' ');
-      results = await engine.webSearch(query, config.webSearchResults);
-      const built = buildCanonicalWebProbe(results.map(result => ({
+      const answer = await engine.webSearch(query, config.webSearchResults);
+      results = answer.results;
+      const built = buildCanonicalWebProbe(answer.results.map(result => ({
         url: result.url,
         title: result.title,
         snippet: result.snippet,
         published: result.published ?? null,
-      })));
+      })), answer.provider);
       if (built.ok) probe = built.probe;
     }
 
@@ -563,6 +565,7 @@ export async function curateTopic(
         return selected.memories;
       } catch (err) {
         console.warn(`[curator] memory fetch skipped for ${root.title}: ${errMessage(err)}`);
+        recordWikiReadFallback('wiki-memories', root.title, 'built without memories', err);
         return [];
       }
     };

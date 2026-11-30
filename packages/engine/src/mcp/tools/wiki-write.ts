@@ -66,6 +66,8 @@ export function registerWikiWrite(
       dry_run: z.boolean().default(false),
       expected_version: z.number().int().optional(),
       create_only: z.boolean().default(false).describe('Write only when the page does not exist yet; an existing page is returned unchanged with created: false.'),
+      title_suffix: z.literal('Dossier').optional()
+        .describe('Name a new home "<root> Dossier" instead of "<root> Wiki", as wiki-reconcile does. An existing home keeps its title.'),
     },
     async (params, extra) => {
       const target = params.target ?? 'home';
@@ -80,7 +82,9 @@ export function registerWikiWrite(
       }
 
       const bootstrapPlan = getWikiBootstrapPlan(db, config);
-      const targetTitle = buildWikiPageTitle(project.title, target, params.subpage_title);
+      // A dossier's placeholder home (#762) is named as its build will name it.
+      const targetTitle = buildWikiPageTitle(project.title, target, params.subpage_title,
+        target === 'home' ? params.title_suffix : undefined);
       const targetInfo = findWikiTarget(db, {
         projectId: project.id,
         title: targetTitle,

@@ -46,8 +46,9 @@ interface Row {
 const toRecord = (row: Row): DossierRecord => ({ nodeId: row.node_id, pageTitle: row.page_title, homeId: row.home_id,
   outputRevisionId: row.output_revision_id, builtAt: row.built_at, memoryTotal: row.memory_total, status: row.status, checkedAt: row.checked_at });
 
-/** A build published the page: it is current as built. */
+/** A build published the page: it is current as built, and no longer a placeholder (#762). */
 export function recordDossierBuild(db: Database.Database, build: Omit<DossierRecord, 'status' | 'checkedAt'>): void {
+  forgetDossierPlaceholder(db, build.nodeId);
   db.prepare(`INSERT INTO dossiers (node_id, page_title, home_id, output_revision_id, built_at, memory_total, status, checked_at)
     VALUES (@nodeId, @pageTitle, @homeId, @outputRevisionId, @builtAt, @memoryTotal, 'current', @builtAt)
     ON CONFLICT(node_id) DO UPDATE SET page_title = excluded.page_title, home_id = excluded.home_id,
@@ -76,5 +77,65 @@ export function getDossierByHome(db: Database.Database, homeId: string): Dossier
 }
 
 export function forgetDossier(db: Database.Database, nodeId: string): boolean {
+  forgetDossierPlaceholder(db, nodeId);
   return db.prepare('DELETE FROM dossiers WHERE node_id = ?').run(nodeId).changes === 1;
+}
+
+// ---- placeholders (#762) ----------------------------------------------------------------------
+
+/** A dossier page written before its first build, so the vault shows the build: until a build
+ *  publishes the page (its `dossiers` record then replaces this), the 30-minute check settles a
+ *  `building` no build is running into `failed`. */
+export interface DossierPlaceholder {
+  readonly nodeId: string;
+  readonly pageTitle: string;
+  readonly homeId: string;
+  readonly writtenAt: string;
+}
+
+/** DDL for migration 44. */
+export function createDossierPlaceholderTable(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE dossier_placeholders (
+      node_id    TEXT PRIMARY KEY,
+      page_title TEXT NOT NULL,
+      home_id    TEXT NOT NULL,
+      written_at TEXT NOT NULL
+    );
+  `);
+}
+
+export function recordDossierPlaceholder(db: Database.Database, placeholder: Omit<DossierPlaceholder, 'writtenAt'>,
+  writtenAt = new Date().toISOString()): void {
+  db.prepare(`INSERT INTO dossier_placeholders (node_id, page_title, home_id, written_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(node_id) DO UPDATE SET page_title = excluded.page_title, home_id = excluded.home_id, written_at = excluded.written_at`)
+    .run(placeholder.nodeId, placeholder.pageTitle, placeholder.homeId, writtenAt);
+}
+
+interface PlaceholderRow { node_id: string; page_title: string; home_id: string; written_at: string }
+const toPlaceholder = (row: PlaceholderRow): DossierPlaceholder =>
+  ({ nodeId: row.node_id, pageTitle: row.page_title, homeId: row.home_id, writtenAt: row.written_at });
+
+export function getDossierPlaceholder(db: Database.Database, nodeId: string): DossierPlaceholder | null {
+  const row = db.prepare('SELECT * FROM dossier_placeholders WHERE node_id = ?').get(nodeId) as PlaceholderRow | undefined;
+  return row ? toPlaceholder(row) : null;
+}
+
+export function getDossierPlaceholderByHome(db: Database.Database, homeId: string): DossierPlaceholder | null {
+  const row = db.prepare('SELECT * FROM dossier_placeholders WHERE home_id = ?').get(homeId) as PlaceholderRow | undefined;
+  return row ? toPlaceholder(row) : null;
+}
+
+export function listDossierPlaceholders(db: Database.Database): DossierPlaceholder[] {
+  return (db.prepare('SELECT * FROM dossier_placeholders ORDER BY written_at, node_id').all() as PlaceholderRow[]).map(toPlaceholder);
+}
+
+export function forgetDossierPlaceholder(db: Database.Database, nodeId: string): void {
+  db.prepare('DELETE FROM dossier_placeholders WHERE node_id = ?').run(nodeId);
+}
+
+/** The note's dossier page is a placeholder no build has written yet: recorded as one, and with no
+ *  build recorded. */
+export function isDossierPlaceholder(db: Database.Database, nodeId: string): boolean {
+  return getDossierPlaceholder(db, nodeId) !== null && getDossier(db, nodeId) === null;
 }

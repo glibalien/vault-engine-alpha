@@ -7,6 +7,7 @@ import {
   explicitTopicRefreshSources,
   observedTopicRefreshSources,
   replaceExplicitTopicRefreshSources,
+  storedWebProvider,
   storeTopicProbeCache,
   topicRefreshState,
   type TopicCommittedSourceProjection,
@@ -50,10 +51,10 @@ function missingProjection(nodeId: string): TopicCommittedSourceProjection {
   });
 }
 
-function probe(urls: readonly string[]): CanonicalWebProbe {
+function probe(urls: readonly string[], provider?: string): CanonicalWebProbe {
   const built = buildCanonicalWebProbe(urls.map((url, index) => ({
     url, title: `Result ${index}`, snippet: `Snippet ${index}`, published: null,
-  })));
+  })), provider);
   if (!built.ok) throw new Error('test probe unexpectedly overflowed');
   return built.probe;
 }
@@ -360,6 +361,41 @@ describe('commitTopicRefreshBaseline transaction', () => {
       last_probe_changed_urls_json: null,
       last_probe_assessed_at: null,
     });
+    db.close();
+  });
+
+  it('records the provider of the baseline and of the last probe, and clears the probe\'s on commit (#539)', () => {
+    const db = freshDb();
+    commitTopicRefreshBaseline(db, commitInput('Topic', [], [], { webProbe: probe(['https://example.com/a'], 'bing'), webCommittedAt: T1 }));
+    storeTopicProbeCache(db, {
+      rootTitle: 'Topic', probe: probe(['https://example.com/b'], 'bing'),
+      assessment: { verdict: 'immaterial', reasonCode: 'restatement', changedUrls: [] },
+      assessedAt: T1,
+    });
+    expect(topicRefreshState(db, 'Topic')).toMatchObject({ committed_web_provider: 'bing', last_probe_provider: 'bing' });
+
+    commitTopicRefreshBaseline(db, commitInput('Topic', [], [], {
+      sourceCommittedAt: T2, webProbe: probe(['https://example.com/c']), webCommittedAt: T2,
+    }));
+    expect(topicRefreshState(db, 'Topic')).toMatchObject({ committed_web_provider: 'exa', last_probe_provider: null });
+    db.close();
+  });
+
+  it('reads a baseline stored before #539, with no provider, as Exa', () => {
+    const db = freshDb();
+    const old = probe(['https://example.com/a']);
+    commitTopicRefreshBaseline(db, commitInput('Topic', [], [], { webProbe: old, webCommittedAt: T1 }));
+    db.prepare('UPDATE topic_refresh_state SET committed_web_provider = NULL WHERE root_title = ?').run('Topic');
+    expect(topicRefreshState(db, 'Topic')?.committed_web_provider).toBeNull();
+    expect(storedWebProvider(topicRefreshState(db, 'Topic')?.committed_web_provider)).toBe('exa');
+    db.close();
+  });
+
+  it('refuses a probe that names no provider', () => {
+    const db = freshDb();
+    const nameless = { ...probe(['https://example.com/a']), provider: '' };
+    expect(() => commitTopicRefreshBaseline(db, commitInput('Topic', [], [], { webProbe: nameless, webCommittedAt: T1 })))
+      .toThrow(/names no provider/);
     db.close();
   });
 
