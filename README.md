@@ -2,7 +2,7 @@
 
 Vault Engine is a local-first, agent-native personal knowledge system. You work
 exclusively with local files (Markdown, Office docs) and embedded attachments (audio, images, PDFs); Vault Engine turns it all into a typed, structured,
-searchable knowledge graph vault and exposes the same governed capabilities to MCP-capable AI models (of your choosing) and autonomous AI services.
+searchable knowledge graph vault and exposes the same governed capabilities to MCP-capable AI models (of your choosing) and built-in autonomous AI services.
 
 The AI can do everything you can do, and much of what the system does is yours to change via Markdown edits, to both your own content and the system's Markdown-exposed config. Update model routing, start a project wiki, correct a memory. Or ask the AI: adjust the database schema, bulk transcribe audio and delete the recordings, curate a custom automated wiki about your partner's upcoming birthday, summarize meetings.
 
