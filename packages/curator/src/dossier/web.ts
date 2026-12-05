@@ -1,6 +1,7 @@
 import { vaultOf, type Config } from '../config.js';
 import type { CoreDeps } from '../core.js';
 import { fieldValue, truncate } from '../evidence.js';
+import { recordDossierReadFallback } from '../fallbacks.js';
 import { isCalendarDay } from '../prompts/dossier.js';
 import type { DossierKind, DossierShape } from '../prompts/dossier.js';
 import type { WebSearchResult } from '../types.js';
@@ -175,6 +176,7 @@ async function companyAliases(engine: Pick<CoreDeps['engine'], 'findNodesByExact
     return namesIn(node.fields?.['aliases']);
   } catch (error) {
     console.warn(`[curator] dossier: aliases of "${company}" unavailable: ${message(error)}`);
+    recordDossierReadFallback('dossier-aliases', `"${company}"`, 'matched by its name alone', error);
     return [];
   }
 }

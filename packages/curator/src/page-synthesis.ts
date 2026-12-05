@@ -35,8 +35,13 @@ export type AcceptedPageIndexEntry = {
   readonly action: TopologyAction['op'];
 };
 
+type PageCaptureHandle = Pick<PageCapture, 'onPrepared' | 'stage' | 'fail'> & Partial<Pick<PageCapture, 'failureReason'>>;
 export type PageCaptureFactory = (target: NodeRef, request: Readonly<StructuredCallRequest>, selection: PageSourceSelection) =>
-  Pick<PageCapture, 'onPrepared' | 'stage' | 'fail'> | Promise<Pick<PageCapture, 'onPrepared' | 'stage' | 'fail'>>;
+  PageCaptureHandle | Promise<PageCaptureHandle>;
+
+/** The Engine refused a capture because a note or memory it read was saved again since the build
+ *  read it. Kept through the page's redacted failure so the build can be tried again (`curateProject`). */
+export const OBSERVATION_CHANGED = 'PROVENANCE_OBSERVATION_CHANGED';
 
 export type AcceptedPagesSynthesisInput = {
   readonly wikiContext?: Omit<WikiCallContext, 'stage' | 'target' | 'attempt'>;
@@ -303,6 +308,8 @@ export async function synthesizeAcceptedPages(
         }
         if (input.retryMalformed && attempt < PAGE_MALFORMED_RETRIES && malformedPageOutput(error)) continue;
         if (input.captureFactory) {
+          // The model client says only that the capture failed; the capture knows why.
+          if (capture?.failureReason === OBSERVATION_CHANGED) throw new PageSynthesisError(request.target, OBSERVATION_CHANGED, undefined, totalUsage);
           const detail = error instanceof StructuredCallFailure ? `structured call failed (reason=${error.reason ?? 'provider_call_failed'})`
             : error instanceof Error && error.message === 'PROVENANCE_CAPTURE_UNSUPPORTED' ? error.message : 'PROVENANCE_PAGE_FAILED';
           throw new PageSynthesisError(request.target, detail, undefined, totalUsage, undefined, error instanceof PageSynthesisError && error.invalidResult);

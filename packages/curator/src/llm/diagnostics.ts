@@ -28,6 +28,9 @@ export const diagnosticFailureSchema = z.object({
 }).strict();
 export const diagnosticsSchema = z.object({
   version: z.literal(1), adapterAttempts: count, sdkAttempts: count.nullable(),
+  /** The reasoning budget the request carried (`reasoning.max_tokens`): a stage's, the lede's or
+   *  the default (`defaultReasoningBudget`). Absent when it carried none. */
+  reasoningBudget: z.number().int().positive().optional(),
   responses: z.array(diagnosticResponseSchema).max(2), failure: diagnosticFailureSchema.optional(),
 }).strict().refine(d => Buffer.byteLength(JSON.stringify(d), 'utf8') <= 4096);
 export type DiagnosticResponse = z.infer<typeof diagnosticResponseSchema>;
@@ -100,8 +103,13 @@ export function createCallDiagnostics(enabled: boolean, singleSdkAttempt: boolea
   let attempts = 0;
   const responses: DiagnosticResponse[] = [];
   let failure: DiagnosticFailure | undefined;
+  let reasoningBudget: number | undefined;
   return {
     start(): void { attempts++; },
+    /** The reasoning budget the built request carries, if any. */
+    requestBudget(value: unknown): void {
+      if (enabled && typeof value === 'number' && Number.isSafeInteger(value) && value > 0) reasoningBudget = value;
+    },
     response(read: () => { content: unknown; finishReason?: unknown; reportedModel?: unknown;
       requestId?: unknown; reasoningTokens?: unknown; providerCostUsd?: unknown; envelopeIssue?: unknown; usageKnown: boolean }): void {
       if (!enabled || responses.length >= 2) return;
@@ -134,6 +142,7 @@ export function createCallDiagnostics(enabled: boolean, singleSdkAttempt: boolea
       if (!enabled) return undefined;
       const counted = sdkTally !== undefined && sdkTally.count > 0 ? sdkTally.count : null;
       return { version: 1, adapterAttempts: attempts, sdkAttempts: singleSdkAttempt ? attempts : counted,
+        ...(reasoningBudget !== undefined ? { reasoningBudget } : {}),
         responses: responses.map(r => ({ ...r })), ...(failure ? { failure: { ...failure } } : {}) };
     },
   };

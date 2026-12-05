@@ -258,21 +258,25 @@ export function PagesBuiltFrom(props: PagesBuiltFromProps) {
   const state = useSourceImpactReview(props);
   const [olderOpen, setOlderOpen] = useState(false);
 
+  // A page is never behind on itself (#787): its build read its own earlier text, and what changed
+  // the page since shows on the page's own status.
   const withPages = (pages: ReadState<ImpactReviewPage>[]) =>
     pages.flatMap((page) =>
-      (page.data?.impact.outputs ?? []).map((impact) => {
-        const data = page.data!;
-        const candidate: ImpactCandidate = {
-          impact,
-          target: data.targets[impact.receipt.output_node_id] ?? {
-            nodeId: impact.receipt.output_node_id,
-            title: null,
-            path: null,
-          },
-          checkedAt: page.readAt ?? data.impact.as_of,
-        };
-        return { candidate, page };
-      }),
+      (page.data?.impact.outputs ?? [])
+        .filter((impact) => impact.receipt.output_node_id !== props.target.nodeId)
+        .map((impact) => {
+          const data = page.data!;
+          const candidate: ImpactCandidate = {
+            impact,
+            target: data.targets[impact.receipt.output_node_id] ?? {
+              nodeId: impact.receipt.output_node_id,
+              title: null,
+              path: null,
+            },
+            checkedAt: page.readAt ?? data.impact.as_of,
+          };
+          return { candidate, page };
+        }),
     );
   const current = withPages(state.currentPages);
   const older = withPages(state.historicalPages);

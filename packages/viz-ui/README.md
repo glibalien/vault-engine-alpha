@@ -240,7 +240,10 @@ preserving the selected generation. A failed restart is surfaced normally;
 unrelated errors retain their existing retry behavior. It does not verify narrative truth. Project subpages use the same inspector and
 retained-input reads. `expected_self_transition` is labeled as an expected change
 during publication, including merged source pages; it does not imply that the source
-is the generated output. Rebuild eligibility remains Engine-owned, for a home and for a
+is the generated output. The inspected page's own row is never counted as a changed source,
+and `SourceImpactReview` never lists the inspected note's own page as behind on it (#787): a
+page's build reads its own earlier text, and what changed the page since is shown on the page's
+own status (*Edited after this build*), not as a source it has yet to reflect. Rebuild eligibility remains Engine-owned, for a home and for a
 sub-page alike.
 
 `SourceImpactReview` adds the source-first companion workflow. It checks exactly

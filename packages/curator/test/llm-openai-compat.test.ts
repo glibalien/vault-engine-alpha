@@ -18,6 +18,7 @@ import {
   openAiCompatProviderPayloadChars,
 } from '../src/llm/openai-compat.js';
 import { anthropicProviderPayloadChars } from '../src/llm/anthropic.js';
+import { defaultReasoningBudget } from '../src/llm/reasoning-budget.js';
 import { StructuredCallFailure, type StructuredCallRequest } from '../src/llm/types.js';
 import { CUT_OFF_SAMPLE_CHARS, cutOffSampleOf } from '../src/llm/cut-off-sample.js';
 import type { EngineNode } from '../src/types.js';
@@ -800,6 +801,97 @@ describe('OpenAiCompatLlmClient reasoning budget (#429)', () => {
     expect(rebound.configurationFor!('m')).toEqual({ provider: 'openrouter', reasoningEffort: 'low' });
     await rebound.structuredCall(req);
     expect('reasoning' in (create.mock.calls[1]?.[0] as Record<string, unknown>)).toBe(false);
+  });
+});
+
+describe('defaultReasoningBudget', () => {
+  it('keeps a quarter of the limit for the answer, at least 1,000 tokens', () => {
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 32_000, 'high')).toBe(24_000);
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 8_000, undefined)).toBe(6_000);
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 4_000, 'low')).toBe(3_000);
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 3_998, undefined)).toBe(2_998);
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 2_000, undefined)).toBe(1_000);
+  });
+
+  it('sets none below a 2,000-token limit, for reasoning turned off, or for a limit it cannot read', () => {
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 1_999, undefined)).toBeUndefined();
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 1_200, undefined)).toBeUndefined();
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', 32_000, 'none')).toBeUndefined();
+    expect(defaultReasoningBudget('openrouter', 'qwen/qwen3.7-plus', Number.NaN, undefined)).toBeUndefined();
+  });
+
+  it.each([
+    ['DeepSeek on OpenRouter', 'openrouter', 'deepseek/deepseek-v4.1-flash'],
+    ['another OpenRouter model', 'openrouter', 'moonshotai/kimi-k2.6'],
+    ['Fireworks', 'fireworks', 'accounts/fireworks/models/qwen3-235b'],
+    ['OpenAI', 'openai', 'qwen/qwen3.7-plus'],
+    ['Anthropic', 'anthropic', 'claude-sonnet-4-6'],
+  ] as const)('sets none for %s', (_label, provider, model) => {
+    expect(defaultReasoningBudget(provider, model, 32_000, 'high')).toBeUndefined();
+  });
+});
+
+describe('OpenAiCompatLlmClient default reasoning budget', () => {
+  const openrouter = { provider: 'openrouter' as const, fireworksExtensions: false };
+  const qwen = { ...req, model: 'qwen/qwen3.7-plus', maxTokens: 32_000 };
+
+  it('sends the default budget in place of the effort for Qwen on OpenRouter', async () => {
+    const { client, create } = fakeOpenAi(completion());
+    const llm = new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'high' });
+    await llm.structuredCall(qwen);
+    const call = create.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(call.reasoning).toEqual({ max_tokens: 24_000 });
+    expect(call.max_tokens).toBe(32_000);
+    expect('reasoning_effort' in call).toBe(false);
+    // The configuration still says what was configured; the budget is per request.
+    expect(llm.configurationFor('qwen/qwen3.7-plus')).toEqual({ provider: 'openrouter', reasoningEffort: 'high' });
+  });
+
+  it('is in the preview a capture records, so the request sent is the request recorded', async () => {
+    const { client, create } = fakeOpenAi(completion());
+    const llm = new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'high' });
+    const preview = await llm.previewStructuredCall(qwen);
+    let prepared: unknown;
+    await llm.structuredCall({ ...qwen, onPrepared: async capture => { prepared = capture.payload; } });
+    expect((preview.payload as Record<string, unknown>).reasoning).toEqual({ max_tokens: 24_000 });
+    expect(prepared).toEqual(preview.payload);
+    expect(create.mock.calls[0]?.[0]).toEqual(preview.payload);
+  });
+
+  it('uses a set budget as it is', async () => {
+    const { client, create } = fakeOpenAi(completion());
+    await new OpenAiCompatLlmClient(client, { ...openrouter, reasoningBudget: 16_000 }).structuredCall(qwen);
+    expect((create.mock.calls[0]?.[0] as Record<string, unknown>).reasoning).toEqual({ max_tokens: 16_000 });
+  });
+
+  it('says in the call diagnostics which budget the request carried, for the usage ledger', async () => {
+    const { client } = fakeOpenAi(completion(), completion(), completion());
+    const byDefault = await new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'high' }).structuredCall(qwen);
+    const set = await new OpenAiCompatLlmClient(client, { ...openrouter, reasoningBudget: 16_000 }).structuredCall(qwen);
+    const none = await new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'high' })
+      .structuredCall({ ...qwen, model: 'deepseek/deepseek-v4.1-flash' });
+    expect(byDefault.diagnostics?.reasoningBudget).toBe(24_000);
+    expect(set.diagnostics?.reasoningBudget).toBe(16_000);
+    expect(none.diagnostics && 'reasoningBudget' in none.diagnostics).toBe(false);
+  });
+
+  it('keeps the budget in the diagnostics of a call cut off at its limit', async () => {
+    const { client } = fakeOpenAi({ choices: [{ message: { content: null }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 100, completion_tokens: 32_000, completion_tokens_details: { reasoning_tokens: 24_000 } } });
+    const error = await rejectionOf(new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'high' })
+      .structuredCall({ ...qwen, malformedOutputPolicy: 'fail-closed-redacted' }));
+    expect((error as StructuredCallFailure).diagnostics?.reasoningBudget).toBe(24_000);
+  });
+
+  it('leaves other models, reasoning turned off and small limits as before', async () => {
+    const { client, create } = fakeOpenAi(completion(), completion(), completion());
+    await new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'high' })
+      .structuredCall({ ...qwen, model: 'deepseek/deepseek-v4.1-flash' });
+    await new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'none' }).structuredCall(qwen);
+    await new OpenAiCompatLlmClient(client, { ...openrouter, reasoningEffort: 'high' }).structuredCall({ ...qwen, maxTokens: 1_200 });
+    const calls = create.mock.calls.map(c => c[0] as Record<string, unknown>);
+    expect(calls.map(c => 'reasoning' in c)).toEqual([false, false, false]);
+    expect(calls.map(c => c.reasoning_effort)).toEqual(['high', 'none', 'high']);
   });
 });
 

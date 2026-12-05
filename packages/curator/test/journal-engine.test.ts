@@ -111,4 +111,16 @@ describe('Engine → journal recording', () => {
     expect(events[0]?.detail).toContain('key=key-1: 1 created, 1 updated, 1 merged, 1 retired');
     expect(events.map(event => event.detail).join('\n')).not.toContain('delet');
   });
+
+  it('records nothing for a reconcile whose caller words its own action (a dossier, #776)', async () => {
+    const { db, engine } = setup({
+      operation_id: 'operation-1', reconcile_key: 'key-1', plan_digest: 'digest-1', reused: false, dry_run: false,
+      created: [], updated: [], mappings: [],
+      home: { node_id: 'home', title: 'Dana Whitfield Dossier', file_path: 'Wikis/Dana Whitfield Dossier.md', version: 2, created: false },
+      topology_hash: 'topology-2', warnings: [], preview: { total: 0, items: [], truncated: false },
+    });
+    await engine.wikiReconcile({ project: 'Dana Whitfield', reconcile_key: 'key-1', dry_run: false, pages: [],
+      home: { sections: [], evidence_hash: 'evidence', curated_at: '2026-08-14T12:00:00.000Z', refresh_live: true } }, { record: false });
+    expect(unjournaledEvents(db)).toEqual([]);
+  });
 });

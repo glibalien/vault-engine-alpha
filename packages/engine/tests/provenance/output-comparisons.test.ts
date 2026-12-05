@@ -229,3 +229,57 @@ it('compares an observation from before text hashes as before (#332)', () => {
   db.prepare("UPDATE nodes SET content_hash='linked',version=2,body='[[PRIVATE SOURCE]]' WHERE id='source'").run();
   expect(findAffectedOutputs(db, { sources: [source] }).outputs[0]?.inputs[0]?.comparison).toBe('changed');
 });
+// A status write (paused, resumed, the behind check's stamp) changes a home's frontmatter, so the
+// link-only rule (#332) never reads it as unchanged: these tests leave the observed text hash out.
+it('reads a node that only status writes moved on since as unchanged (#787)', async () => {
+  const { recordStatusOnlyWrite } = await import('../../src/wiki/status-versions.js');
+  const { db, source } = fixture();
+  db.prepare('UPDATE provenance_observations SET text_hash=NULL').run();
+  const read = () => {
+    const page = inspectProvenance(db, { select: 'output', output_revision_id: 'output', include_comparisons: true });
+    if (page.select !== 'output') throw Error('selector');
+    return page.inputs[0]?.comparison;
+  };
+  db.prepare("UPDATE nodes SET content_hash='status-1',version=2 WHERE id='source'").run();
+  expect(read()).toBe('changed');
+  recordStatusOnlyWrite(db, 'source', 1, 2);
+  expect(read()).toBe('unchanged');
+  expect(findAffectedOutputs(db, { sources: [source] }).outputs).toEqual([]);
+  db.prepare("UPDATE nodes SET content_hash='status-2',version=3 WHERE id='source'").run();
+  recordStatusOnlyWrite(db, 'source', 2, 3);
+  expect(read()).toBe('unchanged');
+  // Any other write is a change, and status writes after it don't hide it.
+  db.prepare("UPDATE nodes SET content_hash='edited',version=4,body='EDITED' WHERE id='source'").run();
+  expect(read()).toBe('changed');
+  db.prepare("UPDATE nodes SET content_hash='status-3',version=5 WHERE id='source'").run();
+  recordStatusOnlyWrite(db, 'source', 4, 5);
+  expect(read()).toBe('changed');
+  expect(findAffectedOutputs(db, { sources: [source] }).outputs[0]?.inputs[0]?.comparison).toBe('changed');
+});
+it('reads a page its own build wrote, then only status writes moved, as its own build\'s change (#787)', async () => {
+  const { observeNode } = await import('../../src/provenance/observations.js');
+  const { canonicalJson } = await import('../../src/provenance/canonical.js');
+  const { recordStatusOnlyWrite } = await import('../../src/wiki/status-versions.js');
+  const { db } = fixture();
+  // The home read itself at version 1 and its build wrote version 2.
+  const old = observeNode(db, 'home');
+  db.prepare("UPDATE provenance_sources SET native_id='home',live_node_id='home'").run();
+  db.prepare('UPDATE provenance_observations SET observation_digest=?,native_version=?,content_hash=?,text_hash=NULL')
+    .run(old.observation_digest, old.native_version, old.content_hash);
+  db.prepare("UPDATE nodes SET version=2,content_hash='built' WHERE id='home'").run();
+  db.prepare('UPDATE provenance_outputs SET post_commit_observation=?').run(canonicalJson(observeNode(db, 'home') as never));
+  const read = () => {
+    const page = inspectProvenance(db, { select: 'output', output_revision_id: 'output', include_comparisons: true });
+    if (page.select !== 'output') throw Error('selector');
+    return page.inputs[0]?.comparison;
+  };
+  expect(read()).toBe('expected_self_transition');
+  // Paused afterwards: before this change the page listed itself as a changed source.
+  db.prepare("UPDATE nodes SET version=3,content_hash='paused' WHERE id='home'").run();
+  expect(read()).toBe('changed');
+  recordStatusOnlyWrite(db, 'home', 2, 3);
+  expect(read()).toBe('expected_self_transition');
+  expect(findAffectedOutputs(db, { sources: [old.source] }).outputs).toEqual([]);
+  db.prepare("UPDATE nodes SET version=4,content_hash='edited' WHERE id='home'").run();
+  expect(read()).toBe('changed');
+});

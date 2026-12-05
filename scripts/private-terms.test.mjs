@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,7 @@ import {
   missingPrivateTerms,
   privateTermsDir,
   scanText,
+  termsIn,
   words,
 } from './private-terms.mjs';
 
@@ -167,7 +168,7 @@ test('kinds are read from the vault\'s type key, and other names from aliases an
   const out = mkdtempSync(join(tmpdir(), 'private-terms-type-key-out-'));
   try {
     writeFileSync(join(vault, 'Wendeline Ashcombe.md'), '---\nkind: person\nalias: Wendy A\naliases: [W. Ashcombe]\n---\n');
-    assert.deepEqual(readVaultNotes(vault)[0], { title: 'Wendeline Ashcombe', aliases: ['W. Ashcombe', 'Wendy A'], types: [] });
+    assert.deepEqual(readVaultNotes(vault)[0], { path: 'Wendeline Ashcombe.md', suite: false, title: 'Wendeline Ashcombe', aliases: ['W. Ashcombe', 'Wendy A'], types: [] });
     assert.deepEqual(readVaultNotes(vault, { typeKey: 'kind' })[0].types, ['person']);
 
     const script = fileURLToPath(new URL('./build-private-terms.mjs', import.meta.url));
@@ -204,7 +205,7 @@ test('the build script writes terms for a vault and prints counts only', () => {
     const script = fileURLToPath(new URL('./build-private-terms.mjs', import.meta.url));
     const result = spawnSync(process.execPath, [script, vault, '--out', out], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /^2 notes: 3 titles and aliases, 3 three-word runs, 1 name words \(kinds read from "types"\)\n/);
+    assert.match(result.stdout, /^2 notes \(0 of the suite's own left out\): 3 titles and aliases, 3 three-word runs, 1 name words \(kinds read from "types"\)\n/);
     assert.doesNotMatch(result.stdout, /Wendeline|Orchid/i);
     assert.equal(statSync(join(out, 'vault-terms.json')).mode & 0o777, 0o600);
 
@@ -295,4 +296,96 @@ test('over a tree, a partial or name made of common words is left out; a title n
   assert.deepEqual(kinds(mixed), ['title:kestrel']);
   mixed.add('other.ts', 'ask Wendeline about Orchid');
   assert.deepEqual(kinds(mixed), ['partial:ask wendeline about', 'title:kestrel']);
+});
+
+test('with oneWordTypes, a one-word title or alias counts only for a note of those kinds', () => {
+  const notes = [
+    { title: 'Kestrel', types: ['project'] },
+    { title: 'Larkspur', aliases: ['Lark'], types: ['meeting'] },
+    { title: 'Tasks' },
+    { title: 'Ferro', aliases: ['Ferro Works', 'FW'], types: ['company'] },
+    { title: 'Weekly sync notes', types: ['meeting'] },
+  ];
+  const { titles } = buildTerms(notes, { oneWordTypes: ['person', 'company', 'project'] });
+  assert.deepEqual(titles, ['ferro', 'ferro works', 'kestrel', 'weekly sync notes']);
+  // Without the option every title counts, as extra-terms.txt relies on.
+  assert.deepEqual(buildTerms(notes).titles, ['ferro', 'ferro works', 'kestrel', 'lark', 'larkspur', 'tasks', 'weekly sync notes']);
+});
+
+test('the suite\'s own notes are marked: the settings folder and marked projections, not wiki pages', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'private-terms-suite-'));
+  try {
+    mkdirSync(join(vault, 'Settings', 'Models'), { recursive: true });
+    mkdirSync(join(vault, 'Wikis'));
+    mkdirSync(join(vault, 'Notes'));
+    writeFileSync(join(vault, 'Settings', 'Models', 'Orbit 9 Turbo.md'), '---\nprovider: example\n---\n');
+    writeFileSync(join(vault, 'Wikis', 'Kestrel Wiki.md'), '---\ntypes: [Wiki]\n---\n');
+    writeFileSync(join(vault, 'Notes', 'Memories log.md'), '---\nvault_engine_projection: memories\n---\n');
+    writeFileSync(join(vault, 'Notes', 'Kestrel.md'), '---\ntypes: [project]\n---\n');
+    writeFileSync(join(vault, 'Settingsfolio.md'), '');
+    const suite = (options) => Object.fromEntries(readVaultNotes(vault, options).map((note) => [note.path, note.suite]));
+    assert.deepEqual(suite(), {
+      'Notes/Kestrel.md': false,
+      'Notes/Memories log.md': true,
+      'Settings/Models/Orbit 9 Turbo.md': true,
+      'Settingsfolio.md': false,
+      'Wikis/Kestrel Wiki.md': false,
+    });
+    assert.deepEqual(suite({ settingsDir: '' }), {
+      'Notes/Kestrel.md': false,
+      'Notes/Memories log.md': true,
+      'Settings/Models/Orbit 9 Turbo.md': false,
+      'Settingsfolio.md': false,
+      'Wikis/Kestrel Wiki.md': false,
+    });
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('the build script leaves out the suite\'s own notes and one-word titles of other kinds', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'private-terms-build-suite-'));
+  const out = mkdtempSync(join(tmpdir(), 'private-terms-build-suite-out-'));
+  try {
+    mkdirSync(join(vault, 'Settings'));
+    writeFileSync(join(vault, 'Settings', 'Orbit 9 Turbo.md'), '');
+    writeFileSync(join(vault, 'Kestrel Wiki.md'), '---\ntypes: [wiki]\n---\n');
+    writeFileSync(join(vault, 'Kestrel.md'), '---\ntypes: [project]\n---\n');
+    writeFileSync(join(vault, 'Overview.md'), '---\ntypes: [note]\n---\n');
+    writeFileSync(join(vault, 'Notes on the fair.md'), '');
+    const script = fileURLToPath(new URL('./build-private-terms.mjs', import.meta.url));
+    const run = (...args) => spawnSync(process.execPath, [script, vault, '--out', out, ...args], { encoding: 'utf8', env: { ...process.env, VAULT_TYPE_KEY: '' } });
+    const titles = () => JSON.parse(readFileSync(join(out, 'vault-terms.json'), 'utf8')).titles;
+
+    let result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^4 notes \(1 of the suite's own left out\): 3 titles and aliases, /);
+    assert.deepEqual(titles(), ['kestrel', 'kestrel wiki', 'notes on the fair']);
+
+    result = run('--settings-dir', '', '--project-types', 'note');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^5 notes \(0 of the suite's own left out\): /);
+    assert.deepEqual(titles(), ['kestrel wiki', 'notes on the fair', 'orbit 9 turbo', 'overview']);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('termsIn lists every match in a tree, the tree\'s common vocabulary included', () => {
+  const entries = [];
+  for (let i = 0; i < COMMON_IN_FILES; i++) entries.push([`f${i}.ts`, 'Orchid Ledger phase went fine']);
+  entries.push(['Kestrel plan.md', null]);
+  const found = termsIn(matcherFor(), entries);
+  assert.deepEqual([...found].sort(), ['partial orchid ledger phase', 'title kestrel']);
+});
+
+test('termsIn also lists what a reported title covers: its names, partials and shorter titles', () => {
+  const found = termsIn(matcherFor(), [['notes.md', 'Ask Wendeline about the Harbourline freight renewal']]);
+  // The line reports only the whole task title...
+  assert.deepEqual(hits('Ask Wendeline about the Harbourline freight renewal'), ['title:ask wendeline about the harbourline freight renewal']);
+  // ...but every term in it was published.
+  for (const key of ['title ask wendeline about the harbourline freight renewal', 'title harbourline freight', 'name harbourline', 'partial ask wendeline about']) {
+    assert.ok(found.has(key), key);
+  }
 });

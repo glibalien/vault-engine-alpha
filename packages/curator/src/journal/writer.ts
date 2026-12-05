@@ -74,8 +74,7 @@ export function ledeClient(llm: LlmClient, model: string): LlmClient {
 /** LLM lede when the entry is substantial (≥3 actions or any errors); throws on
  *  provider failure — the caller falls back to the deterministic lede. */
 async function llmLede(deps: JournalWriterDeps, bodyText: string): Promise<string> {
-  deps.usage?.setContext({ project: 'journal', runRef: randomUUID(), purpose: 'journal' });
-  try {
+  const call = async (): Promise<string> => {
     const model = deps.config.journalModel ?? deps.config.model;
     const { output } = await ledeClient(deps.llm, model).structuredCall({
       model,
@@ -89,9 +88,10 @@ async function llmLede(deps: JournalWriterDeps, bodyText: string): Promise<strin
     const lede = (output as { lede?: unknown } | null)?.lede;
     if (typeof lede !== 'string' || lede.trim() === '') throw new Error('lede missing from structured output');
     return lede.trim();
-  } finally {
-    deps.usage?.setContext(null);
-  }
+  };
+  // Scoped, never the shared slot (Codex, #776): on-demand entries are written outside the lane, so a
+  // build there may be holding the slot; setting it, then clearing it, would relabel or unlabel its calls.
+  return deps.usage ? deps.usage.withContext({ project: 'journal', runRef: randomUUID(), purpose: 'journal' }, call) : call();
 }
 
 /** Resolve the monthly journal note, creating it on first use as a note of the journal kind

@@ -96,6 +96,16 @@ export function recordWikiReadFallback(
   recordFallback({ service, failed: `"${wikiTitle}"`, fallback, ...classifyFailure(message, { paid: false }), detail: message });
 }
 
+/** A dossier that carried on without what an Engine read failed to fetch (#770): what recent web
+ *  searches cost (its dry run's estimate), a company's aliases (its web results), or whether its
+ *  links name notes the vault has. The reads go to the Engine, so a key is never the problem. */
+export function recordDossierReadFallback(
+  service: 'dossier-search-cost' | 'dossier-aliases' | 'dossier-links', failed: string, fallback: string, err: unknown,
+): void {
+  const message = err instanceof Error ? err.message : String(err);
+  recordFallback({ service, failed, fallback, ...classifyFailure(message, { paid: false }), detail: message });
+}
+
 export type FallbackSource = 'curator' | 'engine';
 export type SourcedFallbackGroup = FallbackGroup & { source: FallbackSource };
 

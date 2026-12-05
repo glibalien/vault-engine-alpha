@@ -145,3 +145,37 @@ describe('wiki builds that carry on without a read (#757)', () => {
     ]);
   });
 });
+
+describe('dossiers that carry on without a read (#770)', () => {
+  const timedOut = async () => { throw new Error('Engine request timed out after 30000ms'); };
+
+  it('records a dry run\'s estimate made without recent search costs, a company read without its aliases, and links kept unchecked', async () => {
+    const { recentSearchUsd, vaultLinkTitles } = await import('../src/dossier/build.js');
+    const { searchDossierWeb } = await import('../src/dossier/web.js');
+    const d = migrated();
+    installFallbackStore(d);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await recentSearchUsd({ engine: { usageReport: timedOut } } as never)).toBeNull();
+    const engine = {
+      webSearch: async () => ({ provider: 'exa', results: [{ title: 'Dana Whitfield joins Northwind', url: 'https://example.com/a', snippet: 'Dana Whitfield of Northwind.' }] }),
+      fetchUrl: timedOut, findNodesByExactTitle: timedOut, getNode: timedOut,
+    };
+    const plan = { wanted: true, on: true, reason: null, query: 'Dana Whitfield Northwind', names: ['Dana Whitfield'], companies: ['Northwind'], who: 'Dana Whitfield at Northwind' };
+    const web = await searchDossierWeb(engine as never, { webSearchResults: 5, webFetchTop: 1, webFetchCharCap: 4000 }, plan, false);
+    // The company's own name still matches: only its aliases were lost.
+    expect(web.results).toHaveLength(1);
+    expect(await vaultLinkTitles({ countTitled: timedOut }, ['Fabrikam', 'Priya'], 'Dana Whitfield Dossier')).toEqual(new Set(['fabrikam', 'priya']));
+    warn.mockRestore();
+    const groups = curatorFallbacks(d, { since: '', until: '9999' }).groups;
+    expect(groups.map(g => [g.service, g.failed, g.reason, g.attention]).sort()).toEqual([
+      ['dossier-aliases', '"Northwind"', 'timeout', false],
+      ['dossier-links', '"Dana Whitfield Dossier"', 'timeout', false],
+      ['dossier-search-cost', 'recent web searches', 'timeout', false],
+    ]);
+    expect(groups.map(g => g.line).sort()).toEqual([
+      'Dossier estimates: what recent web searches cost could not be read once (timeout). The default estimate was used.',
+      'Dossiers: the aliases of "Northwind" could not be read once (timeout). Web results were matched by its name alone.',
+      'Dossiers: whether the links on "Dana Whitfield Dossier" name notes the vault has could not be checked once (timeout). Those links were kept as written.',
+    ]);
+  });
+});

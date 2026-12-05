@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
+
+// A dossier's own journal entry (#776) is written by this helper; tests read what it was asked for.
+vi.mock('../src/dossier/journal.js', () => ({ journalDossierRuns: vi.fn(async () => {}) }));
+import { journalDossierRuns } from '../src/dossier/journal.js';
+import { ActionRecorder } from '../src/journal/recorder.js';
 import type OpenAI from 'openai';
 import { defaultsFor, type VaultSettings } from '@vault/settings-registry';
 import { runMigrations } from '../src/db/migrate.js';
@@ -19,8 +24,8 @@ import type { ExistingWiki, Memory, ProjectEvidence } from '../src/types.js';
 import { buildDossierRequest, builtInDossierShape, dossierSchema, dossierSystemPrompt, parseDossierLines } from '../src/prompts/dossier.js';
 import { BUILT_IN_DOSSIER_SECTIONS, builtInDossierSections, dossierSectionsFor, parseDossierSections } from '../src/dossier/sections.js';
 import { DOSSIER_LIMITS, DossierError, bodyReadOrder, lastContactOf, readDossierBodies, readDossierMemories, renderDossierEvidence, resolveDossierSubject, sourcesPhrase, type DossierRef, type DossierSubject } from '../src/dossier/evidence.js';
-import { dayInSameEntry, droppedPhrase as droppedPhraseOf, noContactLine, noteEntries, renderDossierPage, unlinkUnknown, webLink } from '../src/dossier/page.js';
-import { DOSSIER_ASSEMBLY, DOSSIER_TRANSFORM, DOSSIER_WEB_ASSEMBLY, DOSSIER_WEB_TRANSFORM, ESTIMATED_OUTPUT_TOKENS, dossierBuildKey, estimateNote, recentAnswer, recoverDossierBuilds, startDossier, webPhrase } from '../src/dossier/build.js';
+import { dayInSameEntry, droppedPhrase as droppedPhraseOf, linkNames, noContactLine, noteEntries, renderDossierPage, unknownLinkNames, unlinkUnknown, webLink } from '../src/dossier/page.js';
+import { DOSSIER_ASSEMBLY, DOSSIER_LINK_LOOKUPS, DOSSIER_TRANSFORM, DOSSIER_WEB_ASSEMBLY, DOSSIER_WEB_TRANSFORM, ESTIMATED_OUTPUT_TOKENS, dossierBuildKey, estimateNote, recentAnswer, recoverDossierBuilds, startDossier, vaultLinkTitles, webPhrase } from '../src/dossier/build.js';
 import { makeBuildDossierHandler, BUILD_DOSSIER_DESCRIPTION } from '../src/tools/build-dossier.js';
 import { buildDossierRuleCheckRequest, checkDossierRules } from '../src/dossier/rules.js';
 import { makeRemoveDossierHandler } from '../src/tools/remove-dossier.js';
@@ -108,8 +113,13 @@ function setup(options: {
   limits?: Partial<typeof LIMITS>;
   /** What wiki-write would name a placeholder (#762); an Engine from before #762 says "<Name> Wiki". */
   placeholderTitle?: string;
+  /** How many notes have each title (#772: a link target the build never read); none by default. An Error makes the lookup fail. */
+  titled?: Record<string, number> | Error;
+  /** A journal recorder (#776); the fake Engine's field writes and deletions record through it as the Engine's do. */
+  recorder?: boolean;
 } = {}) {
   const db = new Database(':memory:'); runMigrations(db);
+  const recorder = options.recorder ? new ActionRecorder(db) : undefined;
   const node = subjectNode('dana', options.types ?? ['person'], options.title ?? 'Dana Whitfield');
   if (options.fields) node.fields = options.fields as typeof node.fields;
   const memories = options.memories ?? {
@@ -135,7 +145,10 @@ function setup(options: {
       if (id.startsWith('home')) return { ...subjectNode(id, ['wiki'], options.homeTitles?.[id] ?? 'Dana Whitfield Dossier'), file_path: `Wikis/${options.homeTitles?.[id] ?? 'Dana Whitfield Dossier'}.md` };
       return id === 'dana' ? node : { ...subjectNode(id, ['note'], id) };
     }),
-    deleteNode: vi.fn(async () => ({ operationId: 'op-delete' })),
+    deleteNode: vi.fn(async (nodeId: string, title?: string) => {
+      recorder?.record({ action: 'page-deleted', nodeId, target: title ?? nodeId, detail: `deleted "${title ?? nodeId}" (undo: op-delete)` });
+      return { operationId: 'op-delete' };
+    }),
     // A status written is read back (#762); a page a placeholder wrote is the note's home from then on.
     wikiStatus: vi.fn(async (root: string, status?: string) => {
       const previous = pageStatus.get(root) ?? null;
@@ -147,6 +160,10 @@ function setup(options: {
       placeholders.push({ root, text, dryRun });
       if (!dryRun) homes.set(root, homes.get(root) ?? 'home-1');
       return { ...(dryRun ? {} : { node_id: homes.get(root) }), title: options.placeholderTitle ?? 'Dana Whitfield Dossier', created: !dryRun };
+    }),
+    countTitled: vi.fn(async (title: string) => {
+      if (options.titled instanceof Error) throw options.titled;
+      return options.titled?.[title] ?? 0;
     }),
     findNodesByExactTitle: vi.fn(async (title: string) => title === 'Twice' ? [{ id: 'a' }, { id: 'b' }]
       : title === 'Dana Whitfield' ? [{ id: 'dana' }] : []),
@@ -169,7 +186,11 @@ function setup(options: {
     }),
     listNotesById: vi.fn(async (ids: readonly string[]) => ids.map(id => ({ id, title: `Note ${id}`, file_path: `${id}.md` }))),
     listPeopleAt: vi.fn(async () => ({ titles: options.peopleAt ?? [], truncated: false })),
-    updateNodeFields: vi.fn(async (_id: string, fields: Record<string, unknown>) => { Object.assign(node.fields, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { value: v }]))); }),
+    updateNodeFields: vi.fn(async (id: string, fields: Record<string, unknown>, title?: string) => {
+      Object.assign(node.fields, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { value: v }])));
+      recorder?.record({ action: 'fields-updated', nodeId: id, target: title ?? id,
+        detail: `set ${Object.keys(fields).map(k => `${k}=${String(fields[k])}`).join(', ')} on "${title ?? id}"` });
+    }),
     readNodeField: vi.fn(async (_id: string, field: string) => (node.fields as Record<string, { value?: unknown } | undefined>)[field]?.value),
     usageReport: vi.fn(async () => ({ data: { groups: [], totals: options.recentCalls ?? { events: 0, output_tokens: 0 } }, warnings: [] })),
     webSearch: vi.fn(async () => {
@@ -242,7 +263,7 @@ function setup(options: {
   const llm = withDailyBudget(adapter, daily, policy);
   const keepAlive: Array<Promise<unknown>> = [];
   const builds = options.builds ? new BackgroundBuilds(work => { keepAlive.push(work); }) : undefined;
-  const deps = { engine: engine as unknown as Engine, llm, config, queue: new CurationQueue(), db,
+  const deps = { engine: engine as unknown as Engine, llm, config, queue: new CurationQueue(), db, ...(recorder ? { recorder } : {}),
     ...(options.budget ? { budget: options.budget } : {}), ...(builds ? { builds } : {}) } as CoreDeps;
   const handler = makeBuildDossierHandler(deps);
   const call = async (args: Record<string, unknown>) => {
@@ -317,9 +338,9 @@ describe('dossier page lines (#554)', () => {
       { section: 'preferences', text: '- Prefers mornings, at $40 an hour.', memory_ids: [2], note_ids: [] },
       { section: 'Relationships', text: 'Works with you.', memory_ids: [9, 1], note_ids: ['n2'] },
     ]);
-    expect(page.content).toContain('- Leads the Northwind account. · since 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->');
-    expect(page.content).toContain('- Prefers mornings, at \\$40 an hour. · since 2026-05-02 · from a chat <!-- memory:2 -->');
-    expect(page.content).toContain('- Works with you. · since 2026-03-04 · from you, [[Kickoff call]] <!-- memory:1 --> <!-- memory:9 -->');
+    expect(page.content).toContain('- Leads the Northwind account. · noted 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->');
+    expect(page.content).toContain('- Prefers mornings, at \\$40 an hour. · noted 2026-05-02 · from a chat <!-- memory:2 -->');
+    expect(page.content).toContain('- Works with you. · noted 2026-03-04 · from you, [[Kickoff call]] <!-- memory:1 --> <!-- memory:9 -->');
     expect(page.content).toContain(`## Last contact\n\n${noContactLine('person')}`);
     expect(page.content.startsWith('_Header._\n\n## Who')).toBe(true);
     expect(page).toMatchObject({ kept: 3, dropped: 0, undated: 0 });
@@ -333,11 +354,11 @@ describe('dossier page lines (#554)', () => {
       { section: 'Who', text: 'Partly known.', memory_ids: [404, 1], note_ids: [] },
     ]);
     expect(page).toMatchObject({ kept: 1, dropped: 3 });
-    expect(page.content).toContain('- Partly known. · since 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->');
+    expect(page.content).toContain('- Partly known. · noted 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->');
     expect(page.content).not.toContain('Unknown ids');
   });
 
-  it('lists History newest first by the bare day, a meeting-only line by its meeting\'s day', () => {
+  it('lists History newest first by its day, a memory\'s as noted, a meeting-only line by its meeting\'s day', () => {
     const page = render([
       { section: 'History', text: 'Signed.', memory_ids: [4], note_ids: [] },
       { section: 'History', text: 'Met at the kickoff.', memory_ids: [], note_ids: ['n2'] },
@@ -345,10 +366,23 @@ describe('dossier page lines (#554)', () => {
     ]);
     const history = page.content.split('## History\n\n')[1]!.split('\n\n')[0]!.split('\n');
     expect(history).toEqual([
-      '- Renewed. · 2026-09-01 · from a note <!-- memory:5 -->',
-      '- Signed. · 2026-06-10 · from a wiki build <!-- memory:4 -->',
+      '- Renewed. · noted 2026-09-01 · from a note <!-- memory:5 -->',
+      '- Signed. · noted 2026-06-10 · from a wiki build <!-- memory:4 -->',
       '- Met at the kickoff. · 2026-03-04 · [[Kickoff call]]',
     ]);
+  });
+
+  it('says a memory\'s day is when a note recorded it, never that the fact held since then (#773)', () => {
+    // A past role a 2026 note mentioned: the day is the note's, not the role's.
+    const recorded = new Map(memories);
+    recorded.set(6, memory(6, 'Formerly led product at Contoso.', { valid_at: '2026-09-17T00:00:00.000Z' }));
+    const page = render([
+      { section: 'Who', text: 'Formerly led product at Contoso.', memory_ids: [6], note_ids: [] },
+      { section: 'History', text: 'Left Contoso in early 2018.', memory_ids: [6], note_ids: [] },
+    ], { memories: recorded });
+    expect(page.content).toContain('- Formerly led product at Contoso. · noted 2026-09-17 · [[Kickoff call]] <!-- memory:6 -->');
+    expect(page.content).toContain('- Left Contoso in early 2018. · noted 2026-09-17 · [[Kickoff call]] <!-- memory:6 -->');
+    expect(page.content).not.toContain('since');
   });
 
   describe('a day the model read in a note (owner: "same entry only", 2026-11-21)', () => {
@@ -435,7 +469,7 @@ describe('dossier page lines (#554)', () => {
         { section: 'Who', text: 'Leads the account.', memory_ids: [5], note_ids: ['n1'], day: '2026-03-04' },
         line('History', 'Agreed the pilot scope with [[Lee Okafor]] and you.', '2026-02-10', ['n1', 'n2']),
       ], { refs: withNote() });
-      expect(page.content).toContain('- Leads the account. · since 2026-09-01 · from a note, [[Dana Whitfield]] <!-- memory:5 -->');
+      expect(page.content).toContain('- Leads the account. · noted 2026-09-01 · from a note, [[Dana Whitfield]] <!-- memory:5 -->');
       expect(page.content).toContain('- Agreed the pilot scope with [[Lee Okafor]] and you. · 2026-03-04 · [[Dana Whitfield]], [[Kickoff call]]');
     });
   });
@@ -772,7 +806,7 @@ describe('build-dossier live run (#554)', () => {
     expect(f.transitions.map(t => t.action)).toEqual(['mark-sent']);
     const staged = f.stages[0]!;
     expect(staged.contribution.map(s => [s.name, s.mode])).toEqual([['At a glance', 'replace'], ['Log', 'append']]);
-    expect(staged.contribution[0]!.content).toContain('- Leads the Northwind account. · since 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->');
+    expect(staged.contribution[0]!.content).toContain('- Leads the Northwind account. · noted 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->');
     expect(staged.contribution[1]!.content).toMatch(/^\*\*\d{4}-\d{2}-\d{2}\*\* — Dossier built from 3 memories, 1 note and 2 meetings: 3 lines; 1 left out/);
     const writes = f.reconciles.filter(r => r.home.provenance);
     expect(writes.map(r => r.dry_run)).toEqual([true, false]);
@@ -1056,6 +1090,79 @@ describe('remove-dossier (#723)', () => {
   });
 });
 
+describe('dossier work in the journal (#776)', () => {
+  const events = (db: Database.Database) => db.prepare('SELECT kind, action, "function" AS fn, run_ref, detail FROM journal_events ORDER BY id')
+    .all() as Array<{ kind: string; action: string | null; fn: string; run_ref: string | null; detail: string }>;
+  const remover = (f: Fixture) => {
+    const handler = makeRemoveDossierHandler(f.deps);
+    return async (args: Record<string, unknown>) => JSON.parse((await handler({ dry_run: true, ...args } as never,
+      { authInfo: { scopes: ['curate:trigger'] } })).content[0]!.text) as Record<string, any>;
+  };
+
+  it('gives an on-demand build its own entry, the publish named as a dossier and the field change under its run', async () => {
+    vi.mocked(journalDossierRuns).mockClear();
+    const f = setup({ recorder: true });
+    expect(await f.call({ node_id: 'dana', dry_run: false, rebuild: 'on-change' })).toMatchObject({ ok: true, status: 'written' });
+    const rows = events(f.db);
+    const runRefs = [...new Set(rows.map(row => row.run_ref))];
+    expect(runRefs).toHaveLength(1);
+    expect(runRefs[0]).toEqual(expect.any(String));
+    expect(rows.every(row => row.fn === 'entity-dossier')).toBe(true);
+    expect(rows.filter(row => row.kind === 'action').map(row => [row.action, row.detail])).toEqual([
+      ['fields-updated', 'set dossier=on-change on "Dana Whitfield"'],
+      ['dossier-written', 'wrote "Dana Whitfield Dossier" (3 lines)'],
+    ]);
+    expect(journalDossierRuns).toHaveBeenCalledTimes(1);
+    expect(journalDossierRuns).toHaveBeenCalledWith(f.deps, [runRefs[0]], 'on-demand: Dana Whitfield Dossier');
+  });
+
+  it('writes the entry for a build that ends without writing too, and leaves a scheduled rebuild to the sweep\'s', async () => {
+    vi.mocked(journalDossierRuns).mockClear();
+    const failed = setup({ recorder: true, output: { lines: [] } });
+    expect(await failed.call({ node_id: 'dana', dry_run: false })).toMatchObject({ ok: true, status: 'error' });
+    expect(journalDossierRuns).toHaveBeenCalledWith(failed.deps, [expect.any(String)], 'on-demand: Dana Whitfield Dossier');
+    vi.mocked(journalDossierRuns).mockClear();
+    const nightly = setup({ builds: true, recorder: true });
+    expect(await startDossier(nightly.deps, { node_id: 'dana' }, { wait: true, stillWanted: async () => true })).toMatchObject({ status: 'written' });
+    expect(journalDossierRuns).not.toHaveBeenCalled();
+  });
+
+  it('runs a removal under a run of its own, with a summary saying how to undo it, and gives it an entry', async () => {
+    const f = setup({ recorder: true });
+    await f.call({ node_id: 'dana', dry_run: false });
+    vi.mocked(journalDossierRuns).mockClear();
+    const warn = vi.spyOn(console, 'warn');
+    expect(await remover(f)({ node_id: 'dana', dry_run: false })).toMatchObject({ ok: true, removed: true });
+    expect(warn.mock.calls.some(([line]) => String(line).includes('recorded with no run context'))).toBe(false);
+    warn.mockRestore();
+    const removal = events(f.db).filter(row => (row.kind === 'action' && row.action === 'page-deleted') || (row.kind === 'summary' && row.detail.includes('Removed')));
+    expect(removal.map(row => [row.kind, row.fn])).toEqual([['action', 'entity-dossier'], ['summary', 'entity-dossier']]);
+    expect(removal[0]!.run_ref).toEqual(removal[1]!.run_ref);
+    expect(JSON.parse(removal[1]!.detail)).toMatchObject({ line: 'Removed "Dana Whitfield Dossier"; undo with undo-operations op-delete.',
+      stats: { page: 'Dana Whitfield Dossier', operation_id: 'op-delete' } });
+    expect(journalDossierRuns).toHaveBeenCalledWith(f.deps, [removal[0]!.run_ref], 'removed: Dana Whitfield Dossier');
+    // A preview records nothing and writes no entry.
+    vi.mocked(journalDossierRuns).mockClear();
+    const g = setup({ recorder: true });
+    await g.call({ node_id: 'dana', dry_run: false });
+    vi.mocked(journalDossierRuns).mockClear();
+    await remover(g)({ node_id: 'dana' });
+    expect(journalDossierRuns).not.toHaveBeenCalled();
+  });
+
+  it('says what a restart found in an entry of its own', async () => {
+    const stopped = setup({ hang: true });
+    void stopped.call({ node_id: 'dana', dry_run: false });
+    await vi.waitFor(() => expect((stopped.db.prepare('SELECT state FROM dossier_builds').all() as Array<{ state: string }>).map(r => r.state)).toEqual(['calling']));
+    stopped.db.prepare("UPDATE dossier_builds SET pid = 999999999, process_ref = 'gone'").run();
+    const runRef = (stopped.db.prepare('SELECT run_ref FROM dossier_builds').get() as { run_ref: string }).run_ref;
+    vi.mocked(journalDossierRuns).mockClear();
+    const restarted = setup({ recorder: true });
+    await recoverDossierBuilds({ ...restarted.deps, db: stopped.db }, () => {});
+    expect(journalDossierRuns).toHaveBeenCalledWith(expect.objectContaining({ db: stopped.db }), [runRef], 'restart: Dana Whitfield Dossier');
+  });
+});
+
 describe('dossier records and the rebuild mode (#714)', () => {
   it('records a written build, current, with what the behind check compares', async () => {
     const f = setup();
@@ -1110,7 +1217,7 @@ describe('the dossier rule check (#721; owner: "drop the breaking lines")', () =
     // Each line as the page writes it, the day and sources code adds included, so a rule against
     // giving a date or naming a source is checked too (Codex, #729); no hidden markers, and the
     // line that cites nothing (never published) isn't sent.
-    expect(user.lines[0]).toBe('1. [Who] Leads the Northwind account. · since 2026-03-04 · [[Kickoff call]]');
+    expect(user.lines[0]).toBe('1. [Who] Leads the Northwind account. · noted 2026-03-04 · [[Kickoff call]]');
     expect(user.lines.join('\n')).not.toContain('<!--');
     // ...and code's own "Last contact" line, last (Codex, #729).
     expect(user.lines).toEqual([expect.any(String), expect.any(String), expect.any(String), '4. [Last contact] [[Kickoff call]] · 2026-03-04']);
@@ -1294,7 +1401,7 @@ describe('past facts in History (#717)', () => {
     expect(page).toMatch(/## History\n\n- Worked at Northwind\. · 2026-01-10 to 2026-03-04 · .*<!-- memory:7 -->/);
     expect(page).not.toContain('Works at Northwind.');
     expect(page).not.toContain('Moved from Northwind');
-    expect(page).toContain('- Works at Contoso. · since 2026-03-04');
+    expect(page).toContain('- Works at Contoso. · noted 2026-03-04');
     // Recorded as inputs: the past fact and what replaced it.
     expect(JSON.stringify(f.prepares.at(-1))).toContain('dossier-past-memory:v1');
     expect(JSON.stringify(f.prepares.at(-1))).toContain('dossier-past-replacement:v1');
@@ -1437,6 +1544,114 @@ it('a dossier section list ends where the page adds its own', () => {
 
 // Web search for dossiers (#745; owner, 2026-11-29): people need a company, the `web` argument sets
 // `dossier_web` on the note, code keeps only results that name the subject, lines go in their own section.
+describe('dossier links to notes the vault does not have (#772)', () => {
+  const lines = (...entries: Array<[string, string]>) => entries.map(([section, text]) => ({ section, text, memory_ids: [1], note_ids: [] }));
+  const render = (model: ReturnType<typeof lines>, vaultTitles?: Set<string>) => renderDossierPage({ kind: 'person',
+    sections: [...PERSON_SECTIONS, WEB_SECTION], lines: model, memories: new Map([[1, memory(1, 'Dana Whitfield leads the Northwind account.')]]),
+    refs: refs(), sourceTitles: new Map([['kickoff', 'Kickoff call']]), rules: [], lastContact: null, header: '_h_', day, today: '2026-11-21',
+    web: new Map(), webSection: WEB_SECTION, noteTitles: new Set(['dana whitfield', 'kickoff call', 'northwind']),
+    ...(vaultTitles ? { vaultTitles } : {}) });
+
+  it('writes a vault section\'s link to a name no note has as plain text, and counts it', () => {
+    const out = render(lines(
+      ['Who', 'Reports to [[Priya]], the former CTO, and works with [[Tomas Lind|Tomas]].'],
+      ['Relationships', 'Leads the [[Northwind]] account with [[Fabrikam]].'],
+    ));
+    expect(out.content).toContain('- Reports to Priya, the former CTO, and works with Tomas. · noted 2026-03-04');
+    expect(out.content).toContain('- Leads the [[Northwind]] account with Fabrikam. · noted 2026-03-04');
+    expect(out).toMatchObject({ kept: 2, unlinked: 3 });
+  });
+
+  it('keeps a link to a note the vault has beyond the build\'s own, in a vault section only', () => {
+    const out = renderDossierPage({ kind: 'person', sections: [...PERSON_SECTIONS, WEB_SECTION],
+      lines: [{ section: 'Relationships', text: 'Works with [[Fabrikam]] and [[Priya]].', memory_ids: [1], note_ids: [] },
+        { section: WEB_SECTION, text: 'Partners with [[Fabrikam]].', memory_ids: [], note_ids: [], web_ids: ['w1'] }],
+      memories: new Map([[1, memory(1, 'Dana Whitfield leads the Northwind account.')]]), refs: refs(), sourceTitles: new Map([['kickoff', 'Kickoff call']]),
+      rules: [], lastContact: null, header: '_h_', day, today: '2026-11-21', webSection: WEB_SECTION,
+      web: new Map([['w1', { ref: 'w1', title: 'Partners', url: 'https://example.com/p', published: null, text: 'x', truncated: false, originalChars: null }]]),
+      noteTitles: new Set(['dana whitfield']), vaultTitles: new Set(['fabrikam']) });
+    expect(out.content).toContain('- Works with [[Fabrikam]] and Priya.');
+    // A web line links only the build's own notes (#745): a page's name may be someone else's.
+    expect(out.content).toContain('- Partners with Fabrikam. · read 2026-11-21 · [Partners](https://example.com/p)');
+    expect(out.unlinked).toBe(2);
+  });
+
+  it('writes a past fact\'s unknown link as text too', () => {
+    const past = memory(7, 'Dana Whitfield worked at Fabrikam.', { expired_at: '2026-06-01T00:00:00.000Z', expire_reason: 'contradicted',
+      invalid_at: '2026-06-01T00:00:00.000Z' });
+    const out = renderDossierPage({ kind: 'person', sections: PERSON_SECTIONS, lines: [{ section: 'History', text: 'Worked at [[Fabrikam]].', memory_ids: [7], note_ids: [] }],
+      memories: new Map([[7, past]]), refs: refs(), sourceTitles: new Map([['kickoff', 'Kickoff call']]), rules: [], lastContact: null, header: '_h_',
+      day, today: '2026-11-21', noteTitles: new Set(['dana whitfield']) });
+    expect(out.content).toContain('- Worked at Fabrikam. · 2026-03-04 to 2026-06-01 · [[Kickoff call]]');
+    expect(out.unlinked).toBe(1);
+  });
+
+  it('lists the link targets to look up: once each, outside the build\'s notes and the web section', () => {
+    expect(linkNames('[[Priya]], [[priya|P]], [[People/Tomas Lind.md]], [[Northwind#About]], [[#Same note]] and [[]]'))
+      .toEqual(['Priya', 'Tomas Lind', 'Northwind']);
+    expect(unknownLinkNames([
+      { section: 'Who', text: 'With [[Priya]] at [[Northwind]].', memory_ids: [], note_ids: [] },
+      { section: 'History', text: 'Met [[PRIYA]] and [[Tomas   Lind]].', memory_ids: [], note_ids: [] },
+      { section: 'from the web', text: 'Led by [[Morgan Hale]].', memory_ids: [], note_ids: [] },
+    ], new Set(['northwind']), WEB_SECTION)).toEqual(['Priya', 'Tomas Lind']);
+  });
+
+  it('looks each target up once in the vault, at most a fixed number, and keeps every unchecked one when the Engine fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const engine = { countTitled: vi.fn(async (title: string) => title === 'Fabrikam' ? 1 : 0) };
+      expect(await vaultLinkTitles(engine, ['Priya', 'Fabrikam'], 'P')).toEqual(new Set(['fabrikam']));
+      const many = Array.from({ length: DOSSIER_LINK_LOOKUPS + 5 }, (_, i) => `Name ${i}`);
+      engine.countTitled.mockClear();
+      await vaultLinkTitles(engine, many, 'P');
+      expect(engine.countTitled).toHaveBeenCalledTimes(DOSSIER_LINK_LOOKUPS);
+      const failing = { countTitled: vi.fn(async (title: string) => { if (title === 'Tomas Lind') throw new Error('engine down'); return 0; }) };
+      expect(await vaultLinkTitles(failing, ['Priya', 'Tomas Lind', 'Fabrikam'], 'P')).toEqual(new Set(['tomas lind', 'fabrikam']));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not look up 2 link targets, kept as links: engine down'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('build: asks the vault about the links the build doesn\'t know, writes the rest as text, and says so', async () => {
+    const f = setup({ titled: { Fabrikam: 1 }, output: { lines: [
+      { section: 'Who', text: 'Leads the [[Northwind]] account; reports to [[Priya]], the former CTO.', memory_ids: [1] },
+      { section: 'Relationships', text: 'Works with [[Tomas Lind]] at [[Fabrikam]] and with [[Lee Okafor]].', memory_ids: [1] },
+    ] } });
+    const result = await f.call({ node_id: 'dana', dry_run: false });
+    expect(result).toMatchObject({ status: 'written', lines: 2, unlinked: 2 });
+    expect(f.engine.countTitled.mock.calls.map(([title]) => title)).toEqual(['Priya', 'Tomas Lind', 'Fabrikam']);
+    const glance = f.stages[0]!.contribution[0]!.content;
+    expect(glance).toContain('- Leads the [[Northwind]] account; reports to Priya, the former CTO.');
+    expect(glance).toContain('- Works with Tomas Lind at [[Fabrikam]] and with [[Lee Okafor]].');
+    expect(result.detail).toMatch(/; 2 links to notes the vault doesn't have written as text\.$/);
+    expect(f.stages[0]!.contribution[1]!.content).toContain('2 lines; 2 links to notes the vault doesn\'t have written as text.');
+    // The rule check reads the lines as the page writes them.
+    const check = f.requests[1] as { messages: Array<{ role: string; content: string }> };
+    const user = JSON.parse(check.messages.find(m => m.role === 'user')!.content) as { lines: string[] };
+    expect(user.lines[0]).toContain('reports to Priya, the former CTO.');
+  });
+
+  it('build: keeps the links when the Engine can\'t look them up, as before', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const f = setup({ titled: new EngineError('UPSTREAM_ERROR', 'engine down'), output: { lines: [
+        { section: 'Relationships', text: 'Works with [[Tomas Lind]].', memory_ids: [1] },
+      ] } });
+      const result = await f.call({ node_id: 'dana', dry_run: false });
+      expect(result).toMatchObject({ status: 'written', lines: 1, unlinked: 0 });
+      expect(f.stages[0]!.contribution[0]!.content).toContain('- Works with [[Tomas Lind]].');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('prompt: links only notes the evidence names, a first name alone written as text', () => {
+    expect(dossierSystemPrompt(builtInDossierShape('company'), null)).toContain(
+      '10. Link only notes the evidence names by their title (the people and companies listed, the notes cited), as [[Title]]. Write any other name as plain text, a first name alone included.');
+  });
+});
+
 describe('dossier web search: who is searched for, and with what (#745)', () => {
   const vault = { ...(defaultsFor('vault') as unknown as VaultSettings) };
   const person = (fields: Record<string, unknown>) => ({ title: 'Dana Whitfield', kind: 'person' as const,
@@ -1526,9 +1741,24 @@ describe('dossier web pages on the page (#745)', () => {
 
   it('shows no published day after the build\'s, and makes a title safe as link text', () => {
     const out = input([{ section: WEB_SECTION, text: 'Revenue grew.', memory_ids: [], note_ids: [], web_ids: ['w2'] }]);
-    expect(out.content).toContain('- Revenue grew. · [Q3 results \\$5M !-- x --](https://example.com/w2)');
-    expect(out.undated).toBe(1);
+    expect(out.content).toContain('- Revenue grew. · read 2026-11-21 · [Q3 results \\$5M !-- x --](https://example.com/w2)');
+    expect(out.undated).toBe(0);
     expect(webLink({ title: '', url: 'https://example.com/a (b)/<c>' })).toBe('[example.com](https://example.com/a%20%28b%29/%3Cc%3E)');
+  });
+
+  it('says when it read the pages for a line none of whose pages gives a day, and the newest published day otherwise (#771)', () => {
+    const pages = new Map([['w1', page('w1', { published: null, title: 'Profile' })], ['w2', page('w2', { published: null, title: 'Data' })],
+      ['w3', page('w3', { published: '2024-06-12', title: 'News' })]]);
+    const out = renderDossierPage({ kind: 'company', sections: [...PERSON_SECTIONS, WEB_SECTION], memories: new Map(), refs: refs(),
+      sourceTitles: new Map(), rules: [], lastContact: null, header: '_h_', day, today: '2026-11-29', web: pages, webSection: WEB_SECTION,
+      lines: [
+        { section: WEB_SECTION, text: 'About 195 employees by one page, 491 by another.', memory_ids: [], note_ids: [], web_ids: ['w1', 'w2'] },
+        { section: WEB_SECTION, text: 'Acquired by Fabrikam.', memory_ids: [], note_ids: [], web_ids: ['w1', 'w3'] },
+      ] });
+    expect(out.content).toContain('- About 195 employees by one page, 491 by another. · read 2026-11-29 · [Profile](https://example.com/w1), [Data](https://example.com/w2)');
+    expect(out.content).toContain('- Acquired by Fabrikam. · published 2024-06-12 · [Profile](https://example.com/w1), [News](https://example.com/w3)');
+    // Every web line now shows a day, so none counts as without one.
+    expect(out).toMatchObject({ kept: 2, webLines: 2, undated: 0 });
   });
 });
 
@@ -1554,6 +1784,12 @@ describe('dossier web prompt and schema (#745)', () => {
     expect(web.system).toContain(`14. The WEB RESULTS`);
     expect(web.system).toContain('clearly about Dana Whitfield at Northwind');
     expect(web.system).toContain(`only in ${WEB_SECTION}`);
+    // Where a page contradicts the vault, the vault's fact is still written (#790).
+    expect(web.system).toContain("The vault is right where the two disagree: write the vault's fact in its own section as you would without the page, leave out the page's version");
+    // Pages that disagree, and pages with no day (#771).
+    expect(web.system).toContain('Where pages disagree with each other (two headcounts, two prices), write that fact once');
+    expect(web.system).toContain('else the day the pages were read');
+    expect(web.system).toContain('write a role, a number or a status from it as what the page says, not as true now');
   });
 
   it('reads web refs leniently, also when given among the notes', () => {

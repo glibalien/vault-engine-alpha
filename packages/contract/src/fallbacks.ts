@@ -19,6 +19,15 @@ export const FALLBACK_SERVICES = [
   'wiki-gap-fill',
   // Curator: a model setting matched no enabled model, so another model was used.
   'model-setting',
+  // Curator (#770): a dossier's dry run could not read what recent web searches cost, so its
+  // estimate used the default.
+  'dossier-search-cost',
+  // Curator (#770): a person's company's aliases could not be read, so web results were matched
+  // by the company's name alone.
+  'dossier-aliases',
+  // Curator (#770, the #772 lookup): a dossier could not check whether its links name notes the
+  // vault has, so those links were kept as written.
+  'dossier-links',
 ] as const;
 export type FallbackService = typeof FALLBACK_SERVICES[number];
 
@@ -100,6 +109,7 @@ export interface FallbackGroup {
 const SERVICE_LABELS: Record<string, string> = {
   'web-search': 'web search', 'memory-consolidation': 'memory merging', settings: 'settings',
   'wiki-memories': 'wiki memories', 'wiki-gap-fill': 'wiki leads', 'model-setting': 'model settings',
+  'dossier-search-cost': 'dossier estimates', 'dossier-aliases': 'dossier aliases', 'dossier-links': 'dossier links',
 };
 /** A service in a few plain words, for a summary line ("wiki memories 30"). */
 export function fallbackServiceLabel(service: string): string {
@@ -133,6 +143,12 @@ export function fallbackLine(group: Omit<FallbackGroup, 'line'>): string {
       return `Wiki builds: the related-note leads for ${failed} could not be read ${times(count)} (${reason}). The home was built without them.`;
     case 'model-setting':
       return `Model settings: ${failed} matches no enabled model (seen ${times(count)}). ${capitalized(instead.map(([by]) => by).join(' or '))} was used instead.`;
+    case 'dossier-search-cost':
+      return `Dossier estimates: what recent web searches cost could not be read ${times(count)} (${reason}). The default estimate was used.`;
+    case 'dossier-aliases':
+      return `Dossiers: the aliases of ${failed} could not be read ${times(count)} (${reason}). Web results were matched by its name alone.`;
+    case 'dossier-links':
+      return `Dossiers: whether the links on ${failed} name notes the vault has could not be checked ${times(count)} (${reason}). Those links were kept as written.`;
     default:
       return `${group.service}: ${failed} failed ${times(count)} (${reason}). Used instead: ${instead.map(([by, n]) => `${by} ${n}`).join(', ')}.`;
   }

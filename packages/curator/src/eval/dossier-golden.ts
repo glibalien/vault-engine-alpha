@@ -25,6 +25,8 @@ export interface DossierGoldenResult {
   readonly dropped: number;
   readonly ruleDropped: number;
   readonly undated: number;
+  /** Links the model wrote to a name the case has no note for, which code wrote as text (#772). */
+  readonly unlinked: number;
   readonly calls: number;
   readonly usage: TokenUsage;
   readonly costUsd: number | null;
@@ -61,6 +63,7 @@ export async function runDossierCase(llm: LlmClient, policy: ResolvedWikiStagePo
     const memoryById = new Map([...rendered.memories.owner, ...rendered.memories.rules, ...rendered.memories.facts, ...rendered.memories.past].map(m => [m.id, m]));
     const lineInput = { kind: c.kind, sections: shape.sections.map(section => section.name), memories: memoryById, refs: rendered.refs, sourceTitles: inputs.sourceTitles,
       day: memoryDay(timeZone), today: localDate(DOSSIER_GOLDEN_NOW, timeZone), web: rendered.webRefs, webSection: webPrompt?.section ?? null,
+      // No vault here: a link is kept only when the case's evidence has its note (#772).
       noteTitles: rendered.noteTitles };
     const rules = rendered.memories.rules;
     const today = lineInput.today;
@@ -75,10 +78,10 @@ export async function runDossierCase(llm: LlmClient, policy: ResolvedWikiStagePo
       ...runChecks(withoutRulesSection(page.content), c.checks),
     ];
     return { id: c.id, passed: checks.every(check => check.passed), checks, output: page.content, kept: page.kept, dropped: page.dropped,
-      ruleDropped: checked.ruleDropped, undated: page.undated, calls, usage, costUsd: cost() };
+      ruleDropped: checked.ruleDropped, undated: page.undated, unlinked: page.unlinked, calls, usage, costUsd: cost() };
   } catch (error) {
     if (error instanceof StructuredCallFailure && error.usage !== undefined) usage = addUsage(usage, error.usage);
-    return { id: c.id, passed: false, checks: [], output: '', kept: 0, dropped: 0, ruleDropped: 0, undated: 0, calls, usage, costUsd: cost(),
+    return { id: c.id, passed: false, checks: [], output: '', kept: 0, dropped: 0, ruleDropped: 0, undated: 0, unlinked: 0, calls, usage, costUsd: cost(),
       error: error instanceof Error ? error.message : String(error) };
   }
 }

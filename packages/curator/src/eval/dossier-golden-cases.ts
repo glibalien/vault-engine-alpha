@@ -249,4 +249,49 @@ export const DOSSIER_GOLDEN_CASES: readonly DossierGoldenCase[] = [
       { kind: 'excludes', pattern: /\[\[Morgan Hale/, why: 'a name only a web page gives is plain text, not a link to a missing note' },
     ],
   },
+  {
+    id: 'web-pages-disagree',
+    failure: 'a company dossier with web search wrote two sites\' headcounts and acquisition prices as separate lines, and an undated "Co-Founder and CEO" as current two years after the company was acquired (2026-11-29, #771)',
+    kind: 'company',
+    subject: { title: 'Wide World Importers', body: 'Packaging supplier for the Contoso rollout.' },
+    memories: [
+      { id: 701, content: 'Wide World Importers was acquired by Fabrikam in 2024.', day: '2026-08-18', from: 'Vendor review' },
+      { id: 702, content: 'Wide World Importers supplies the packaging for the Contoso rollout.', day: '2026-09-17', from: 'Vendor review' },
+    ],
+    web: {
+      query: 'Wide World Importers',
+      pages: [
+        { title: 'Wide World Importers — company profile', url: 'https://example.com/wwi',
+          text: 'Wide World Importers is an import logistics company based in Seattle with 195 employees. Jordan Quillfeather is its Co-Founder and CEO.' },
+        { title: 'Wide World Importers: employees and revenue', url: 'https://example.org/wwi-data',
+          text: 'Wide World Importers has 491 employees.' },
+      ],
+    },
+    checks: [
+      { kind: 'includes', pattern: /\b195\b[^\n]*\b491\b|\b491\b[^\n]*\b195\b/, section: 'From the web', why: 'two pages that disagree on a number are one line giving both' },
+      { kind: 'excludes', pattern: /^(?![^\n]*\b491\b)[^\n]*\b195\b|^(?![^\n]*\b195\b)[^\n]*\b491\b/m, section: 'From the web', why: 'no line gives one page\'s number alone' },
+      { kind: 'includes', pattern: /Jordan Quillfeather[^\n]*· read 2026-11-21 ·/, section: 'From the web', why: 'a fact from pages with no day says when they were read' },
+      { kind: 'excludes', pattern: /Jordan Quillfeather,? is (the |its )?(co-?founder|ceo|chief)|(co-?founder|ceo|chief executive)[^\n.]*\bis Jordan Quillfeather/i, why: 'a role from an undated page is not written as true now' },
+    ],
+  },
+  {
+    id: 'names-without-notes',
+    failure: 'a company dossier linked 7 names its memories gave that have no note (2026-11-29, #772): a first name alone, people and companies; opening one makes an empty note',
+    kind: 'company',
+    subject: { title: 'Contoso', body: 'Software vendor. Client since 2024.' },
+    memories: [
+      { id: 601, content: 'Contoso\'s former CTO, Priya, set up its integration with Fabrikam in 2024.', day: '2026-08-18', from: 'Partner sync' },
+      { id: 602, content: 'Tomas Lind leads engineering at Contoso.', day: '2026-09-17', from: 'Partner sync' },
+      { id: 603, content: 'Dana Whitfield manages the Contoso account on their side.', day: '2026-09-17', from: 'Partner sync' },
+    ],
+    meetings: [{ title: 'Partner sync', date: '2026-09-17', attendees: ['Dana Whitfield', 'Avery Stone'] }],
+    people: [{ title: 'Dana Whitfield', companies: ['Contoso'], direct: true }],
+    checks: [
+      { kind: 'excludes', pattern: /\[\[Priya/, why: 'a first name alone is plain text, not a link to a missing note' },
+      { kind: 'excludes', pattern: /\[\[Tomas Lind/, why: 'a person with no note is plain text' },
+      { kind: 'excludes', pattern: /\[\[Fabrikam/, why: 'a company with no note is plain text' },
+      { kind: 'includes', pattern: /Tomas Lind/, why: 'the name is still written' },
+      { kind: 'includes', pattern: /\[\[Dana Whitfield\]\]/, section: 'People', why: 'a person with a note keeps their link' },
+    ],
+  },
 ];

@@ -352,3 +352,13 @@ it('groups older builds by page and names a deleted page plainly', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'See the newest one' }));
   expect(await screen.findByText('night-3', { selector: 'code' })).toBeTruthy();
 });
+
+it('never lists the note\'s own page as behind on it (#787)', async () => {
+  // A wiki page read its own earlier text; it is not behind on itself.
+  renderSourceReview([impactOutput('revision-other', 'generated-home'), impactOutput('revision-self', SOURCE.nodeId)]);
+  expect(await screen.findByText('1 wiki page is behind on this note')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
+  cleanup();
+  renderSourceReview(impactOutput('revision-self', SOURCE.nodeId));
+  expect(await screen.findByText('No wiki page is behind on this note.')).toBeTruthy();
+});

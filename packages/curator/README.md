@@ -314,9 +314,9 @@ Evaluation home calls use the resolved home settings for each model being evalua
 | `wikiPlanningReasoningEffort` | `inherit` | Planning/adjudication effort |
 | `wikiPageReasoningEffort` | `inherit` | Page effort |
 | `wikiHomeReasoningEffort` | `inherit` | Home effort |
-| `wikiPlanningReasoningBudget` | `0` | Most reasoning tokens per planning call; `0` sets none |
-| `wikiPageReasoningBudget` | `0` | Most reasoning tokens per page call; `0` sets none |
-| `wikiHomeReasoningBudget` | `0` | Most reasoning tokens per home call; `0` sets none |
+| `wikiPlanningReasoningBudget` | `0` | Most reasoning tokens per planning call; `0` sets none of its own (the default below still applies) |
+| `wikiPageReasoningBudget` | `0` | Most reasoning tokens per page call; `0` sets none of its own (the default below still applies) |
+| `wikiHomeReasoningBudget` | `0` | Most reasoning tokens per home call; `0` sets none of its own (the default below still applies) |
 | `wikiPlanningModel` | `null` | Planning, repair and scope-adjudication model |
 | `wikiPageModel` | `null` | Sub-page writing model |
 | `wikiHomeModel` | `null` | Home writing model |
@@ -350,16 +350,38 @@ maps onto the model's own thinking budget. Rules, each checked before any paid c
 - **It must be below the stage's ceiling** (after a `0` ceiling inherits `homeMaxTokens`),
   so the answer has room.
 
-Budgets ship off. Too small a budget cuts reasoning short and can hurt answers (a 500-token
-probe got the wrong answer), so run `npm run eval:wiki` at a budget before turning it on;
-the eval uses the same stage settings. For scale, Qwen page calls since 10-28 averaged
+**The default budget.** A call that sets no budget of its own still gets one when its model
+is known to stop at a budget, which so far means a Qwen model on OpenRouter (`qwen/…`): the
+answer keeps a quarter of the call's output limit, at least 1,000 tokens, and reasoning may
+use the rest (`src/llm/reasoning-budget.ts`). It covers every call, not only the wiki
+stages: memory and conversation sweeps, conversation capture, reconciliation, the
+organization sweep, dossiers, evals. It replaces the effort the call would have sent, as a
+set budget does; a call with reasoning turned off (`none`) or a limit under 2,000 tokens is
+sent as before, and so is every other model (DeepSeek too: OpenRouter may turn a budget into
+an effort level for a model without a budget of its own, which would change how much it
+reasons). Why: from 2026-11-01 to 11-30, 104 production calls spent their whole limit
+reasoning and failed with no answer (a model going round in circles; a larger limit only lets
+it loop longer), while the journal lede, with a budget of 1,000, stopped there on every call
+and answered. The budget never takes room from an answer (an answer still gets whatever the
+reasoning leaves); it only stops reasoning. On production's successful Qwen calls from 11-01 to
+11-30, most call sites never reasoned past it; it would have stopped reasoning early on 54 of
+2,120 memory-sweep extractions (2.5%), 4 of 29 on-demand extractions, 3 of 10 conversation
+capture coverage checks (a 2,000-token limit, so a 1,000 budget) and 2 of 32 wiki calls at a
+12,000 limit. A call stopped there still answers, as the lede's do. The budget a request carried is in its
+usage row's call diagnostics (`curator_usage.diagnostics.reasoningBudget`); the stage
+settings and `wiki_call` still show what was configured.
+
+A stage budget set by hand is used as it is. Too small a budget cuts reasoning short and can
+hurt answers (a 500-token probe got the wrong answer), so run `npm run eval:wiki` at a budget
+before setting one; the eval uses the same stage settings. For scale, Qwen page calls since 10-28 averaged
 about 4,155 reasoning tokens and home calls about 4,266. A budget, once set, is part of
 the stage's output policy: it is frozen into requested-page checkpoints, shown on wiki-call
 usage rows as `reasoning_budget`, and changing it gives a held wiki one retry. Leaving
 every budget at `0` changes none of these. These settings cover only the wiki stages. The
 journal lede has a fixed budget of its own on OpenRouter: 1,000 reasoning tokens under its
 4,000-token cap, and no effort (#431). On other providers it asks for `low` where an effort
-is already sent. The memory, conversation and org sweeps still use `reasoningEffort`.
+is already sent. The memory, conversation and org sweeps use `reasoningEffort`, or the default
+budget above on a Qwen model on OpenRouter.
 
 The default ceilings come from the September 27 sweep analysis: each exceeds the largest
 successful output observed for its stage (19k planning, 27k page, 13k home, mostly
@@ -1216,10 +1238,20 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   company What it is, People, Relationships, Preferences & terms, History, Open items; any other
   kind What it is, Relationships, History, Open items), each citing the memories
   and notes it rests on. Code writes each line as
-  `- text · since 2026-03-04 · [[Kickoff call]] <!-- memory:812 -->`: the day the newest cited
-  memory became true (a History line shows the bare day, newest first), and where each came
-  from ("from a chat" for a chat memory). A line that cites nothing the build showed is left
-  out and counted. Open items are what is still open as of the build: the prompt sends an item
+  `- text · noted 2026-03-04 · [[Kickoff call]] <!-- memory:812 -->`: the day the newest cited
+  memory was noted, and where each came from ("from a chat" for a chat memory). A memory drawn
+  from a note is dated by that note, not by the time the fact describes, so "noted" says what
+  the day means: a 2026 meeting that mentions a job someone left in 2018 gives "noted 2026-…"
+  (#773; History is still sorted by that day, newest first, until memories carry the time a fact
+  states). A line resting only on a note's own dated entry says `since` that day (bare in
+  History), and one resting only on a meeting shows the meeting's day. A line that cites nothing the build showed is left
+  out and counted. A `[[link]]` in a line stays only when a note has that title: one the build
+  read, or, for a name it didn't read, one the Engine finds by that title (letter case aside; one
+  lookup per name, at most 40, before the page is written). Any other is written as plain text,
+  since opening it in Obsidian would make an empty note (#772: one production dossier linked 7
+  names its memories gave, a first name alone among them, 2026-11-29); the run's detail and Log
+  count them, and the prompt asks for plain text there too. When the Engine can't answer the
+  lookup, the links are kept. Open items are what is still open as of the build: the prompt sends an item
   whose day has passed (a deadline gone by, a meeting held) to History unless a newer source
   says it is still open (owner, 2026-11-21). No privacy filter.
 - **Past facts in History** (#717; owner, 2026-11-21: "yes, 10 newest", contradictions only).
@@ -1361,12 +1393,23 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   accents and case folded, a company's legal ending optional) and, for a person, one of their
   companies or its aliases. What the kept pages add goes in a section of its own, "From the
   web", after the vault's sections, each line as
-  `- text · published 2026-10-03 · [Page title](https://…)`; a line citing a page anywhere else
+  `- text · published 2026-10-03 · [Page title](https://…)`, or, when none of the line's pages
+  gives a day, `read <the build's day>`, since an undated page may be out of date (#771: a
+  production dossier named a company's "Co-Founder and CEO" in the present tense two years after
+  the company was acquired); a line citing a page anywhere else
   is left out, and so is a line there that cites none. A link in such a line stays only when it
   names a note the build knows (the subject, what it cites, the memories' notes, the people and
-  companies around it); any other is written as plain text, since a name only a web page gives
-  has no note (the first eval on a real model linked a chief executive's name). The prompt tells
-  the model the vault wins where the two disagree, and to leave such a web fact out. The pages are recorded as the page's
+  companies around it), with no lookup in the rest of the vault; any other is written as plain
+  text, since a name only a web page gives has no note (the first eval on a real model linked a
+  chief executive's name). The prompt tells
+  the model the vault wins where the two disagree: it writes the vault's fact in its own section as
+  it would without the page and leaves the page's version out (#790: worded only as "leave out the
+  web fact", the production home model left the vault's fact out too in 6 of 20 test runs where a
+  page contradicted it, and in none of 8 where nothing did; with this wording, in 1 of 13). Where pages
+  disagree with each other, it asks for the fact once, in one line giving each value and citing
+  every page (the same production dossier gave two sites' headcounts, 195 and 491, as two lines),
+  and for a role, number or status from an undated page as what the page says, not as true now.
+  Code can't check those two. The pages are recorded as the page's
   inputs, as outside sources (no note or memory stands behind them), so they never put a
   dossier behind; a rebuild searches again. A failed search, or none about the subject, builds
   from the vault alone and says so in the Log. Pages that would take the capture past the
@@ -1386,6 +1429,12 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   returning the `undo-operations` call that brings it back. It refuses a page that is not a
   dossier (a project or topic wiki: `remove-wiki` deregisters those) and a dossier with a build
   queued or running. The note's `dossier` field is left as it is (#723).
+- **In the journal** (#776): a build asked for on demand writes its own entry when it ends,
+  written or not ("on-demand: <Name> Dossier"), as an on-demand wiki build does, with the page's
+  write as "wrote "<Name> Dossier" (42 lines)" and any `dossier` or `dossier_web` field it set.
+  A removal writes one too ("removed: <Name> Dossier"), its line saying how to undo it, and so
+  does a restart that found a build cut off. A nightly rebuild stays in the sweep's entry, under
+  Dossiers.
 - **From Obsidian** (#715): **Build dossier for this note**, on a person or company note, shows the
   dry run (what it reads, the page, the cost and today's budget), with boxes for nightly rebuilds
   and for web search (#745: changed from the note's setting, it shows the dry run's
@@ -1394,10 +1443,13 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   build with `curator-status` under the page title and opens the page once written. The build runs
   in the lane under its page title, as wiki builds do, so `curator-status`'s `queue.current` names it.
 - **Not built yet:** a CLI.
-- **Golden evals:** `npm run eval:dossier` runs five fictional cases on the configured home
+- **Golden evals:** `npm run eval:dossier` runs seven fictional cases on the configured home
   model (a dated timeline with a passed deadline, a company with a fact said only in a meeting,
   a subject with a rule, an employer a newer memory replaced beside a corrected fact, a company
-  with web pages one of which the vault contradicts), paid from the daily cap, and checks the pages as code writes them.
+  with web pages one of which the vault contradicts, a company whose two undated pages give
+  different headcounts and a role, a company whose memories name people and a company with no
+  note), paid from the daily cap, and checks the pages as code writes them. Each
+  case's line says how many links code wrote as text.
   `--dry-run` lists them for free.
 
 ### Scheduled wiki mutation safety
@@ -1506,6 +1558,13 @@ status the pause table calls for, writing only where one is wrong. That stamps h
 before this field existed, and puts right a `building` left by a stopped process or brought back
 by an undo. These status writes never make a build, a page request or a page refresh fail as out of date.
 
+A project build records the version of every note and memory it read, and the Engine refuses to
+write pages built from a version that is gone. So a note saved while the build runs (a task ticked
+off, a person's note edited) stops it. The Curator then waits a minute, reads the project again and
+builds once more, paying again for whatever the change means redoing; the run's detail names the
+notes that changed. If notes change again during that second build, nothing is written and the run
+says to build again once they are not being edited.
+
 ### Links are no change to a wiki
 
 A wiki compares the notes it was built from by their text, with each `[[link]]` read as the words
@@ -1613,9 +1672,12 @@ and `taskStatusField` for anything else.
 
 Some paths carry on with less instead of failing (#757). The Curator records its own in
 `fallback_events` (migration 43): a wiki built without its memories, or a home built without its
-related-note leads, because the read failed; and a model setting that matches no enabled model,
+related-note leads, because the read failed; a model setting that matches no enabled model,
 so the home model or the default model was used, recorded at every settings build until it is
-fixed. The Engine keeps its own record (web search providers that failed, memories added without
+fixed; and three dossier paths (#770): a dry run whose estimate used the default because what
+recent web searches cost could not be read, a person's company read without its aliases (web
+results matched by the company's name alone), and links whose notes could not be looked up, kept
+as written. The Engine keeps its own record (web search providers that failed, memories added without
 merging, settings read as defaults), read through `usage-report`.
 
 Every journal entry starts with a **Service problems** part when either record has something

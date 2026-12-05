@@ -13,7 +13,7 @@ export const impactSchema = z.object({ sources: z.array(sourceKeySchema).min(1).
 type Candidate = { input_id: string; output_id: string; committed_at: string; derivation_id: string;
   role: InputRole | null; kind: string; namespace: string; native_id: string; observation_digest: string | null;
   expected_post_commit_observation: string | null; projection: string | null; authority: string | null; post_commit_observation: string | null; output_node_id: string;
-  text_hash: string | null; label: string | null; path: string | null };
+  text_hash: string | null; label: string | null; path: string | null; observed_version: number | null };
 
 /** Direct recorded dependencies only. No new-source discovery, recursion or truth judgement. */
 export function findAffectedOutputs(db: Database.Database, request: ImpactRequest): ImpactData {
@@ -28,7 +28,7 @@ export function findAffectedOutputs(db: Database.Database, request: ImpactReques
     const result: ImpactData = { as_of: new Date().toISOString(), outputs: [], comparisons: 0, next_cursor: null, truncated: false, coverage: 'captured_direct_dependencies_only' };
     if (sourceIds.length === 0) return result;
     const rows = db.prepare(`SELECT i.id AS input_id,out.id AS output_id,out.committed_at,out.derivation_id,i.role,
-      s.kind,s.namespace,s.native_id,obs.expected_post_commit_observation,obs.observation_digest,obs.projection,obs.authority,obs.text_hash,obs.label,obs.path,out.post_commit_observation,out.node_id AS output_node_id
+      s.kind,s.namespace,s.native_id,obs.expected_post_commit_observation,obs.observation_digest,obs.projection,obs.authority,obs.text_hash,obs.label,obs.path,obs.native_version AS observed_version,out.post_commit_observation,out.node_id AS output_node_id
       FROM provenance_sources s JOIN provenance_observations obs ON obs.source_id=s.id
       JOIN provenance_inputs i ON i.observation_id=obs.id JOIN provenance_outputs out ON out.derivation_id=i.derivation_id
       JOIN provenance_derivations d ON d.id=out.derivation_id

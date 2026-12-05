@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { CoreDeps } from '../core.js';
 import { vaultOf } from '../config.js';
 import { forgetDossier, getDossier, getDossierByHome, getDossierPlaceholderByHome } from '../db/dossiers.js';
@@ -7,6 +8,7 @@ import type { EngineNode } from '../types.js';
 import { dossierBuildKey } from './build.js';
 import { DossierError, type DossierTarget } from './evidence.js';
 import { DOSSIER_FIELD, rebuildOf } from './freshness.js';
+import { journalDossierRuns } from './journal.js';
 
 /**
  * `remove-dossier` (#723; owner, 2026-11-21: its own tool, dry run first). It deletes the dossier's
@@ -87,12 +89,17 @@ export async function removeDossier(deps: CoreDeps, target: DossierTarget, opts:
     // page. Then, in the build lane, the one serialization point (AGENTS.md), every check is made
     // again: one admitted meanwhile is either seen there or runs after (Codex, #733).
     refuseWhileBuilding(deps, await findDossier(deps, target));
-    return deps.queue.enqueue('remove dossier', () => removeDossierNow(deps, target, opts));
+    // A run of its own (#776): the deletion, the summary and the entry are the removal's.
+    const runRef = randomUUID();
+    const removed = await deps.queue.enqueue('remove dossier', () => removeDossierNow(deps, target, opts, runRef));
+    // Its entry is written once the removal has left the lane, as a build's is.
+    if (removed.dry_run === false) await journalDossierRuns(deps, [runRef], `removed: ${removed.page.title}`);
+    return removed;
   }
   return removeDossierNow(deps, target, opts);
 }
 
-async function removeDossierNow(deps: CoreDeps, target: DossierTarget, opts: { readonly dryRun: boolean }) {
+async function removeDossierNow(deps: CoreDeps, target: DossierTarget, opts: { readonly dryRun: boolean }, runRef: string = randomUUID()) {
   const found = await findDossier(deps, target);
   refuseWhileBuilding(deps, found);
   const subject = await deps.engine.getNode(found.subjectId, { includeEmbeds: false }).catch(() => null);
@@ -106,8 +113,14 @@ async function removeDossierNow(deps: CoreDeps, target: DossierTarget, opts: { r
       ...(fieldNote ? { field_note: fieldNote } : {}),
       next: { tool: 'remove-dossier', arguments: { node_id: found.subjectId, dry_run: false }, purpose: `Delete "${found.page.title}".` } };
   }
-  const { operationId } = await deps.engine.deleteNode(found.page.node_id, found.page.title);
+  const context = { runRef, trigger: 'on-demand' as const, fn: 'entity-dossier' as const, project: found.page.title };
+  const remove = () => deps.engine.deleteNode(found.page.node_id, found.page.title);
+  const { operationId } = await (deps.recorder ? deps.recorder.withContext(context, remove) : remove());
   if (deps.db) forgetDossier(deps.db, found.subjectId);
+  deps.recorder?.summaryWithContext(context, operationId
+    ? `Removed "${found.page.title}"; undo with undo-operations ${operationId}.`
+    : `Removed "${found.page.title}"; the Engine returned no undo operation.`,
+  { page: found.page.title, removed: true, ...(operationId ? { operation_id: operationId } : {}) }, false);
   return { dry_run: false as const, removed: true, page: found.page, subject: { node_id: found.subjectId, title: subject?.title ?? found.subjectTitle },
     operation_id: operationId,
     ...(operationId ? { undo: { tool: 'undo-operations', arguments: { operation_ids: [operationId], dry_run: false },

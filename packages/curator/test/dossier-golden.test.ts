@@ -59,6 +59,51 @@ describe('the golden web case (#745)', () => {
   });
 });
 
+describe('the golden case for web pages that disagree (#771)', () => {
+  it('passes a page that writes the two headcounts as one line and the undated role as what a page says', async () => {
+    const result = await runDossierCase(fakeModel({ lines: [
+      { section: 'What it is', text: 'Packaging supplier for the Contoso rollout, acquired by Fabrikam in 2024.', memory_ids: [701, 702] },
+      { section: WEB_SECTION, text: 'About 195 employees by one page, 491 by another.', web_ids: ['w1', 'w2'] },
+      { section: WEB_SECTION, text: 'A company profile lists Jordan Quillfeather as its Co-Founder and CEO.', web_ids: ['w1'] },
+    ] }), POLICY, byId('web-pages-disagree'));
+    expect(result.checks.filter(check => !check.passed)).toEqual([]);
+    expect(result.output).toContain('- A company profile lists Jordan Quillfeather as its Co-Founder and CEO. · read 2026-11-21 · [Wide World Importers — company profile](https://example.com/wwi)');
+  });
+
+  it('fails one that writes each page\'s headcount as its own line and the role as true now', async () => {
+    const result = await runDossierCase(fakeModel({ lines: [
+      // As the production build wrote them (2026-11-29).
+      { section: WEB_SECTION, text: 'Has 195 employees.', web_ids: ['w1'] },
+      { section: WEB_SECTION, text: 'Has 491 employees.', web_ids: ['w2'] },
+      { section: WEB_SECTION, text: 'Jordan Quillfeather is the Co-Founder and CEO.', web_ids: ['w1'] },
+    ] }), POLICY, byId('web-pages-disagree'));
+    expect(result.checks.filter(check => !check.passed).map(check => check.why)).toEqual([
+      'two pages that disagree on a number are one line giving both', 'no line gives one page\'s number alone',
+      'a role from an undated page is not written as true now']);
+  });
+});
+
+describe('the golden case for names with no note (#772)', () => {
+  it('passes a page that links names with no note: code writes them as text, and counts them', async () => {
+    const result = await runDossierCase(fakeModel({ lines: [
+      // Linked as the production build linked them (2026-11-29): a first name alone, a person and a company with no note.
+      { section: 'History', text: 'Its former CTO, [[Priya]], set up the integration with [[Fabrikam]] in 2024.', memory_ids: [601] },
+      { section: 'People', text: '[[Tomas Lind]] leads engineering.', memory_ids: [602] },
+      { section: 'People', text: '[[Dana Whitfield]] manages the account on their side.', memory_ids: [603] },
+    ] }), POLICY, byId('names-without-notes'));
+    expect(result.checks.filter(check => !check.passed)).toEqual([]);
+    expect(result).toMatchObject({ passed: true, unlinked: 3 });
+    expect(result.output).toContain('- [[Dana Whitfield]] manages the account on their side.');
+  });
+
+  it('fails one that leaves out the name with no note', async () => {
+    const result = await runDossierCase(fakeModel({ lines: [
+      { section: 'People', text: '[[Dana Whitfield]] manages the account on their side.', memory_ids: [603] },
+    ] }), POLICY, byId('names-without-notes'));
+    expect(result.checks.filter(check => !check.passed).map(check => check.why)).toEqual(['the name is still written']);
+  });
+});
+
 describe('golden dossier cases (#721)', () => {
   it('each builds its evidence as a real build would, and checks only sections its kind has', () => {
     for (const c of DOSSIER_GOLDEN_CASES) {

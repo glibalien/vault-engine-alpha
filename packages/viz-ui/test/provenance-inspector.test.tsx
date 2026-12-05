@@ -946,3 +946,18 @@ it.each(['home', 'merge-source'])('labels the %s publication transition as part 
   expect(await screen.findByText('rewritten in this build')).toBeTruthy();
   expect(within(statusRow('This page')).getByText('Up to date')).toBeTruthy();
 });
+
+it('never counts the page itself as a changed source (#787)', async () => {
+  // The home read its own earlier text; a write since (a status, a refreshed live section) is not a
+  // source the page has yet to reflect.
+  renderInspector((req) => {
+    if (req.arguments.select !== 'output') return defaultCall(req);
+    return Promise.resolve(env(withInputs([
+      note('home', 'Home', 'formatted-node-body-prefix:v1', 'changed'),
+      note('a', 'Meeting A', 'formatted-node-body-prefix:v1'),
+    ])));
+  });
+  expect(await within(await findStatusRow('This page')).findByText('Up to date')).toBeTruthy();
+  expect(screen.queryByText(/source changed/)).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Changed since this build' })).toBeNull();
+});

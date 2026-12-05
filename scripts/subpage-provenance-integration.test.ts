@@ -119,7 +119,8 @@ async function fixture(configPatch: Record<string, unknown> = {}) {
   await curatorServer.connect(st); await curatorClient.connect(ct);
   const ref = { id: project.node_id, title: 'Project', file_path: 'Project.md', status: 'active' };
   return { db, engine, deps, config, project, source, sent, writes, results, bundles,
-    full: (enabled = true) => curateProject(engine, llm, { ...config, projectHomeProvenanceEnabled: enabled }, ref, false, true),
+    full: (enabled = true) => curateProject(engine, llm, { ...config, projectHomeProvenanceEnabled: enabled }, ref, false, true,
+      undefined, undefined, undefined, undefined, { waitBeforeRebuild: async () => {} }),
     setPlan: (next: TopologyPlan) => { plan = next; },
     invalidateStage: (name: string) => { invalidStage = name; },
     setIntercept: (fn: typeof intercept) => { intercept = fn; }, setBefore: (fn: typeof before) => { before = fn; },
@@ -399,7 +400,7 @@ test('real MCP: purged staged requested capture blocks restart and erases cached
   } finally { await f.close(); }
 });
 
-test('real MCP: source drift after captured page dispatch rejects the whole new-mode batch', async () => {
+test('real MCP: source drift after captured page dispatch rejects the whole new-mode batch, and a rebuild publishes from the source as it is', async () => {
   const f = await fixture();
   try {
     let changed = false;
@@ -410,8 +411,36 @@ test('real MCP: source drift after captured page dispatch rejects the whole new-
       }
     });
     const result = await f.full();
+    assert.ok(changed);
+    // The first batch was refused before any write; the second build, read afresh, is the one published.
+    assert.equal(result.outcome, 'written', JSON.stringify(result));
+    assert.match(result.detail ?? '', /"Source" changed while the build ran, so it waited a minute and built again/);
+    assert.equal(f.bundles.length, 6); assert.equal(f.writes.length, 1); assert.equal(f.results.length, 1);
+    assert.deepEqual(f.db.prepare('SELECT COUNT(*) AS n FROM provenance_outputs').get(), { n: 3 });
+    const version = (f.db.prepare('SELECT version FROM nodes WHERE id=?').get(f.source.node_id) as { version: number }).version;
+    const recorded = f.db.prepare(`SELECT DISTINCT o.native_version AS version FROM provenance_observations o
+      JOIN provenance_sources s ON s.id=o.source_id JOIN provenance_outputs p ON p.derivation_id=o.derivation_id
+      WHERE s.kind='node' AND s.native_id=?`).all(f.source.node_id);
+    assert.deepEqual(recorded, [{ version }]);
+  } finally { await f.close(); }
+});
+
+test('real MCP: source drift during both builds publishes nothing and says so', async () => {
+  const f = await fixture();
+  try {
+    let changes = 0;
+    f.setDuringProvider(() => {
+      // Once in each build, while its home is with the model.
+      if (f.bundles.length === 3 * (changes + 1)) {
+        changes += 1;
+        f.db.prepare('UPDATE nodes SET version=version+1 WHERE id=?').run(f.source.node_id);
+      }
+    });
+    const result = await f.full();
+    assert.equal(changes, 2);
     assert.equal(result.outcome, 'error'); assert.match(result.detail ?? '', /PROVENANCE_OBSERVATION_CHANGED/);
-    assert.ok(changed); assert.equal(f.results.length, 0);
+    assert.match(result.detail ?? '', /changed again while it built a second time a minute later, so nothing was written/);
+    assert.equal(f.results.length, 0);
     assert.deepEqual(f.db.prepare('SELECT COUNT(*) AS n FROM provenance_outputs').get(), { n: 0 });
     assert.deepEqual(f.db.prepare("SELECT COUNT(*) AS n FROM node_types WHERE schema_type='wiki'").get(), { n: 0 });
   } finally { await f.close(); }

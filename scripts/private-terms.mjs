@@ -77,18 +77,24 @@ function partialsOf(titleWords) {
  * Turns notes into the three term lists. `notes` is a list of
  * `{ title, aliases?: string[], types?: string[] }`. A title made only of numbers (a date)
  * and a one-word title under three letters are left out: they match everything.
+ *
+ * `oneWordTypes`, when given, keeps a one-word title or alias only for a note of one of those
+ * kinds: a one-word note title ("Tasks", "Overview") is mostly an ordinary word, while a
+ * one-word person, company or project is a name. Without it every title counts, which the
+ * hand-kept extra-terms.txt relies on.
  */
-export function buildTerms(notes, { personTypes = ['person'], companyTypes = ['company'] } = {}) {
+export function buildTerms(notes, { personTypes = ['person'], companyTypes = ['company'], oneWordTypes = null } = {}) {
   const titles = new Set();
   const partials = new Set();
   const nameWords = new Set();
   const people = new Set(personTypes.map((type) => type.toLowerCase()));
   const companies = new Set(companyTypes.map((type) => type.toLowerCase()));
+  const oneWordKinds = oneWordTypes === null ? null : new Set(oneWordTypes.map((type) => type.toLowerCase()));
 
-  const addPhrase = (phrase) => {
+  const addPhrase = (phrase, oneWordCounts) => {
     const phraseWords = words(phrase);
     if (phraseWords.length === 0 || phraseWords.every(isNumber)) return null;
-    if (phraseWords.length === 1 && phraseWords[0].length < 3) return null;
+    if (phraseWords.length === 1 && (phraseWords[0].length < 3 || !oneWordCounts)) return null;
     titles.add(phraseWords.join(' '));
     for (const partial of partialsOf(phraseWords)) partials.add(partial);
     return phraseWords;
@@ -96,8 +102,9 @@ export function buildTerms(notes, { personTypes = ['person'], companyTypes = ['c
 
   for (const note of notes) {
     const types = (note.types ?? []).map((type) => String(type).toLowerCase());
-    const titleWords = addPhrase(note.title ?? '');
-    const aliasWords = (note.aliases ?? []).map(addPhrase).filter(Boolean);
+    const oneWordCounts = oneWordKinds === null || types.some((type) => oneWordKinds.has(type));
+    const titleWords = addPhrase(note.title ?? '', oneWordCounts);
+    const aliasWords = (note.aliases ?? []).map((alias) => addPhrase(alias, oneWordCounts)).filter(Boolean);
     if (titleWords && types.some((type) => people.has(type)) && titleWords.length >= 2) {
       const surname = titleWords[titleWords.length - 1];
       if (isContentWord(surname)) nameWords.add(surname);
@@ -174,7 +181,32 @@ export function createMatcher({ titles = [], partials = [], nameWords = [], allo
     return [...found.values()];
   }
 
-  return { scanWords, scanLine: (line) => scanWords(words(line)), size: titleSet.size + partialSet.size + nameSet.size };
+  // Every term in the words, wherever it starts: each title of every length (a shorter one
+  // nested in a longer one too), each name and each partial, with nothing covered. Reporting
+  // covers the inside of a title so a line says one thing; an inventory of what a tree holds
+  // must not, or a name published only inside a title would read as new on its own.
+  function termsInWords(lineWords) {
+    const found = new Map();
+    for (let i = 0; i < lineWords.length; i++) {
+      const longest = Math.min(titleIndex.get(lineWords[i]) ?? 0, lineWords.length - i);
+      for (let n = 1; n <= longest; n++) {
+        const phrase = n === 1 ? lineWords[i] : lineWords.slice(i, i + n).join(' ');
+        if (titleSet.has(phrase)) found.set(`title ${phrase}`, { kind: 'title', match: phrase });
+      }
+      if (nameSet.has(lineWords[i])) found.set(`name ${lineWords[i]}`, { kind: 'name', match: lineWords[i] });
+      if (i + 3 > lineWords.length) continue;
+      const partial = `${lineWords[i]} ${lineWords[i + 1]} ${lineWords[i + 2]}`;
+      if (partialSet.has(partial)) found.set(`partial ${partial}`, { kind: 'partial', match: partial });
+    }
+    return [...found.values()];
+  }
+
+  return {
+    scanWords,
+    scanLine: (line) => scanWords(words(line)),
+    termsInLine: (line) => termsInWords(words(line)),
+    size: titleSet.size + partialSet.size + nameSet.size,
+  };
 }
 
 /** Every match in a text: `{ line, kind, match }`, with 1-based line numbers. */
@@ -185,6 +217,25 @@ export function scanText(matcher, text) {
     for (const hit of matcher.scanLine(lines[i])) findings.push({ line: i + 1, ...hit });
   }
   return findings;
+}
+
+/**
+ * Every term a tree holds, as `"<kind> <match>"` keys, from `[path, text]` pairs (text may be
+ * null for binary content; the path is read like a line). It answers "is this already in that
+ * tree", so it must find every term there: unlike `createTreeScan` it keeps the tree's common
+ * vocabulary, and unlike `scanLine` it keeps what a reported title covers (the names, partials
+ * and shorter titles inside it).
+ */
+export function termsIn(matcher, entries) {
+  const found = new Set();
+  const add = (line) => {
+    for (const hit of matcher.termsInLine(line)) found.add(`${hit.kind} ${hit.match}`);
+  };
+  for (const [path, text] of entries) {
+    add(path);
+    if (text !== null) for (const line of text.split(/\r\n|\r|\n/)) add(line);
+  }
+  return found;
 }
 
 /**

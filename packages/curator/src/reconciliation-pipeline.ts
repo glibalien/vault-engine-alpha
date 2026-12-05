@@ -11,7 +11,7 @@ import type { DeferredCreates } from './db/deferred-creates.js';
 import type { Config } from './config.js';
 import type { Engine } from './engine.js';
 import { StructuredCallFailure, type LlmClient } from './llm/types.js';
-import { PageSynthesisError, accountTopologySynthesis, synthesizeAcceptedPages, synthesizeHomeOverview, type PageNoteBaseline } from './page-synthesis.js';
+import { OBSERVATION_CHANGED, PageSynthesisError, accountTopologySynthesis, synthesizeAcceptedPages, synthesizeHomeOverview, type PageNoteBaseline } from './page-synthesis.js';
 import { executeReconciliation, ReconciliationExecutionError } from './reconcile-write.js';
 import { planReconciliation, PlanningPhaseError, type LongBrief, type PlanningAttemptAudit, type PlanningResult } from './reconciliation-planning.js';
 import { checkpointStoreFor, reusablePages, reusedPlanning, stageFingerprint, targetKey, type StageCheckpointStore } from './stage-checkpoints.js';
@@ -441,7 +441,7 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
       break;
     } catch (error) {
       let failure: unknown = homeCapture?.failureReason ? new Error(homeCapture.failureReason) : error;
-      if (attempt === 0 && homeCapture?.failureReason === 'PROVENANCE_OBSERVATION_CHANGED') {
+      if (attempt === 0 && homeCapture?.failureReason === OBSERVATION_CHANGED) {
         homeRetryNote = "the home's notes changed during the build; read them again and retried the home once";
         await homeCapture.fail();
         const retry = await prepareHomeRetry();
@@ -685,6 +685,17 @@ function skipped(input: ReconciliationPipelineInput, priorCuratedAt: string | nu
   };
 }
 
+/**
+ * The Engine refused the build because a note or memory it read was saved again while it ran:
+ * a page's capture, the home's (its own retry included) or the write's last check. The error is
+ * the refusal itself (an Engine error carrying the reason, or the capture's closed reason), or a
+ * page's failure, which keeps only that reason.
+ */
+function changedMidBuild(error: unknown): boolean {
+  if (error instanceof PageSynthesisError) return error.detail === OBSERVATION_CHANGED;
+  return closedCaptureReason(error) === OBSERVATION_CHANGED;
+}
+
 function failed(
   input: ReconciliationPipelineInput,
   phase: string,
@@ -700,6 +711,7 @@ function failed(
   return {
     result: {
       project: input.project, outcome: budgetRefused ? 'skipped_budget' : 'error', detail: `${phase}: ${detail}`, dryRun: input.dryRun,
+      ...(!budgetRefused && changedMidBuild(error) ? { notesChangedMidBuild: true as const } : {}),
       evidenceHash: input.evidenceHash, topologyHash: input.existingWiki.topology_hash,
       wikiCuratedAt: input.existingWiki.home?.wiki_curated_at ?? null,
       topology: [{ action: 'error', detail: `${phase}: ${detail}` }],

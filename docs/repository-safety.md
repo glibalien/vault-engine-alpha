@@ -112,7 +112,7 @@ rules therefore read terms kept outside the repository, in `$VAULT_ENGINE_PRIVAT
 | File | Holds |
 |---|---|
 | `owner-names.txt` | One name per line. The `owner-name` rule looks for each as a whole word. |
-| `vault-terms.json` | Note titles and aliases, written by `node scripts/build-private-terms.mjs <vault-dir>`. Run it again when the vault has new notes. It reads file names and three frontmatter keys (`aliases`, `alias`, and the key that holds a note's kinds: `--type-key`, else `VAULT_TYPE_KEY`, else `types`), and prints counts only. |
+| `vault-terms.json` | Note titles and aliases, written by `node scripts/build-private-terms.mjs <vault-dir>`. Run it again when the vault has new notes. It reads file names and four frontmatter keys (`aliases`, `alias`, `vault_engine_projection`, and the key that holds a note's kinds: `--type-key`, else `VAULT_TYPE_KEY`, else `types`), and prints counts only. It leaves out the suite's own notes (the settings folder, and notes the Engine marks as its own), whose names are the product's vocabulary, and a one-word title or alias of a note that is not a person, company or project. `--person-types`, `--company-types`, `--project-types` and `--settings-dir` take the vault map's names. |
 | `extra-terms.txt` | More phrases to keep out, one per line, kept by hand. |
 | `allow.txt` | Matches that were read and may stay, one per line. |
 

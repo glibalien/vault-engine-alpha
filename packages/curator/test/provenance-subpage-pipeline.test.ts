@@ -16,7 +16,9 @@ const generatedAt = new Date('2026-09-18T12:00:00Z');
 async function fixture(options: { features?: string[]; failPageAt?: number; capacityAt?: number; unchanged?: boolean;
   trial?: boolean; tracked?: boolean; lostCommit?: boolean; providerUnsupported?: boolean; metadataActions?: boolean;
   /** How many times the home's capture is refused because its evidence changed mid-build. */
-  homeEvidenceChanged?: number; freshReadFails?: boolean } = {}) {
+  homeEvidenceChanged?: number; freshReadFails?: boolean;
+  /** A page's capture, or the write's last check, finds a note it read saved again since. */
+  pageEvidenceChanged?: boolean; writeEvidenceChanged?: boolean } = {}) {
   const events: string[] = [];
   const payloads: any[] = [];
   const prepares: PrepareRequest[] = [];
@@ -61,6 +63,9 @@ async function fixture(options: { features?: string[]; failPageAt?: number; capa
     prepareProvenance: async (request: PrepareRequest) => {
       events.push(request.dry_run ? 'preview' : `prepare:${request.flow ?? 'home'}`);
       if (!request.dry_run && options.capacityAt === prepares.length + 1) throw new Error('PROVENANCE_CAPACITY');
+      if (!request.dry_run && request.flow === 'project-subpage-v1' && options.pageEvidenceChanged) {
+        throw new EngineError('STALE_NODE', 'PROVENANCE_OBSERVATION_CHANGED', { reason: 'PROVENANCE_OBSERVATION_CHANGED' });
+      }
       if (!request.dry_run && request.flow !== 'project-subpage-v1' && homeEvidenceChanged > 0) {
         homeEvidenceChanged -= 1;
         throw new EngineError('STALE_NODE', 'Changed', { reason: 'PROVENANCE_OBSERVATION_CHANGED' });
@@ -88,6 +93,9 @@ async function fixture(options: { features?: string[]; failPageAt?: number; capa
     getNode: async () => { throw new Error('unexpected node read'); },
     wikiReconcile: async (request: WikiReconcileInput) => {
       writes.push(request);
+      if (options.writeEvidenceChanged) {
+        throw new EngineError('STALE_NODE', 'PROVENANCE_OBSERVATION_CHANGED', { reason: 'PROVENANCE_OBSERVATION_CHANGED' });
+      }
       if (request.dry_run !== true && options.lostCommit) {
         for (const attempt of attempts.values()) attempt.state = 'committed';
         throw new Error('lost response after commit');
@@ -208,6 +216,8 @@ it('fails the run when the home evidence changes again after the retry', async (
   expect(f.result.outcome).toBe('error');
   expect(f.result.detail).toContain('home synthesis: PROVENANCE_OBSERVATION_CHANGED');
   expect(f.result.detail).toContain('retried the home once');
+  // The whole build is tried again by curateProject.
+  expect(f.result.notesChangedMidBuild).toBe(true);
   expect(f.waits).toBe(1);
   expect(f.freshReads).toEqual([false, true]);
   expect(f.events).not.toContain('home');
@@ -230,6 +240,35 @@ it('does not retry the home for a capture refused for another reason', async () 
   expect(f.result.detail).toContain('home synthesis: PROVENANCE_CAPACITY');
   expect(f.waits).toBe(0);
   expect(f.freshReads).toEqual([false]);
+  expect(f.result.notesChangedMidBuild).toBeUndefined();
+});
+
+it('marks a write the Engine refused because a note changed during the build', async () => {
+  const f = await fixture({ writeEvidenceChanged: true });
+  expect(f.result.outcome).toBe('error');
+  expect(f.result.detail).toBe('preview: engine STALE_NODE: PROVENANCE_OBSERVATION_CHANGED');
+  expect(f.result.notesChangedMidBuild).toBe(true);
+  // The pages' notes are checked again only at the write, so the home's own retry can't help here.
+  expect(f.waits).toBe(0);
+  expect(f.writes).toHaveLength(1);
+  expect([...f.attempts.values()].map(attempt => attempt.state)).toEqual(['failed', 'failed', 'failed']);
+});
+
+it('keeps the reason when a page capture is refused because a note changed during the build', async () => {
+  const f = await fixture({ pageEvidenceChanged: true });
+  expect(f.result.outcome).toBe('error');
+  expect(f.result.detail).toContain('page synthesis: Page synthesis failed for');
+  expect(f.result.detail).toContain('PROVENANCE_OBSERVATION_CHANGED');
+  expect(f.result.notesChangedMidBuild).toBe(true);
+  // Refused before the page's call was sent.
+  expect(f.events.filter(event => event === 'page')).toHaveLength(0);
+  expect(f.writes).toHaveLength(0);
+});
+
+it('marks no other failure as a mid-build change', async () => {
+  const f = await fixture({ failPageAt: 2 });
+  expect(f.result.outcome).toBe('error');
+  expect(f.result.notesChangedMidBuild).toBeUndefined();
 });
 
 it('does not mark possibly committed captures failed after a lost commit response', async () => {

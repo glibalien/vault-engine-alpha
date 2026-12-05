@@ -110,12 +110,12 @@ export function inspectProvenance(db: Database.Database, request: InspectRequest
         const limit = request.limit ?? 20; const scope = request.include_comparisons ? `inputs:comparisons-v1:${row.id}` : `inputs:${row.id}`;
         const last = decodeCursor(request.cursor, scope, 1)?.[0] ?? '';
         const rows = db.prepare(`SELECT i.id,o.source_id,s.kind,s.namespace,s.native_id,i.role,i.selection,i.coverage AS origin,
-          i.truncated,i.retained_bytes,i.spans,o.observation_digest,o.observed_at,o.label,o.path,o.projection,o.authority,o.expected_post_commit_observation,o.text_hash FROM provenance_inputs i
+          i.truncated,i.retained_bytes,i.spans,o.observation_digest,o.observed_at,o.label,o.path,o.projection,o.authority,o.expected_post_commit_observation,o.text_hash,o.native_version AS observed_version FROM provenance_inputs i
           LEFT JOIN provenance_observations o ON o.id=i.observation_id LEFT JOIN provenance_sources s ON s.id=o.source_id
-          WHERE i.derivation_id=? AND i.id>? ORDER BY i.id LIMIT ?`).all(row.derivation_id, last, limit + 1) as Array<Omit<InputMetadata, 'position'> & Pick<ComparisonCandidate, 'projection' | 'authority' | 'expected_post_commit_observation'> & { text_hash: string | null; kind: string | null; namespace: string; native_id: string; spans: string | null }>;
-        const inputs = rows.slice(0, limit).map(({ kind, namespace, native_id, projection, authority, expected_post_commit_observation, text_hash, spans, ...item }) => ({ ...item,
+          WHERE i.derivation_id=? AND i.id>? ORDER BY i.id LIMIT ?`).all(row.derivation_id, last, limit + 1) as Array<Omit<InputMetadata, 'position'> & Pick<ComparisonCandidate, 'projection' | 'authority' | 'expected_post_commit_observation'> & { text_hash: string | null; observed_version: number | null; kind: string | null; namespace: string; native_id: string; spans: string | null }>;
+        const inputs = rows.slice(0, limit).map(({ kind, namespace, native_id, projection, authority, expected_post_commit_observation, text_hash, observed_version, spans, ...item }) => ({ ...item,
           position: inputPosition(spans),
-          ...(request.include_comparisons ? { comparison: compareInput(db, { kind, namespace, native_id, projection, authority, expected_post_commit_observation, observation_digest: item.observation_digest, post_commit_observation: row.post_commit_observation, output_node_id: row.node_id, text_hash, label: item.label, path: item.path }) } : {}),
+          ...(request.include_comparisons ? { comparison: compareInput(db, { kind, namespace, native_id, projection, authority, expected_post_commit_observation, observation_digest: item.observation_digest, post_commit_observation: row.post_commit_observation, output_node_id: row.node_id, text_hash, observed_version, label: item.label, path: item.path }) } : {}),
           truncated: item.truncated === null ? null : Boolean(item.truncated),
           source: kind === null ? null : { kind, namespace, native_id },
         })) as InputMetadata[];

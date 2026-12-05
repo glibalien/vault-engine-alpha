@@ -37,7 +37,8 @@ import { ServerLifecycle } from '../packages/curator/src/server-lifecycle.js';
 import type { Config } from '../packages/curator/src/config.js';
 import type { CoreDeps } from '../packages/curator/src/core.js';
 
-async function fixture() {
+/** `links`: the model also links a note the build never read and a name no note has (#772). */
+async function fixture(options: { links?: boolean } = {}) {
   const db = createTestDb(), vault = createTempVault(), writeLock = new WriteLockManager();
   const settings = new SettingsService(db, { settingsDir: 'Settings' });
   const curatorDb = new Database(join(vault.vaultPath, 'test-curator.db')); runMigrations(curatorDb);
@@ -52,6 +53,8 @@ async function fixture() {
   const kickoff = mutate({ source: 'tool', node_id: null, file_path: 'Meetings/Kickoff call.md', title: 'Kickoff call', types: ['meeting'],
     fields: { date: '2026-03-04', 'people involved': ['[[Dana Whitfield]]', '[[Lee Okafor]]'] }, body: 'Dana asked for weekly updates.' });
   const project = mutate({ source: 'tool', node_id: null, file_path: 'Projects/Pilot.md', title: 'Pilot', types: ['project'], fields: {}, body: 'A project.' });
+  // A company nothing about Dana links to: the build never reads it, but the vault has it.
+  if (options.links) mutate({ source: 'tool', node_id: null, file_path: 'Companies/Fabrikam.md', title: 'Fabrikam', types: ['company'], fields: {}, body: 'A vendor.' });
   const memoryService = new MemoryService(db);
   const hash = (id: string) => (db.prepare('SELECT content_hash FROM nodes WHERE id=?').get(id) as { content_hash: string }).content_hash;
   const remember = async (content: string, extra: Record<string, unknown>) => {
@@ -102,6 +105,7 @@ async function fixture() {
       { section: 'Who', text: 'An invented line.', memory_ids: [999_999] },
       // A web page the build showed (#745), cited in its own section.
       ...(lastEvidence.includes('### [w1]') ? [{ section: 'From the web', text: 'Head of Sales at Northwind since 2025.', web_ids: ['w1'] }] : []),
+      ...(options.links ? [{ section: 'Relationships', text: 'Works with [[fabrikam]] and [[Priya]] on the rollout.', memory_ids: [lead] }] : []),
     ] };
     return { choices: [{ message: { content: JSON.stringify(output) }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10 } };
   } } } } as unknown as OpenAI, { provider: 'openrouter', fireworksExtensions: false });
@@ -150,8 +154,8 @@ test('real MCP: a dossier for a person is a captured home whose inputs are its m
     const home = await f.engine.getNode(built.node_id);
     assert.equal(home.title, 'Dana Whitfield Dossier');
     const glance = extractManagedSection(home.body!, 'At a glance', 100_000)!;
-    assert.match(glance, new RegExp(`^- Leads the Northwind account\\. · since \\d{4}-\\d{2}-\\d{2} · \\[\\[Kickoff call\\]\\] <!-- memory:${f.ids.lead} -->$`, 'm'));
-    assert.match(glance, new RegExp(`^- Prefers short agendas\\. · since \\d{4}-\\d{2}-\\d{2} · from a chat <!-- memory:${f.ids.prefers} -->$`, 'm'));
+    assert.match(glance, new RegExp(`^- Leads the Northwind account\\. · noted \\d{4}-\\d{2}-\\d{2} · \\[\\[Kickoff call\\]\\] <!-- memory:${f.ids.lead} -->$`, 'm'));
+    assert.match(glance, new RegExp(`^- Prefers short agendas\\. · noted \\d{4}-\\d{2}-\\d{2} · from a chat <!-- memory:${f.ids.prefers} -->$`, 'm'));
     assert.match(glance, /^- Met \[\[Lee Okafor\]\] and you at the kickoff\. · 2026-03-04 · \[\[Kickoff call\]\]$/m);
     assert.doesNotMatch(glance, /invented/);
     // The placeholder written before the build (#762) is the page the build wrote over, and current now.
@@ -189,6 +193,21 @@ test('real MCP: a dossier for a person is a captured home whose inputs are its m
     assert.equal((await f.engine.getNode(built.node_id)).file_path, 'Wikis/Dana Whitfield Dossier.md');
     const runs = f.curatorDb.prepare("SELECT outcome FROM runs WHERE project = 'Dana Whitfield Dossier' ORDER BY id").all();
     assert.deepEqual(runs, [{ outcome: 'written' }, { outcome: 'written' }]);
+  } finally { await f.close(); }
+});
+
+test('real MCP: a dossier keeps a link to a note the vault has and writes one to a name no note has as text (#772)', async () => {
+  const f = await fixture({ links: true });
+  try {
+    const built = await f.call('build-dossier', { node_id: f.dana.node_id, dry_run: false });
+    assert.equal(built.status, 'written', JSON.stringify(built));
+    assert.equal(built.lines, 4);
+    assert.equal(built.unlinked, 1);
+    const glance = extractManagedSection((await f.engine.getNode(built.node_id)).body!, 'At a glance', 100_000)!;
+    // The Engine's title lookup ignores letter case, as Obsidian does.
+    assert.match(glance, /^- Works with \[\[fabrikam\]\] and Priya on the rollout\. · noted/m);
+    assert.match(glance, /^- Met \[\[Lee Okafor\]\] and you at the kickoff\./m);
+    assert.match(built.detail, /; 1 link to notes the vault doesn't have written as text\./);
   } finally { await f.close(); }
 });
 

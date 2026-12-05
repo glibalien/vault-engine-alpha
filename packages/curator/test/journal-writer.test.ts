@@ -12,6 +12,7 @@ import type OpenAI from 'openai';
 import { OpenAiCompatLlmClient } from '../src/llm/openai-compat.js';
 import type { FallbackGroup } from '@vault/contract';
 import { writeFallbackEvent as recordFallbackEvent } from '../src/fallbacks.js';
+import { UsageReporter } from '../src/usage-reporter.js';
 
 const NOW = new Date('2026-07-13T09:04:00.000Z'); // 05:04 America/New_York
 
@@ -79,6 +80,23 @@ function setup(llmLede: string | Error = 'LLM LEDE.') {
 }
 
 describe('writeJournalEntry', () => {
+  it('labels its lede call without touching a build\'s usage context (Codex, #776)', async () => {
+    const { db, deps } = setup();
+    const recorded: Array<Record<string, unknown>> = [];
+    const usage = new UsageReporter({ recordUsage: async (args: Record<string, unknown>) => { recorded.push(args); } } as never,
+      { provider: 'openrouter', experiment: null, variant: null });
+    const llm = usage.wrap(deps.llm);
+    // A build in the lane holds the shared slot while an on-demand entry is written outside it.
+    usage.setContext({ project: 'Alpha', runRef: 'build-run' });
+    for (const n of [1, 2, 3]) insertJournalEvent(db, event({ detail: `typed "X${n}" → recipe` }));
+    await writeJournalEntry({ ...deps, llm, usage }, { kind: 'run-refs', runRefs: ['r1'] }, 'on-demand: Alpha Dossier', NOW);
+    // The build's next call is still its own.
+    await llm.structuredCall({ model: 'test-model', maxTokens: 10, system: 's', user: 'u', toolName: 't', toolDescription: 'd', schema: {} });
+    await usage.flush();
+    expect(recorded.map(row => [row['source_ref'], row['purpose']])).toEqual([['journal', 'journal'], ['Alpha', 'wiki-synthesis']]);
+    expect(recorded[1]!['run_ref']).toBe('build-run');
+  });
+
   it('creates the monthly note marked as the suite\'s own, and marks an unmarked one once (#600)', async () => {
     const { db, fake, deps } = setup();
     insertJournalEvent(db, event());

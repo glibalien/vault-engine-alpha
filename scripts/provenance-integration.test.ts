@@ -131,7 +131,7 @@ async function fixture(options: { optionalBody?: string; sourceBody?: string; ga
     sent.length = 0; commits = 0;
   }
   const result = await curateProject(engine, llm, config, { id: project.node_id, title: 'Project', file_path: 'Project.md', status: null }, options.dryRun ?? false, true,
-    undefined, undefined, undefined, undefined, { preview: options.preview ?? false });
+    undefined, undefined, undefined, undefined, { preview: options.preview ?? false, waitBeforeRebuild: async () => {} });
   return { db, engine, result, sent, commits, source, optionalId, bundles,
     client: () => clients[clients.length - 1]!,
     async close() { await engine.close(); await Promise.all(servers.map(server => server.close())); db.close(); vault.cleanup(); } };
@@ -229,7 +229,9 @@ for (const phase of ['before', 'after'] as const) {
       assert.equal((f.db.prepare('SELECT COUNT(*) AS n FROM provenance_outputs').get() as { n: number }).n, 0);
       assert.equal((f.db.prepare("SELECT COUNT(*) AS n FROM node_types WHERE schema_type='wiki'").get() as { n: number }).n, 0);
       assert.equal((await f.engine.getNode(f.source.node_id)).body, 'ORIGINAL CAPTURE é😀 — the source used for generation.');
-      assert.equal(f.sent.length, phase === 'before' ? 1 : 2);
+      // The source changes at every capture, so the build is refused, built again, and refused again.
+      assert.match(f.result.detail ?? '', /changed again while it built a second time a minute later, so nothing was written/);
+      assert.equal(f.sent.length, phase === 'before' ? 2 : 4);
     } finally { await f.close(); }
   });
 }

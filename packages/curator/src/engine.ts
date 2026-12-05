@@ -934,9 +934,11 @@ export class Engine {
     return this.call<WikiStatusResult>('wiki-status', { root, ...(status === undefined ? {} : { status }) });
   }
 
-  async wikiReconcile(input: WikiReconcileInput): Promise<{ data: WikiReconcileResult; warnings: Issue[] }> {
+  /** `record: false` leaves the journal action to the caller, which words it for what it wrote
+   *  (a dossier, #776): "reconciled wiki" read as a wiki and named no page. */
+  async wikiReconcile(input: WikiReconcileInput, opts: { readonly record?: boolean } = {}): Promise<{ data: WikiReconcileResult; warnings: Issue[] }> {
     const result = await this.callWithWarnings<WikiReconcileResult>('wiki-reconcile', { ...input });
-    if (input.dry_run === true) return result;
+    if (input.dry_run === true || opts.record === false) return result;
 
     const retired = input.pages.filter(operation => operation.op === 'retire').length;
     this.recorder?.record({

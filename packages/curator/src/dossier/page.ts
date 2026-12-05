@@ -7,13 +7,14 @@ import type { DossierWebResult } from './web.js';
 
 /**
  * The dossier page as code writes it from the model's lines (#554). Each line becomes
- * `- text · since 2026-03-04 · [[Kickoff call]] <!-- memory:812 -->`: the day comes from the
- * newest memory it cites (a History line shows the bare day; a line citing only a meeting, the
- * meeting's day; a line citing only notes, the day the model read in one of them, when code finds
- * it there: `statedDay`) and the source from each cited memory's note ("from a chat" for a chat
- * memory) or each cited note. A line that cites nothing the build showed is dropped and counted.
+ * `- text · noted 2026-03-04 · [[Kickoff call]] <!-- memory:812 -->`: the day comes from the
+ * newest memory it cites, as the day a note recorded it (#773); a line citing only a meeting shows
+ * the meeting's day; a line citing only notes, `since` the day the model read in one of them, when
+ * code finds it there (`statedDay`; a History line shows that day bare). The source comes from
+ * each cited memory's note ("from a chat" for a chat memory) or each cited note. A line that cites nothing the build showed is dropped and counted.
  * A line in the web section (#745) cites its pages as links, with the newest page's published day:
- * `- text · published 2026-10-03 · [Northwind Traders](https://example.com/about)`.
+ * `- text · published 2026-10-03 · [Northwind Traders](https://example.com/about)`, or, when none
+ * of its pages gives one, the day the build read them: `read 2026-11-29` (#771).
  */
 
 export interface DossierPageInput {
@@ -40,8 +41,14 @@ export interface DossierPageInput {
   /** The web pages the build showed (#745), by ref, and the one section their lines go in. */
   readonly web?: ReadonlyMap<string, DossierWebResult>;
   readonly webSection?: string | null;
-  /** The notes the build knows (`titleKey`): a web line's link to any other title is written as text. */
+  /** The notes the build knows (`titleKey`): a line's link to any other title is written as text. */
   readonly noteTitles?: ReadonlySet<string>;
+  /**
+   * Further titles a vault section's lines may link (`titleKey`, #772): the link targets outside
+   * `noteTitles` that the vault has, by the Engine's lookup before the page is written, and any the
+   * lookup could not check. A web line links only `noteTitles`.
+   */
+  readonly vaultTitles?: ReadonlySet<string>;
 }
 
 /** Why code left a model's line out. */
@@ -75,6 +82,8 @@ export interface DossierPage {
   readonly undated: number;
   /** Kept lines in the web section (#745). */
   readonly webLines: number;
+  /** Links in kept lines written as plain text: no note has their title (#772). */
+  readonly unlinked: number;
 }
 
 /** A link to a note by its exact title. Titles are file names, so this resolves as Obsidian reads it. */
@@ -104,18 +113,68 @@ export function webLink(page: Pick<DossierWebResult, 'title' | 'url'>): string {
   return `[${text.replace(/(?<!\\)\$/g, '\\$')}](${href})`;
 }
 
-/**
- * A web line's links (#745), each kept only when it names a note the build knows (by title, or a
- * path's file name); any other is written as its display text, else its target. A name a web page
- * alone gives has no note, and a link to it made a missing note (the first eval on the production
- * home model linked a chief executive's name, 2026-11-29).
- */
-export function unlinkUnknown(text: string, known: ReadonlySet<string>): string {
-  return text.replace(/!?\[\[([^\]|#]*)(#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (whole, target: string, _anchor: string | undefined, display: string | undefined) => {
-    const name = target.replace(/^.*\//, '').replace(/\.md$/i, '');
+/** A wikilink or embed: its target, its `#…` anchor, its display text. */
+const WIKILINK = /!?\[\[([^\]|#]*)(#[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
+
+/** The note a link's target names: a path's file name, without `.md`. */
+function linkName(target: string): string {
+  return target.replace(/^.*\//, '').replace(/\.md$/i, '');
+}
+
+/** The titles a text's links name (a path's file name), once each by `titleKey`, in order. */
+export function linkNames(text: string): string[] {
+  const names = new Map<string, string>();
+  for (const match of text.matchAll(WIKILINK)) {
+    const name = linkName(match[1] ?? '').trim();
+    if (name !== '' && !names.has(titleKey(name))) names.set(titleKey(name), name);
+  }
+  return [...names.values()];
+}
+
+/** What a page may link: a title key it holds. Sets are, and so is a pair of them. */
+export interface KnownTitles { has(key: string): boolean }
+
+/** A text's links, each kept only when its title is known; the text and how many it wrote as text. */
+export function unlinkUnknownCounted(text: string, known: KnownTitles): { readonly text: string; readonly unlinked: number } {
+  let unlinked = 0;
+  const said = text.replace(WIKILINK, (whole, target: string, _anchor: string | undefined, display: string | undefined) => {
+    const name = linkName(target);
     if (name.trim() !== '' && known.has(titleKey(name))) return whole;
-    return (display ?? target).trim() || whole;
+    const plain = (display ?? target).trim();
+    if (plain === '') return whole;
+    unlinked++;
+    return plain;
   });
+  return { text: said, unlinked };
+}
+
+/**
+ * A line's links, each kept only when it names a note the page may link (by title, or a path's
+ * file name); any other is written as its display text, else its target. A name a web page alone
+ * gives has no note, and a link to it made a missing note (the first eval on the production home
+ * model linked a chief executive's name, 2026-11-29, #745); so did names a memory's text gave in
+ * a vault section (a first name alone, people and companies with no note: 7 such links on one
+ * production dossier, 2026-11-29, #772). Opening one in Obsidian creates an empty note.
+ */
+export function unlinkUnknown(text: string, known: KnownTitles): string {
+  return unlinkUnknownCounted(text, known).text;
+}
+
+/**
+ * The titles a vault section's lines link that the build doesn't know (#772), once each: what the
+ * Engine is asked about before the page is written. Web lines are left out: they link only what
+ * the build knows (#745).
+ */
+export function unknownLinkNames(lines: readonly DossierLineOutput[], known: ReadonlySet<string>, webSection: string | null): string[] {
+  const names = new Map<string, string>();
+  for (const line of lines) {
+    if (webSection !== null && line.section.trim().toLowerCase() === webSection.toLowerCase()) continue;
+    // As `cleanText` will write it: a link the model broke over spaces is looked up as shown.
+    for (const name of linkNames(line.text.replace(/\s+/g, ' '))) {
+      if (!known.has(titleKey(name)) && !names.has(titleKey(name))) names.set(titleKey(name), name);
+    }
+  }
+  return [...names.values()];
 }
 
 /** Where a memory came from, as its line shows it. */
@@ -133,7 +192,7 @@ function memoryTime(memory: Memory): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-interface RenderedLine { readonly section: string; readonly line: string; readonly sortDay: string | null }
+interface RenderedLine { readonly section: string; readonly line: string; readonly sortDay: string | null; readonly unlinked: number }
 
 /** Short and common words, which say nothing about which entry of a note a line came from. */
 const COMMON_WORDS = new Set(['about', 'after', 'again', 'also', 'been', 'before', 'being', 'both', 'does', 'from', 'have',
@@ -216,7 +275,8 @@ function statedDay(line: DossierLineOutput, text: string, notes: readonly Dossie
 }
 
 /** What rendering one line needs. */
-export type DossierLineInput = Pick<DossierPageInput, 'kind' | 'sections' | 'memories' | 'refs' | 'sourceTitles' | 'day' | 'today' | 'web' | 'webSection' | 'noteTitles'>;
+export type DossierLineInput = Pick<DossierPageInput, 'kind' | 'sections' | 'memories' | 'refs' | 'sourceTitles' | 'day' | 'today' | 'web' | 'webSection'
+  | 'noteTitles' | 'vaultTitles'>;
 type LineInput = DossierLineInput;
 
 function renderLine(line: DossierLineOutput, input: LineInput): RenderedLine | DossierDropReason {
@@ -240,10 +300,15 @@ function renderLine(line: DossierLineOutput, input: LineInput): RenderedLine | D
     const published = pages.map(page => page.published).filter((date): date is string => date !== null && date <= input.today).sort().at(-1) ?? null;
     const sources = [...new Set([...pages.map(webLink), ...memories.map(memory => memorySource(memory, input.sourceTitles)), ...notes.map(note => noteLink(note.title))])];
     const markers = [...new Set(memories.map(memory => memory.id))].sort((a, b) => a - b).map(id => `<!-- memory:${id} -->`);
-    const said = input.noteTitles ? unlinkUnknown(text, input.noteTitles) : text;
-    const parts = [said, ...(published ? [`published ${published}`] : []), sources.join(', ')];
-    return { section, line: `- ${parts.join(' · ')}${markers.length > 0 ? ` ${markers.join(' ')}` : ''}`, sortDay: published };
+    const { text: said, unlinked } = input.noteTitles ? unlinkUnknownCounted(text, input.noteTitles) : { text, unlinked: 0 };
+    // A page that gives no day may be out of date (#771): the line says when the build read it, so
+    // a role or a number reads as of then. The pages are fetched in the build, so that is its day.
+    const when = published ? `published ${published}` : `read ${input.today}`;
+    const parts = [said, when, sources.join(', ')];
+    return { section, line: `- ${parts.join(' · ')}${markers.length > 0 ? ` ${markers.join(' ')}` : ''}`, sortDay: published ?? input.today, unlinked };
   }
+  // A vault section's links (#772): the build's notes, and the further titles the vault has.
+  const { text: said, unlinked } = input.noteTitles ? unlinkUnknownCounted(text, vaultKnown(input.noteTitles, input.vaultTitles)) : { text, unlinked: 0 };
   if (past.length > 0 && past.length === memories.length) {
     const last = past.reduce((a, b) => (pastFactEnd(b) ?? '') > (pastFactEnd(a) ?? '') ? b : a);
     const end = pastFactEnd(last);
@@ -255,20 +320,28 @@ function renderLine(line: DossierLineOutput, input: LineInput): RenderedLine | D
     const when = from && to && from < to ? `${from} to ${to}` : to ? `until ${to}` : from;
     const sources = [...new Set([...memories.map(memory => memorySource(memory, input.sourceTitles)), ...notes.map(note => noteLink(note.title))])];
     const markers = [...new Set(memories.map(memory => memory.id))].sort((a, b) => a - b).map(id => `<!-- memory:${id} -->`);
-    const parts = [text, ...(when ? [when] : []), ...(sources.length > 0 ? [sources.join(', ')] : [])];
-    return { section, line: `- ${parts.join(' · ')} ${markers.join(' ')}`, sortDay: to ?? from };
+    const parts = [said, ...(when ? [when] : []), ...(sources.length > 0 ? [sources.join(', ')] : [])];
+    return { section, line: `- ${parts.join(' · ')} ${markers.join(' ')}`, sortDay: to ?? from, unlinked };
   }
   const newest = memories.length > 0 ? memories.reduce((a, b) => memoryTime(b) > memoryTime(a) ? b : a) : null;
   const memoryDayText = newest ? input.day(newest.valid_at ?? newest.created_at) : null;
   const meetingDay = notes.map(note => note.date).filter((date): date is string => date !== null).sort().at(-1) ?? null;
   const noteDay = memoryDayText === null && meetingDay === null ? statedDay(line, text, notes, input) : null;
-  const trueSince = memoryDayText ?? noteDay;
-  const sortDay = trueSince ?? meetingDay;
-  const when = trueSince !== null ? (section === 'History' ? trueSince : `since ${trueSince}`) : meetingDay;
+  const sortDay = memoryDayText ?? noteDay ?? meetingDay;
+  // A memory's day is when a note recorded it (#706), not when the fact began, so it says "noted"
+  // in every section (#773, until memories carry the time a fact states). A day a cited note gives
+  // for the fact is that fact's own: "since", bare in History, as is a meeting's.
+  const when = memoryDayText !== null ? `noted ${memoryDayText}`
+    : noteDay !== null ? (section === 'History' ? noteDay : `since ${noteDay}`) : meetingDay;
   const sources = [...new Set([...memories.map(memory => memorySource(memory, input.sourceTitles)), ...notes.map(note => noteLink(note.title))])];
   const markers = [...new Set(memories.map(memory => memory.id))].sort((a, b) => a - b).map(id => `<!-- memory:${id} -->`);
-  const parts = [text, ...(when ? [when] : []), ...(sources.length > 0 ? [sources.join(', ')] : [])];
-  return { section, line: `- ${parts.join(' · ')}${markers.length > 0 ? ` ${markers.join(' ')}` : ''}`, sortDay };
+  const parts = [said, ...(when ? [when] : []), ...(sources.length > 0 ? [sources.join(', ')] : [])];
+  return { section, line: `- ${parts.join(' · ')}${markers.length > 0 ? ` ${markers.join(' ')}` : ''}`, sortDay, unlinked };
+}
+
+/** The build's titles and the vault's further ones (#772), as one. */
+function vaultKnown(build: ReadonlySet<string>, vault: ReadonlySet<string> | undefined): KnownTitles {
+  return vault === undefined || vault.size === 0 ? build : { has: key => build.has(key) || vault.has(key) };
 }
 
 /** The "Last contact" line for a meeting: code's, so the rule check reads it with the model's lines. */
@@ -328,5 +401,5 @@ export function renderDossierPage(input: DossierPageInput): DossierPage {
   }
   const webLines = input.webSection == null ? 0 : rendered.filter(line => line.section.toLowerCase() === input.webSection!.toLowerCase()).length;
   return { content: withRulesSection(blocks.join('\n\n'), input.rules), kept: rendered.length, dropped, droppedWhy, droppedExamples,
-    undated: rendered.filter(line => line.sortDay === null).length, webLines };
+    undated: rendered.filter(line => line.sortDay === null).length, webLines, unlinked: rendered.reduce((sum, line) => sum + line.unlinked, 0) };
 }

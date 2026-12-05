@@ -623,8 +623,11 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
     ...groups.corrections,
     ...groups.pages,
   ];
+  // The page's own row is never a changed source (#787): a build reads its own earlier text as
+  // context, and what changed the page since (a refreshed live section, an edit) is nothing a
+  // rebuild would take from itself. An edit to its own sections shows as "Edited after this build".
   const attention = traceable.filter(
-    (row) => row.status === 'changed' || row.status === 'missing',
+    (row) => !row.isTarget && (row.status === 'changed' || row.status === 'missing'),
   );
   const unknown = traceable.filter((row) => row.status === 'unknown');
   const previous = state.previous.data;

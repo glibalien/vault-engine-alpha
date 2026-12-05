@@ -93,11 +93,11 @@ Rules:
 7. The page's task list is added by the vault. Mention a task${openItems ? ` in ${openItems}` : ''} only to say why it matters.
 8. Code adds when you last met them. Don't write a line about the last meeting for that.
 9. Never invent specifics (names, dates, amounts, documents) that no memory or note states.
-10. Link only people, companies and notes named in the evidence, by their exact titles, as [[Title]].
+10. Link only notes the evidence names by their title (the people and companies listed, the notes cited), as [[Title]]. Write any other name as plain text, a first name alone included.
 11. Escape literal dollar signs as \\$ so amounts are not rendered as math.
 12. Leave a section with nothing to say empty. Never write placeholder text.
 ${pastRule}${web === null ? '' : `
-14. The WEB RESULTS ("[w<number>]") are public pages a web search found, not the vault. Use only a page that is clearly about ${web.who}; a page about anyone or anything else with the same name is no evidence. Write what the pages add only in ${web.section}, one fact per line, citing the pages in web_ids. A name only a web page gives has no note: write it as plain text, never as a [[link]]. Never cite a web page in another section, and never write a line in ${web.section} without one. The vault is right where the two disagree: leave out a web fact that a memory or note contradicts, and don't repeat in ${web.section} what the vault already says.`}`;
+14. The WEB RESULTS ("[w<number>]") are public pages a web search found, not the vault. Use only a page that is clearly about ${web.who}; a page about anyone or anything else with the same name is no evidence. Write what the pages add only in ${web.section}, one fact per line, citing the pages in web_ids. A name only a web page gives has no note: write it as plain text, never as a [[link]]. Never cite a web page in another section, and never write a line in ${web.section} without one. The vault is right where the two disagree: write the vault's fact in its own section as you would without the page, leave out the page's version, and don't repeat in ${web.section} what the vault already says. Where pages disagree with each other (two headcounts, two prices), write that fact once: one line giving each value ("about 200 employees by one page, 450 by another"), citing every page it rests on. Code adds each web line's day: the newest page's published day, else the day the pages were read. A page that gives no day may be out of date, so write a role, a number or a status from it as what the page says, not as true now ("listed as chief executive", not "is the chief executive").`}`;
 }
 
 export const DOSSIER_TOOL = {

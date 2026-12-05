@@ -685,6 +685,10 @@ export interface CurateResult {
   costUsd?: number | null;
   /** A forced dry run only: nothing has changed since the last build, so only force would run it. */
   evidenceUnchanged?: boolean;
+  /** The build failed because a note or memory it read was saved again while it ran: the Engine
+   *  refused a page's or the home's capture, or the write, as PROVENANCE_OBSERVATION_CHANGED.
+   *  `curateProject` then builds once more from the notes as they are. */
+  notesChangedMidBuild?: true;
   /** The wiki output policy this run used, so the failure hold can tell when it changed. */
   outputPolicyHash?: string;
   // Themed-page create/update/retire outcomes (step 5).

@@ -15,6 +15,9 @@ export class PageCapture {
   private readonly context: PageCaptureContext;
   private receipt: PreparedReceipt | null = null;
   private previewed = false;
+  /** Why the Engine refused this page's capture, kept because the model client reports only that
+   *  the capture failed: a note the page read changed since the build read it, for one. */
+  failureReason: string | null = null;
   get generatedAt(): Date { return new Date(this.context.generatedAt); }
 
   constructor(readonly engine: Pick<Engine, 'prepareProvenance' | 'stageProvenanceResult' | 'transitionProvenance' | 'inspectProvenance'>,
@@ -39,7 +42,10 @@ export class PageCapture {
       this.receipt = result;
       await this.checkpoints.beforeDispatch?.(result);
       await this.engine.transitionProvenance({ derivation_id: result.derivation_id, action: 'mark-sent', expected_state: 'prepared' });
-    } catch (error) { throw new Error(closedCaptureReason(error)); }
+    } catch (error) {
+      this.failureReason = closedCaptureReason(error);
+      throw new Error(this.failureReason);
+    }
   };
 
   /** Restore only after recovery has checked the retained Engine attempt. */

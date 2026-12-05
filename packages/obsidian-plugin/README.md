@@ -193,7 +193,9 @@ From the top:
   the project or topic note the wiki is about, or not part of a wiki.
 - **The status board.** One row for this page and one for its wiki, each with its state and its
   own **Rebuild…**. The page is *Up to date*, has *N sources changed*, was *Edited after this
-  build*, or is an older build you're viewing. The wiki is *Up to date*, *Behind* (its notes
+  build*, or is an older build you're viewing. A wiki page reads its own earlier text when it is
+  built; that row is listed with its sources but never counted as a changed source, and a wiki's
+  pause, resume or behind status is no change to a page that read it (#787). The wiki is *Up to date*, *Behind* (its notes
   changed since its last build), *Paused*, *Building now*, *Queued*, *Not built yet* or *Last build
   failed*. The row that needs you gets the accent button; the coins icon marks a paid action.
 - **Wiki.** A **Scheduled builds** toggle (pausing is free and takes effect at once: scheduled
@@ -394,7 +396,7 @@ stable Engine node ID: is any current wiki page still built from an earlier vers
 recorded uses whose source has since changed, been deleted, or can't be checked, so
 an empty result reads **No wiki page is behind on this note** (with the number of
 recorded uses checked), or **No recorded build has used this note** when there are
-none. Each page row says when it was built and whether the curator read or only
+none. A wiki page is never listed as behind on itself (#787). Each page row says when it was built and whether the curator read or only
 listed the note; the exact receipt, comparison, role and coverage stay in
 **Technical details**.
 

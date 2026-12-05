@@ -1,6 +1,7 @@
 import { createCallDiagnostics, validTokenCount, type CallDiagnosticsCollector } from './diagnostics.js';
 import { countSdkAttempts, type SdkAttemptTally } from './sdk-attempts.js';
 import { keepCutOffSample } from './cut-off-sample.js';
+import { defaultReasoningBudget } from './reasoning-budget.js';
 import type OpenAI from 'openai';
 import { openAiCompatUsage, reportsCacheWrites, type OpenAiCompatProvider } from '@vault/llm';
 import { PROVIDERS } from '@vault/settings-registry';
@@ -113,7 +114,9 @@ export interface OpenAiCompatOptions {
   reasoningEffort?: string;
   /** Sent as `reasoning: { max_tokens }` when set: the most tokens the model may spend
    *  reasoning, inside `maxTokens`. OpenRouter only, and never with `reasoningEffort`,
-   *  because OpenRouter takes one or the other. Anything else is refused, not dropped. */
+   *  because OpenRouter takes one or the other. Anything else is refused, not dropped. When
+   *  unset, a model known to stop at a budget gets `defaultReasoningBudget`'s for each request,
+   *  in place of the effort. */
   reasoningBudget?: number;
   /** Gate for two Fireworks-specific request extensions: the sticky `user`
    *  replica-affinity hint and `context_length_exceeded_behavior: 'error'`.
@@ -179,13 +182,18 @@ export function buildOpenAiCompatParams(
     // @ts-expect-error -- Fireworks extension outside openai-node's types
     params.context_length_exceeded_behavior = 'error';
   }
-  if (opts.reasoningEffort !== undefined) {
+  // A call that sets no budget gets the default where it is known to stop the reasoning; it
+  // replaces the effort, as a set budget does (OpenRouter takes one or the other).
+  const defaultBudget = opts.reasoningBudget === undefined
+    ? defaultReasoningBudget(providerOf(opts), req.model, req.maxTokens, opts.reasoningEffort) : undefined;
+  if (opts.reasoningEffort !== undefined && defaultBudget === undefined) {
     // Fireworks accepts extended values ("none") outside the SDK's union.
     (params as unknown as Record<string, unknown>).reasoning_effort = opts.reasoningEffort;
   }
-  if (opts.reasoningBudget !== undefined) {
+  const budget = opts.reasoningBudget ?? defaultBudget;
+  if (budget !== undefined) {
     // OpenRouter's unified reasoning control; it maps max_tokens onto the model's own budget.
-    (params as unknown as Record<string, unknown>).reasoning = { max_tokens: opts.reasoningBudget };
+    (params as unknown as Record<string, unknown>).reasoning = { max_tokens: budget };
   }
   return params;
 }
@@ -272,6 +280,7 @@ export class OpenAiCompatLlmClient implements LlmClient {
       throw error;
     }
     params = await capturePreparedRequest(params, req, providerOf(this.opts), adapterVersion(req));
+    diagnostics.requestBudget((params as unknown as { reasoning?: { max_tokens?: unknown } }).reasoning?.max_tokens);
     let usage = ZERO_USAGE;
     let usageKnown = false;
     let lastSample = '';

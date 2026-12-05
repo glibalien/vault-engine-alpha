@@ -14,7 +14,7 @@
     "lint:deps": "node scripts/check-dependency-boundaries.mjs && depcruise --config .dependency-cruiser.cjs packages",
     "lint:lockfile": "node scripts/check-lockfile-platforms.mjs",
     "lint:repo-safety": "node scripts/check-repository-safety.mjs",
-    "test:repo-safety": "node --test scripts/check-repository-safety.test.mjs scripts/private-terms.test.mjs",
+    "test:repo-safety": "node --test scripts/check-repository-safety.test.mjs scripts/private-terms.test.mjs scripts/export-tree.test.mjs",
     "typecheck:summary-wire": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext scripts/typecheck-summary-wire.ts",
     "typecheck:rollup-wire": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext scripts/typecheck-rollup-wire.ts",
     "typecheck:traversal-wire": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext scripts/typecheck-traversal-wire.ts",

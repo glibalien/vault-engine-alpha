@@ -5,14 +5,22 @@
 //
 //   node scripts/build-private-terms.mjs <vault-dir> [--out <dir>] [--type-key types]
 //                                        [--person-types person] [--company-types company]
+//                                        [--project-types project] [--settings-dir Settings]
 //
-// It reads each Markdown file's name and three frontmatter keys, nothing else: `aliases`,
-// `alias`, and the key that holds a note's kinds. That key is `--type-key`, else the
-// Engine's `VAULT_TYPE_KEY`, else `types`. It prints counts only. Folders whose names start
-// with a dot are skipped.
+// It reads each Markdown file's name and four frontmatter keys, nothing else: `aliases`,
+// `alias`, `vault_engine_projection`, and the key that holds a note's kinds. That key is
+// `--type-key`, else the Engine's `VAULT_TYPE_KEY`, else `types`. It prints counts only.
+// Folders whose names start with a dot are skipped.
+//
+// Two kinds of name are left out, because they are the product's vocabulary rather than the
+// vault's: the suite's own notes (the settings folder, and notes the Engine marks as its own),
+// and a one-word title or alias of a note that is not a person, company or project ("Tasks",
+// "Overview"). The kind options take the vault map's names for those kinds; an empty
+// `--settings-dir` leaves the settings folder in. Wiki pages stay: their titles come from the
+// vault's content.
 
 import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTerms, privateTermsDir } from './private-terms.mjs';
 
@@ -118,23 +126,37 @@ function* markdownFiles(dir) {
 }
 
 /**
- * Reads `{ title, aliases, types }` for every note under a vault folder. `typeKey` is the
- * frontmatter key that holds a note's kinds; other names are read from `aliases` and
- * `alias`, as the Engine reads them.
+ * Reads `{ path, suite, title, aliases, types }` for every note under a vault folder.
+ * `typeKey` is the frontmatter key that holds a note's kinds; other names are read from
+ * `aliases` and `alias`, as the Engine reads them.
+ *
+ * `suite` marks the notes the suite keeps about itself: a note in the settings folder
+ * (`settingsDir`, '' for none) and a note the Engine marks as its own (a
+ * `vault_engine_projection` field: the memory note, the Curator Journal). Their names are the
+ * product's vocabulary ("Wiki", "Models", each model's name). Wiki pages are not marked,
+ * although the Engine's `userNotesWhere` also sets them apart: a sub-page or topic page is
+ * titled from the vault's content, and leaving them out took one generic phrase from the
+ * findings on a real vault (2026-11).
  */
-export function readVaultNotes(vaultDir, { typeKey = 'types' } = {}) {
+export function readVaultNotes(vaultDir, { typeKey = 'types', settingsDir = 'Settings' } = {}) {
   const notes = [];
-  for (const path of markdownFiles(vaultDir)) {
+  for (const file of markdownFiles(vaultDir)) {
     let head = '';
     try {
-      head = readFileSync(path, 'utf8').slice(0, 16_384);
+      head = readFileSync(file, 'utf8').slice(0, 16_384);
     } catch {
       continue;
     }
+    const path = relative(vaultDir, file).split(sep).join('/');
+    const types = frontmatterList(head, typeKey).map(typeName).filter(Boolean);
+    const suite = (settingsDir !== '' && path.startsWith(`${settingsDir}/`))
+      || frontmatterList(head, 'vault_engine_projection').length > 0;
     notes.push({
-      title: basename(path).replace(/\.md$/i, ''),
+      path,
+      suite,
+      title: basename(file).replace(/\.md$/i, ''),
       aliases: [...frontmatterList(head, 'aliases'), ...frontmatterList(head, 'alias')],
-      types: frontmatterList(head, typeKey).map(typeName).filter(Boolean),
+      types,
     });
   }
   return notes;
@@ -148,24 +170,32 @@ function main(argv) {
   };
   const out = option('--out') ?? privateTermsDir();
   const typeKey = option('--type-key') ?? (process.env.VAULT_TYPE_KEY || 'types');
-  const personTypes = option('--person-types')?.split(',');
-  const companyTypes = option('--company-types')?.split(',');
+  const list = (name, fallback) => {
+    const value = option(name);
+    return value === null ? fallback : value.split(',').map((item) => item.trim()).filter(Boolean);
+  };
+  const personTypes = list('--person-types', ['person']);
+  const companyTypes = list('--company-types', ['company']);
+  const projectTypes = list('--project-types', ['project']);
+  const settingsDir = option('--settings-dir') ?? 'Settings';
   const vaultDir = args[0];
   if (!vaultDir || args.length !== 1) {
-    console.error('usage: node scripts/build-private-terms.mjs <vault-dir> [--out <dir>] [--type-key key] [--person-types a,b] [--company-types a,b]');
+    console.error(
+      'usage: node scripts/build-private-terms.mjs <vault-dir> [--out <dir>] [--type-key key] [--person-types a,b] '
+        + '[--company-types a,b] [--project-types a,b] [--settings-dir dir]',
+    );
     return 2;
   }
-  const notes = readVaultNotes(resolve(vaultDir), { typeKey });
-  const terms = buildTerms(notes, {
-    ...(personTypes ? { personTypes } : {}),
-    ...(companyTypes ? { companyTypes } : {}),
-  });
+  const read = readVaultNotes(resolve(vaultDir), { typeKey, settingsDir: settingsDir.replace(/\/+$/, '') });
+  const notes = read.filter((note) => !note.suite);
+  const terms = buildTerms(notes, { personTypes, companyTypes, oneWordTypes: [...personTypes, ...companyTypes, ...projectTypes] });
   mkdirSync(out, { recursive: true, mode: 0o700 });
   const target = join(out, 'vault-terms.json');
   writeFileSync(target, JSON.stringify({ builtAt: new Date().toISOString(), noteCount: notes.length, ...terms }), { mode: 0o600 });
   chmodSync(target, 0o600);
   console.log(
-    `${notes.length} notes: ${terms.titles.length} titles and aliases, ${terms.partials.length} three-word runs, ${terms.nameWords.length} name words (kinds read from "${typeKey}")`,
+    `${notes.length} notes (${read.length - notes.length} of the suite's own left out): ${terms.titles.length} titles and aliases, `
+      + `${terms.partials.length} three-word runs, ${terms.nameWords.length} name words (kinds read from "${typeKey}")`,
   );
   console.log(`wrote ${target}`);
   return 0;

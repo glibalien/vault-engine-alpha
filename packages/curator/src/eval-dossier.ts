@@ -48,7 +48,8 @@ export function selectDossierCases(ids: readonly string[]): DossierGoldenCase[] 
 
 function report(result: DossierGoldenResult): void {
   log(`${result.passed ? 'PASS' : 'FAIL'}  ${result.id}  ${result.kept} lines, ${result.undated} undated`
-    + `${result.ruleDropped > 0 ? `, ${result.ruleDropped} left out by the rule check` : ''}; ${result.calls} call(s)`
+    + `${result.ruleDropped > 0 ? `, ${result.ruleDropped} left out by the rule check` : ''}`
+    + `${result.unlinked > 0 ? `, ${result.unlinked} ${result.unlinked === 1 ? 'link' : 'links'} to no note written as text` : ''}; ${result.calls} call(s)`
     + `${result.costUsd === null ? '' : `  $${result.costUsd.toFixed(4)}`}`);
   if (result.error) log(`  error: ${result.error}`);
   for (const check of result.checks) if (!check.passed) log(`  failed: ${check.why}`);

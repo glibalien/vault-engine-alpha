@@ -1400,7 +1400,10 @@ external drift rejects the complete batch. Legacy home-only publication keeps it
 existing source-drift semantics. Engine records its own final observations for
 sources deliberately changed by publication, including merged source pages.
 `expected_self_transition` means an expected change during publication and is
-excluded from direct-impact candidates. A later external change is still reported.
+excluded from direct-impact candidates. A later external change is still reported,
+except a wiki home's status writes (paused, resumed, the behind stamp; #787): a node that
+only those have moved on since the version observed, or since the publication's own
+write, compares as `unchanged` or `expected_self_transition`.
 Replay retains the complete original receipt set and mappings once under the home
 anchor, capped at 64 KiB. Partial capture purge/expiry invalidates batch replay;
 it cannot reapply writes or reconstruct erased payloads.

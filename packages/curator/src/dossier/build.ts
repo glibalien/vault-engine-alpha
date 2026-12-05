@@ -8,6 +8,7 @@ import type { CoreDeps } from '../core.js';
 import { localDate, stampLog } from '../date-line.js';
 import { curateResultToRunRow, recordRun } from '../db/runs.js';
 import { EngineError, type WikiReconcileInput } from '../engine.js';
+import { recordDossierReadFallback } from '../fallbacks.js';
 import { StructuredCallFailure, type LlmClient, type PreparedCapture, type StructuredCallRequest } from '../llm/types.js';
 import { modelFailureDetail, modelFailureLog, type DossierCall, type DossierCallInfo } from './failure.js';
 import { ownerName } from '../memory-extract.js';
@@ -22,7 +23,7 @@ import type { CurateResult, TokenUsage } from '../types.js';
 import { bindWikiStageClient, resolveConfiguredWikiStage, type ResolvedWikiStagePolicy } from '../wiki-output-policy.js';
 import { memoryDay } from '../wiki-memories.js';
 import {
-  DossierError, assembleDossierEvidence, memoryCountPhrase, readDossierEvidence, resolveDossierSubject, sourcesPhrase,
+  DossierError, assembleDossierEvidence, memoryCountPhrase, readDossierEvidence, resolveDossierSubject, sourcesPhrase, titleKey,
   type DossierEvidence, type DossierSubject, type DossierTarget,
 } from './evidence.js';
 import {
@@ -32,12 +33,13 @@ import {
 import { isDossierPlaceholder, recordDossierBuild } from '../db/dossiers.js';
 import { wikiRootFor } from '../db/wiki-roots.js';
 import { buildStatusTracker } from '../wiki-status.js';
+import { journalDossierRuns } from './journal.js';
 import { markPlaceholderFailed, writeDossierPlaceholder } from './placeholder.js';
 import { finishDossierBuild, leftDossierBuilds, markDossierCalling, markDossierPublishing, queueDossierBuild, type DossierBuildRow } from '../db/dossier-builds.js';
 import { processAlive } from '../on-demand/run.js';
 import { fieldValue } from '../evidence.js';
 import { DOSSIER_FIELD, rebuildOf, scheduledRebuildWanted, type DossierRebuild } from './freshness.js';
-import { droppedPhrase, renderDossierPage } from './page.js';
+import { droppedPhrase, renderDossierPage, unknownLinkNames } from './page.js';
 import { dossierSectionsFor, type DossierSections } from './sections.js';
 import { applyDossierRuleCheck, buildDossierRuleCheckRequest } from './rules.js';
 
@@ -81,6 +83,38 @@ const BYTES_PER_TOKEN = 4;
 
 /** The in-flight key for a note's dossier, beside the page title's, which curator-status reads. */
 export const dossierBuildKey = (nodeId: string): string => `dossier:${nodeId}`;
+
+/** At most this many of a page's link targets are looked up in the vault (#772); any further one is written as text. */
+export const DOSSIER_LINK_LOOKUPS = 40;
+
+/**
+ * The link targets a vault section's lines name beyond the build's own notes that the vault has
+ * (#772), by `titleKey`: one Engine count of notes with that title each (`title_eq`, letter case
+ * aside, as Obsidian and the Engine resolve a `[[Title]]`; an alias is not a title, and a link to
+ * one makes a note of that name too). A client named in a memory, whose note the build never read,
+ * keeps its link. When the Engine can't answer, every target not yet checked keeps its link, as
+ * before #772: the page's write needs the Engine too.
+ */
+export async function vaultLinkTitles(engine: Pick<CoreDeps['engine'], 'countTitled'>, names: readonly string[], page: string): Promise<Set<string>> {
+  const found = new Set<string>();
+  const checked = names.slice(0, DOSSIER_LINK_LOOKUPS);
+  for (const [index, name] of checked.entries()) {
+    try {
+      if (await engine.countTitled(name) > 0) found.add(titleKey(name));
+    } catch (error) {
+      console.warn(`[curator] dossier "${page}": could not look up ${checked.length - index} link ${checked.length - index === 1 ? 'target' : 'targets'}, kept as links: ${message(error)}`);
+      recordDossierReadFallback('dossier-links', `"${page}"`, 'links kept as written', error);
+      for (const rest of checked.slice(index)) found.add(titleKey(rest));
+      break;
+    }
+  }
+  return found;
+}
+
+/** "; 2 links to notes the vault doesn't have written as text" (#772), or nothing. */
+export function unlinkedPhrase(unlinked: number): string {
+  return unlinked > 0 ? `; ${unlinked} ${unlinked === 1 ? 'link' : 'links'} to notes the vault doesn't have written as text` : '';
+}
 
 interface PreparedDossier {
   readonly subject: DossierSubject;
@@ -342,6 +376,7 @@ export async function recentSearchUsd(deps: Pick<CoreDeps, 'engine'>, now = new 
     return { usd: roundUsd(usd / searches), searches };
   } catch (error) {
     console.warn(`[curator] dossier: recent web searches unreadable: ${message(error)}`);
+    recordDossierReadFallback('dossier-search-cost', 'recent web searches', 'the default estimate', error);
     return null;
   }
 }
@@ -464,6 +499,8 @@ export type DossierOutcome = {
   readonly rule_dropped?: number;
   /** Lines from web pages (#745), when the build searched. */
   readonly web_lines?: number;
+  /** Links to notes the vault doesn't have, written as plain text (#772). */
+  readonly unlinked?: number;
   readonly cost_usd?: number | null;
 };
 
@@ -570,9 +607,13 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
     usage = result.usage;
     const lines = parseDossierLines(result.output);
     if (lines === null) throw new DossierError('MODEL_OUTPUT_INVALID', 'The model returned no lines; nothing was written.');
+    const webSection = p.webPrompt?.section ?? null;
+    // A vault section may link a note the build never read, when the vault has it (#772); the rule
+    // check reads the lines with their links as the page will write them.
+    const vaultTitles = await vaultLinkTitles(deps.engine, unknownLinkNames(lines, p.gathered.noteTitles, webSection), title);
     const lineInput = { kind: p.subject.kind, sections: p.shape.sections.map(section => section.name), memories: p.gathered.memoryById, refs: p.gathered.refs,
       sourceTitles: p.gathered.sourceTitles, day: memoryDay(deps.config.curatorTz), today: localDate(generatedAt, deps.config.curatorTz),
-      web: p.gathered.webRefs, webSection: p.webPrompt?.section ?? null, noteTitles: p.gathered.noteTitles };
+      web: p.gathered.webRefs, webSection, noteTitles: p.gathered.noteTitles, vaultTitles };
     // The rule check (#721): the model lines behind breaking lines are left out, and a breaking
     // "Last contact" withheld (`applyDossierRuleCheck`, shared with eval:dossier).
     const rules = p.gathered.memories.rules;
@@ -608,6 +649,7 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
     const ruleNote = `${ruleDropped > 0 ? `; ${ruleDropped} left out for breaking a rule on what to say` : ''}`
       + `${contactWithheld ? '; the last contact left out for breaking a rule on what to say' : ''}`
       + `${rulesUnchecked ? '; rules not checked (the check gave no ruling)' : ''}`
+      + unlinkedPhrase(page.unlinked)
       + webPhrase(p.webPlan, p.gathered.web, page.webLines);
     const log = stampLog(`Dossier built from ${sources}: ${page.kept} lines`
       + `${page.dropped > 0 ? `; ${page.dropped} left out (${droppedPhrase(page.droppedWhy)})` : ''}${ruleNote}.`, generatedAt, deps.config.curatorTz);
@@ -626,10 +668,13 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
     // From here the page may be written even if this process is stopped (#722, Codex on #732).
     publishStartedAt = new Date().toISOString();
     if (deps.db) markDossierPublishing(deps.db, runRef, publishStartedAt);
-    const { data } = await deps.engine.wikiReconcile({ ...publication, dry_run: false });
+    const { data } = await deps.engine.wikiReconcile({ ...publication, dry_run: false }, { record: false });
+    title = data.home.title;
+    // The publish's own action (#776): what was written, by name, as a wiki's home gets its line.
+    deps.recorder?.record({ action: 'dossier-written', nodeId: data.home.node_id ?? undefined, target: title,
+      detail: `wrote "${title}" (${page.kept} ${page.kept === 1 ? 'line' : 'lines'})` });
     const receipt: OutputReceipt | undefined = data.provenance_receipt;
     if (!receipt) throw new Error('The Engine wrote the page but returned no capture receipt.');
-    title = data.home.title;
     // The record the behind check and the nightly rebuilds read (#714). Best effort: the page stands.
     if (deps.db) {
       try {
@@ -646,7 +691,7 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
       evidenceHash, wikiCuratedAt: generatedAt.toISOString(), runRef }, ts, Date.now() - startedMs);
     const search = p.gathered.web;
     deps.recorder?.summary('entity-dossier', detail, { page: title, lines: page.kept, dropped: page.dropped, undated: page.undated,
-      rule_dropped: ruleDropped, contact_withheld: contactWithheld, rules_checked: checked.ruled === true,
+      unlinked: page.unlinked, rule_dropped: ruleDropped, contact_withheld: contactWithheld, rules_checked: checked.ruled === true,
       memories: p.gathered.memories.rules.length + p.gathered.memories.facts.length, memories_left_out: p.gathered.memories.omitted,
       ...(p.webPlan.wanted ? { web: { searched: search !== null, found: search?.found ?? 0, kept: search?.results.length ?? 0,
         left_out: search?.leftOut ?? 0, trimmed: search?.trimmed ?? 0, lines: page.webLines, ...(search?.failed ? { failed: search.failed } : {}),
@@ -655,7 +700,8 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
       output_revision_id: receipt.output_revision_id }, false);
     await status?.finish({ outcome: 'written' });
     return { outcome: 'written', page_title: title, detail, node_id: receipt.output_node_id, output_revision_id: receipt.output_revision_id,
-      lines: page.kept, dropped: page.dropped, rule_dropped: ruleDropped, ...(p.webPlan.wanted ? { web_lines: page.webLines } : {}), cost_usd: costUsd() };
+      lines: page.kept, dropped: page.dropped, rule_dropped: ruleDropped, unlinked: page.unlinked, ...(p.webPlan.wanted ? { web_lines: page.webLines } : {}),
+      cost_usd: costUsd() };
   } catch (error) {
     // Release what the capture reserved; an Engine that can't answer leaves it to the lease.
     await capture?.fail();
@@ -745,23 +791,39 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
     fields[DOSSIER_FIELD] = opts.rebuild === 'on-change' ? 'on-change' : null;
   }
   if (opts.web !== undefined && asksForWeb(subject.node.fields?.[DOSSIER_WEB_FIELD]) !== opts.web) fields[DOSSIER_WEB_FIELD] = opts.web ? true : null;
-  if (Object.keys(fields).length > 0) await deps.engine.updateNodeFields(subject.id, fields, subject.title);
   const title = prepared.page.title;
-  // Recorded before it is queued (#722): a restart before its call starts it again.
   const runRef = randomUUID();
+  // The field changes are the build's (#776): recorded under its run, so its entry shows them, never
+  // under whatever build happens to hold the shared context.
+  if (Object.keys(fields).length > 0) {
+    const write = () => deps.engine.updateNodeFields(subject.id, fields, subject.title);
+    await (deps.recorder ? deps.recorder.withContext({ runRef, trigger: 'on-demand', fn: 'entity-dossier', project: title }, write) : write());
+  }
+  // A build asked for on demand writes its own journal entry when it ends, written or not, as an
+  // on-demand wiki build does (#776). A scheduled rebuild is the sweep's, in its entry under "Dossiers".
+  const ownEntry = opts.stillWanted === undefined;
+  // Recorded before it is queued (#722): a restart before its call starts it again.
   if (deps.db) queueDossierBuild(deps.db, { runRef, nodeId: subject.id, pageTitle: title, scheduled: opts.stillWanted !== undefined });
   // A first build gets its page when its turn in the lane comes (#762): a nightly rebuild has one already.
   const firstBuild = deps.db !== undefined && opts.stillWanted === undefined
     && (prepared.page.created || isDossierPlaceholder(deps.db, subject.id));
   // Labelled by the page title, as wiki builds are by theirs: curator-status's queue.current then names
   // the build its caller follows, so a panel can tell its own build running from one queued behind (#715).
-  const work = () => deps.queue.enqueue(title, async (): Promise<DossierOutcome> => {
+  const build = () => deps.queue.enqueue(title, async (): Promise<DossierOutcome> => {
     if (opts.stillWanted && !(await opts.stillWanted())) {
       if (deps.db) finishDossierBuild(deps.db, runRef);
       return { outcome: 'current', page_title: title, detail: `"${title}" was current by the time its turn came, so it was not rebuilt.` };
     }
     return runDossier(deps, { node_id: subject.id }, title, runRef, { placeholder: firstBuild });
   });
+  // The entry is written once the build has left the lane, so it holds no other build up.
+  const work = async (): Promise<DossierOutcome> => {
+    try {
+      return await build();
+    } finally {
+      if (ownEntry) await journalDossierRuns(deps, [runRef], `on-demand: ${title}`);
+    }
+  };
   if (!deps.builds) {
     const outcome = await work();
     return { dry_run: false, status: outcome.outcome, subject: subjectOf(subject), ...outcome };
@@ -821,7 +883,9 @@ export async function recoverDossierBuilds(deps: CoreDeps, log: (line: string) =
   const db = deps.db;
   let restarted = 0;
   let reported = 0;
+  const reportedRuns: DossierBuildRow[] = [];
   const report = (row: DossierBuildRow, outcome: 'error' | 'written', detail: string, stats: Record<string, unknown>): void => {
+    reportedRuns.push(row);
     recordDossierRun(deps, { project: row.pageTitle, outcome, dryRun: false, detail, runRef: row.runRef }, new Date().toISOString(), 0);
     deps.recorder?.summaryWithContext({ runRef: row.runRef, trigger: 'on-demand', fn: 'entity-dossier', project: row.pageTitle },
       `Dossier "${row.pageTitle}": ${detail}`, { page: row.pageTitle, ...stats }, false);
@@ -863,6 +927,12 @@ export async function recoverDossierBuilds(deps: CoreDeps, log: (line: string) =
     }
     reported += 1;
     finishDossierBuild(db, row.runRef);
+  }
+  // What a restart found is said in an entry of its own (#776), not left for the next nightly one.
+  // A build started again writes its own when it ends.
+  if (reportedRuns.length > 0) {
+    await journalDossierRuns(deps, reportedRuns.map(row => row.runRef),
+      reportedRuns.length === 1 ? `restart: ${reportedRuns[0]!.pageTitle}` : `restart: ${reportedRuns.length} dossier builds`);
   }
   return { restarted, reported };
 }
