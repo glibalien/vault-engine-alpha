@@ -37,6 +37,23 @@ describe('parseExtractedFacts', () => {
     ]);
   });
 
+  it('keeps the time a fact states, as written, and the schema and prompt ask for it (#773)', () => {
+    const out = parseExtractedFacts({ facts: [
+      { content: 'Avery left Contoso in early 2018.', true_since: '  early   2018 ' },
+      { content: 'No time.', true_since: '   ' },
+      { content: 'Too long.', true_since: 'x'.repeat(41) },
+      { content: 'Not text.', true_since: 2018 },
+    ] }, 10);
+    expect(out).toEqual([
+      { content: 'Avery left Contoso in early 2018.', category: 'fact', true_since: 'early 2018' },
+      { content: 'No time.', category: 'fact' },
+      { content: 'Too long.', category: 'fact' },
+      { content: 'Not text.', category: 'fact' },
+    ]);
+    expect(JSON.stringify(EXTRACT_TOOL.schema)).toContain('"true_since"');
+    expect(EXTRACT_SYSTEM_PROMPT).toContain('give that time in true_since as the note words it');
+  });
+
   it('keeps a rule label, and the schema and prompt offer it (#626)', () => {
     expect(parseExtractedFacts({ facts: [{ content: 'Never call it NCL', category: 'rule' }] }, 3))
       .toEqual([{ content: 'Never call it NCL', category: 'rule' }]);

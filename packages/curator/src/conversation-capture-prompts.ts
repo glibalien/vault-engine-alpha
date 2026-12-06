@@ -2,6 +2,7 @@ import type { ConversationInspection, ConversationWriteReceipt } from '@vault/ch
 import type { Config } from './config.js';
 import type { JsonSchema, LlmClient } from './llm/types.js';
 import type { TokenUsage } from './types.js';
+import { jobModel } from './job-model.js';
 
 /** System prompts for the conversation-capture sweep. Operators can override
  * these through Settings/Curator/Prompts.md; blanks resolve back to these defaults. */
@@ -897,9 +898,7 @@ export async function adjudicateConversationCaptureArtifact(
 ): Promise<{ adjudication: CoverageAdjudication; usage: TokenUsage }> {
   const prompt = coveragePrompt(input);
   const { output, usage } = await llm.structuredCall({
-    model: config.conversationCaptureCoverageModel
-      ?? config.conversationCaptureModel
-      ?? config.model,
+    model: jobModel(config, 'conversationCaptureCoverageModel'),
     maxTokens: config.conversationCaptureCoverageMaxTokens,
     system: `${config.curatorConversationCaptureCoveragePrompt}\n\n${CAPTURE_COVERAGE_PROTOCOL_INSTRUCTION}\n\n${EVIDENCE_ISOLATION_INSTRUCTION}`,
     user: prompt.user,
@@ -924,7 +923,7 @@ export async function planConversationCapture(llm: LlmClient, config: Config, co
     throw new Error('capture planner prompt omitted every eligible linked node');
   }
   const { output, usage } = await llm.structuredCall({
-    model: config.conversationCaptureModel ?? config.model,
+    model: jobModel(config, 'conversationCaptureModel'),
     maxTokens: config.conversationCapturePlannerMaxTokens,
     system: `${config.curatorConversationCapturePlannerPrompt}\n\n${CAPTURE_PLANNER_PROTOCOL_INSTRUCTION}\n\n${EVIDENCE_ISOLATION_INSTRUCTION}`,
     user: prompt.user,
@@ -946,7 +945,7 @@ export async function planConversationCapture(llm: LlmClient, config: Config, co
 
 export async function composeConversationCapture(llm: LlmClient, config: Config, context: CapturePlanningContext, plan: CaptureCompositionPlan): Promise<{ artifacts: ComposedCaptureArtifact[]; usage: TokenUsage }> {
   const { output, usage } = await llm.structuredCall({
-    model: config.conversationCaptureModel ?? config.model,
+    model: jobModel(config, 'conversationCaptureModel'),
     maxTokens: config.conversationCaptureComposerMaxTokens,
     system: `${config.curatorConversationCaptureComposerPrompt}\n\n${CAPTURE_COMPOSER_PROTOCOL_INSTRUCTION}\n\n${EVIDENCE_ISOLATION_INSTRUCTION}`,
     user: renderComposerUser(context, plan),

@@ -1,7 +1,7 @@
 import { observeMemory } from '../provenance/observations.js';
 import type { SourceObservation } from '../provenance/types.js';
 import type Database from 'better-sqlite3';
-import { classifyFailure } from '@vault/contract';
+import { classifyFailure, readStatedTime } from '@vault/contract';
 import { recordFallback } from '../fallbacks/record.js';
 import type { Embedder } from '../search/embedder.js';
 import { buildFtsMatchQuery } from '../search/search.js';
@@ -20,6 +20,7 @@ import { ConsolidationError } from '../mcp/tools/memory-consolidation.js';
 import { computeNearPairs, type NearPairsResult } from '../mcp/tools/memory-pairs.js';
 import { SubjectGuard, linkedSubjects } from './subject-guard.js';
 import { matchNewMemorySubjects } from './subject-backfill.js';
+import { deleteMergeScores, type CreateMergeScore, type MergeScoreRecorder } from './merge-scores.js';
 import {
   EntityIndex, MAX_SUBJECTS, addSubjects, allSubjectNames, carrySubjects, deleteSubjects, replaceSubjects,
   resolveSubjects, subjectOfCondition, subjectsOf, type ResolvedSubject, type SubjectSetBy,
@@ -134,6 +135,92 @@ export function datedByNote(day: string, verdictValidAt: string | undefined, now
   const dated = verdictValidAt !== undefined && verdictValidAt.slice(0, 10) <= day ? verdictValidAt : `${day}T00:00:00.000Z`;
   // A verdict's date as well as the note's: a date ahead would outrank today's facts (Codex, #708).
   return dated < now ? dated : now;
+}
+
+/** The metadata keys a stated time writes (#773): the time as its source words it, and the day
+ *  the memory would have had without it (its note's, else the day it was written). */
+export const STATED_TIME_KEYS = ['true_since', 'noted_on'] as const;
+
+export interface StatedDating {
+  /** The first day of the stated period, as `valid_at`. */
+  readonly validAt: string;
+  readonly wording: string;
+  /** The day the memory would otherwise be dated (`YYYY-MM-DD`). */
+  readonly notedOn: string;
+}
+
+/**
+ * A memory's date from the time its source states (#773; owner, 2026-12-06): the first day of the
+ * period, when the whole period lies before the day the memory would otherwise get (its note's,
+ * else the day it is written). A period that reaches that day says nothing the note's date does
+ * not ("in 2026" from a note of August 2026), so the note's date stands. Null when there is no
+ * time, or it is not one: `readStatedTime` reads a year, a month or a day.
+ */
+export function statedDating(
+  db: Database.Database,
+  trueSince: string | undefined,
+  evidence: { kind: string; node_id?: string | null | undefined },
+  now: string,
+): StatedDating | 'unread' | null {
+  if (trueSince === undefined || trueSince.trim() === '') return null;
+  const time = readStatedTime(trueSince);
+  if (time === null) return 'unread';
+  const noteDay = evidence.kind === 'note' ? evidenceNoteDate(db, evidence.node_id) : null;
+  const notedOn = noteDay !== null && noteDay < now.slice(0, 10) ? noteDay : now.slice(0, 10);
+  if (time.end > notedOn) return null;
+  return { validAt: `${time.day}T00:00:00.000Z`, wording: time.wording, notedOn };
+}
+
+/**
+ * When the vault last heard a memory, the key of every newest-first order (#706, #773). A memory
+ * dated by a time its source states sorts by the day it was noted (`metadata.noted_on`), not by that
+ * time: "has led the team since early 2021" from last week's note is recent news, and a page that
+ * keeps the newest few must not drop it (owner, 2026-12-06, after a side agent pointed this out).
+ * Any other memory sorts by `valid_at`, else `created_at`, as before.
+ */
+export function memoryRecency(memory: { valid_at?: string | null; created_at: string; metadata?: Record<string, unknown> | null }): string {
+  const noted = memory.metadata?.noted_on;
+  if (typeof noted === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(noted)) return `${noted}T00:00:00.000Z`;
+  return memory.valid_at ?? memory.created_at;
+}
+
+/** `memoryRecency` in SQL, for the memories table under `alias`. Malformed metadata reads as none. */
+export function memoryRecencySql(alias: string): string {
+  const m = alias === '' ? '' : `${alias}.`;
+  return `COALESCE(CASE WHEN json_valid(${m}metadata_json) AND json_type(${m}metadata_json, '$.noted_on') = 'text'
+    THEN json_extract(${m}metadata_json, '$.noted_on') || 'T00:00:00.000Z' END, ${m}valid_at, ${m}created_at)`;
+}
+
+/** The time a memory's metadata says its source stated (#773), or null. */
+export function statedTimeOf(metadataJson: string | null): string | null {
+  if (metadataJson === null) return null;
+  try {
+    const parsed = JSON.parse(metadataJson) as Record<string, unknown> | null;
+    return parsed !== null && typeof parsed === 'object' && typeof parsed.true_since === 'string' ? parsed.true_since : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Metadata with a stated time's keys, or without them: a memory that keeps another's metadata
+ *  (a new version, an update) is not dated by that memory's stated time (#773). */
+export function withStatedTime(metadataJson: string | null, stated: StatedDating | null): string | null {
+  let metadata: Record<string, unknown> = {};
+  if (metadataJson !== null) {
+    try {
+      const parsed = JSON.parse(metadataJson) as unknown;
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return metadataJson;
+      metadata = parsed as Record<string, unknown>;
+    } catch {
+      return metadataJson;
+    }
+  }
+  const had = STATED_TIME_KEYS.some((key) => key in metadata);
+  if (stated === null && !had) return metadataJson;
+  for (const key of STATED_TIME_KEYS) delete metadata[key];
+  if (stated !== null) Object.assign(metadata, { true_since: stated.wording, noted_on: stated.notedOn });
+  // Metadata that held only a stated time is gone with it.
+  return Object.keys(metadata).length === 0 ? null : JSON.stringify(metadata);
 }
 
 /**
@@ -554,13 +641,15 @@ function ok<T>(data: T): ServiceResult<T> {
 export interface MemoryServiceDeps {
   embedder?: Embedder | undefined;
   consolidator?: MemoryConsolidator | undefined;
+  /** The #775 trial's recorder: scores merge decisions beside their verdicts, changing none. */
+  mergeScores?: MergeScoreRecorder | undefined;
 }
 
 /** SQLite errors a bad FTS5 query string raises; a hyphen or `word:` reads as a column filter. */
 /** Newest first by when each memory became true (#706), so a fact from an old note read today
  *  ranks with its note's day rather than ahead of newer facts. `created_at` only breaks ties and
  *  stands in where a row has no `valid_at`. */
-const NEWEST_FIRST = 'COALESCE(m.valid_at, m.created_at) DESC, m.created_at DESC, m.id DESC';
+const NEWEST_FIRST = `${memoryRecencySql('m')} DESC, m.created_at DESC, m.id DESC`;
 
 const FTS_QUERY_ERROR = /fts5|no such column|syntax error|unterminated string|unknown special query/i;
 
@@ -599,6 +688,7 @@ export class MemoryService {
   private readonly db: Database.Database;
   private readonly embedder?: Embedder;
   private readonly consolidator?: MemoryConsolidator;
+  private readonly mergeScores?: MergeScoreRecorder;
 
   private readonly stmtGetById: Database.Statement<[number], MemoryRow>;
   private readonly stmtDeleteVec: Database.Statement<[number]>;
@@ -610,6 +700,7 @@ export class MemoryService {
     this.db = db;
     this.embedder = deps.embedder;
     this.consolidator = deps.consolidator;
+    this.mergeScores = deps.mergeScores;
     this.stmtGetById = db.prepare<[number], MemoryRow>('SELECT * FROM memories WHERE id = ?');
     this.stmtDeleteVec = db.prepare<[number]>('DELETE FROM memory_embedding_vec WHERE id = ?');
     this.stmtVecDedupKnn = db.prepare<[Uint8Array, number], VecDedupHit>(
@@ -755,9 +846,12 @@ export class MemoryService {
    * logged and the write stands.
    */
   async create(params: CreateMemoryArgs): Promise<{ result: ServiceResult<CreateMemoryOk>; warnings: MemoryWarning[] }> {
-    const written = await this.createUnmatched(params);
+    const trial: { judged?: Omit<CreateMergeScore, 'memoryId'> } = {};
+    const written = await this.createUnmatched(params, trial);
     if (!written.result.ok) return written;
     const data = written.result.data;
+    // Scored after the answer is in hand, so the trial never delays a create (#775).
+    if (trial.judged) this.mergeScores?.recordCreate({ ...trial.judged, memoryId: data.operation === 'noop' ? null : data.id });
     try {
       if (matchNewMemorySubjects(this.db, data.id) > 0) {
         const row = this.stmtGetById.get(data.id);
@@ -772,7 +866,10 @@ export class MemoryService {
     return written;
   }
 
-  private async createUnmatched(params: CreateMemoryArgs): Promise<{ result: ServiceResult<CreateMemoryOk>; warnings: MemoryWarning[] }> {
+  private async createUnmatched(
+    params: CreateMemoryArgs,
+    trial: { judged?: Omit<CreateMergeScore, 'memoryId'> },
+  ): Promise<{ result: ServiceResult<CreateMemoryOk>; warnings: MemoryWarning[] }> {
     const warnings: MemoryWarning[] = [];
     try {
       if (params.scope === 'node' && !params.node_id) {
@@ -874,6 +971,15 @@ export class MemoryService {
                 })
               : { operation: 'add', reason: 'no consolidator' };
             if (this.consolidator) consolidationCost = verdict.costUsd ?? null;
+            // The model's own verdict, before the guards below may keep both (#775).
+            if (this.consolidator) {
+              trial.judged = {
+                content: params.content,
+                candidates: decision.candidates,
+                verdict: verdict.operation,
+                targetId: verdict.target_id ?? null,
+              };
+            }
             // A candidate's subjects can change while the model call runs: ask the guard again on
             // what is stored now, before any merge is applied (Codex, #726). Nothing awaits between
             // here and the write.
@@ -951,8 +1057,18 @@ export class MemoryService {
       const now = new Date().toISOString();
       // A memory drawn from a dated note is dated by it (#706); any other keeps the verdict's date or now.
       const noteValidAt = noteDatedValidAt(this.db, params.evidence, verdict.valid_at, now);
-      const validAt = noteValidAt ?? verdict.valid_at ?? now;
-      const metadataJson = params.metadata !== undefined ? JSON.stringify(params.metadata) : null;
+      // A time the source states dates the memory by its own period (#773), ahead of the note's.
+      const dating = statedDating(this.db, params.true_since, params.evidence, now);
+      if (dating === 'unread') {
+        warnings.push({
+          code: 'TRUE_SINCE_UNREAD',
+          severity: 'warning',
+          message: `true_since ${JSON.stringify(params.true_since)} is not a year, a month or a day, so the memory is dated as without it`,
+        });
+      }
+      const stated = dating === 'unread' ? null : dating;
+      const validAt = stated?.validAt ?? noteValidAt ?? verdict.valid_at ?? now;
+      const metadataJson = withStatedTime(params.metadata !== undefined ? JSON.stringify(params.metadata) : null, stated);
 
       if (verdict.operation === 'noop' && verdict.target_id !== undefined) {
         const existing = getMemoryRow(this.db, verdict.target_id);
@@ -973,10 +1089,12 @@ export class MemoryService {
             const id = versionMemory(this.db, target, {
               content: params.content,
               category: params.category ?? target.category,
-              metadataJson: metadataJson ?? target.metadata_json,
+              // The old memory's metadata, with this memory's stated time or none in place of its
+              // own (#773): the rest of it is kept, as before (Codex, #801).
+              metadataJson: params.metadata !== undefined ? metadataJson : withStatedTime(target.metadata_json, stated),
               evidence: params.evidence,
               now,
-              ...(noteValidAt !== null ? { validAt: noteValidAt } : {}),
+              ...(stated !== null ? { validAt: stated.validAt } : noteValidAt !== null ? { validAt: noteValidAt } : {}),
             }, vec);
             if (subjects) addSubjects(this.db, id, subjects, setBy, now);
             return id;
@@ -1111,7 +1229,8 @@ export class MemoryService {
           const id = versionMemory(this.db, existing, {
             content: params.content as string,
             category: params.category !== undefined ? params.category : existing.category,
-            metadataJson: params.metadata !== undefined ? JSON.stringify(params.metadata) : existing.metadata_json,
+            // A new text is dated now, so the old text's stated time no longer applies (#773).
+            metadataJson: params.metadata !== undefined ? JSON.stringify(params.metadata) : withStatedTime(existing.metadata_json, null),
             evidence: params.evidence,
             now,
             changedBy: params.changed_by,
@@ -1301,6 +1420,7 @@ export class MemoryService {
         this.db.prepare('DELETE FROM memory_history WHERE memory_id = ?').run(params.id);
         deleteSubjects(this.db, params.id);
         clearConsolidationPending(this.db, params.id);
+        deleteMergeScores(this.db, params.id);
         this.stmtDeleteMemory.run(params.id);
       });
       txn();
@@ -1480,6 +1600,9 @@ export class MemoryService {
         return a && b ? { a: member(a), b: member(b), distance: p.distance,
           subjects_apart: guard.apart(linked.get(p.a_id) ?? [], linked.get(p.b_id) ?? []) } : null;
       }).filter((p): p is NonNullable<typeof p> => p !== null);
+      // The nightly reconcile's pairs, scored for the #775 trial after this returns. A pair kept
+      // apart by subjects is never judged, so it is left out.
+      this.mergeScores?.recordNearPairs(pairs.filter((p) => !p.subjects_apart).map((p) => ({ a: p.a, b: p.b, distance: p.distance })));
       return {
         result: ok({ pairs, total_in_band: result.total_in_band, considered: result.considered, skipped_unembedded: result.skipped_unembedded }),
         warnings,

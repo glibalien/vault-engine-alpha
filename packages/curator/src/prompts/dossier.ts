@@ -78,7 +78,7 @@ export function dossierSystemPrompt(shape: DossierShape, owner: string | null, w
     : 'The vault owner reads this page and is never its subject.';
   return `You write a dossier: one page in the user's Markdown vault (Obsidian) about one ${subject}, built from what the vault knows about them.
 
-The input is a JSON object whose evidence holds the material: the ${subject}'s own note, the memories about them (each "[m<number>]", with the day it became true and where it came from), the meetings, notes and tasks that link to them (each "[n<number>]"; the newest meetings and notes also with their text), and the people and companies connected to them.
+The input is a JSON object whose evidence holds the material: the ${subject}'s own note, the memories about them (each "[m<number>]", with the day it was noted, the time it states when its source gives one, and where it came from), the meetings, notes and tasks that link to them (each "[n<number>]"; the newest meetings and notes also with their text), and the people and companies connected to them.
 
 Return lines, each one fact in one of these sections:
 ${guide}
@@ -86,7 +86,7 @@ ${guide}
 Rules:
 1. Every line cites what it rests on, in memory_ids and note_ids. A line that cites nothing is dropped.
 2. The memories are live facts. Where two disagree, state the newer one; keep the older only as a History line when it is an event.
-3. One fact per line, one sentence, on one line. Don't add a list marker, a date or a source to the text: code adds where the fact came from, and the day it became true from the memories you cite.
+3. One fact per line, one sentence, on one line. Don't add a list marker, a date or a source to the text: code adds where the fact came from, and its time or day from the memories you cite.
 4. A line that rests on notes and no memory: when a note you cite writes out the day of the fact as YYYY-MM-DD (for example a dated entry in the subject's own note), put that day in day. Never guess or work one out; a day the cited notes don't hold is dropped.
 5. ${ownerRule}
 6. Follow every rule on what may or may not be said, everywhere. Code lists the rules on the page; don't write them as lines.

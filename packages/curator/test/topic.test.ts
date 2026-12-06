@@ -337,9 +337,9 @@ describe('topic evidence', () => {
     const ev = await buildTopicEvidence(engine as never, config, root, undefined, [], wiki(), async () => [
       memory(1, 'Older fact.', '2026-03-02T12:00:00.000Z', 'src'), memory(2, 'Newer fact.', '2026-05-09T12:00:00.000Z', 'elsewhere')]);
     expect(ev.evidenceText).toContain([
-      '## MEMORIES (durable facts about this topic from earlier notes, conversations and wiki builds; newest first, each with the day it became true and where it came from)',
-      '- [fact] 2026-05-09, from a note: Newer fact.',
-      '- [fact] 2026-03-02, from "Spring roster": Older fact.'].join('\n'));
+      '## MEMORIES (durable facts about this topic from earlier notes, conversations and wiki builds; newest first, each with the day it was noted, the time it states when its source gives one, and where it came from)',
+      '- [fact] noted 2026-05-09, from a note: Newer fact.',
+      '- [fact] noted 2026-03-02, from "Spring roster": Older fact.'].join('\n'));
   });
 });
 

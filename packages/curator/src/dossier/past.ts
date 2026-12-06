@@ -1,4 +1,5 @@
 import type { Memory } from '../types.js';
+import { statedTime } from '../wiki-memories.js';
 
 /**
  * Past facts (#717; owner, 2026-11-21): memories about a dossier's subject that a newer one
@@ -29,5 +30,8 @@ export function pastFactEnd(memory: Memory, replacement?: Memory): string | null
  * point: 37 of the 50 changes on production would have shown that day as "from").
  */
 export function pastFactStart(memory: Memory): string | null {
+  // A time its source states (#773) may be when it ended ("until early 2018"), so it is no start:
+  // the line shows that time as written instead (Codex, #801).
+  if (statedTime(memory) !== null) return null;
   return memory.valid_at && memory.valid_at !== memory.created_at ? memory.valid_at : null;
 }

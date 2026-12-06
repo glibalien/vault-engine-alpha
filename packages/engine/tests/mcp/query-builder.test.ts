@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import type Database from 'better-sqlite3';
 import { createTestDb } from '../helpers/db.js';
 import { buildNodeQuery, type JoinFilter } from '../../src/mcp/query-builder.js';
+import { classifyValue } from '../../src/pipeline/classify-value.js';
 
 let db: Database.Database;
 
@@ -423,6 +424,40 @@ describe('buildNodeQuery', () => {
 
     it('throws on empty array', () => {
       expect(() => buildNodeQuery({ fields: { status: { one_of: [] } } })).toThrow(/INVALID_PARAMS/);
+    });
+  });
+
+  describe('boolean fields', () => {
+    // Stored as the write pipeline and the indexer store them (classifyValue):
+    // n1 cooked, n2 not cooked, n3 has no such field.
+    beforeEach(() => {
+      const insert = db.prepare(
+        'INSERT INTO node_fields (node_id, field_name, value_text, value_number, value_date, value_json, source) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const [id, value] of [['n1', true], ['n2', false]] as const) {
+        const c = classifyValue(value);
+        insert.run(id, 'cooked', c.value_text, c.value_number, c.value_date, c.value_json, 'frontmatter');
+      }
+    });
+
+    const ids = (filter: Parameters<typeof buildNodeQuery>[0]) => runQuery(filter).rows.map(r => r.id).sort();
+
+    it('eq true and eq false match the stored booleans', () => {
+      expect(ids({ fields: { cooked: { eq: true } } })).toEqual(['n1']);
+      expect(ids({ fields: { cooked: { eq: false } } })).toEqual(['n2']);
+    });
+
+    it('ne excludes the given boolean', () => {
+      expect(ids({ fields: { cooked: { ne: true } } })).toEqual(['n2']);
+    });
+
+    it('one_of matches any of the given booleans', () => {
+      expect(ids({ fields: { cooked: { one_of: [true] } } })).toEqual(['n1']);
+      expect(ids({ fields: { cooked: { one_of: [true, false] } } })).toEqual(['n1', 'n2']);
+    });
+
+    it('works inside a where expression', () => {
+      expect(ids({ where: { any: [{ fields: { cooked: { eq: true } } }, { node_ids: ['n3'] }] } })).toEqual(['n1', 'n3']);
     });
   });
 

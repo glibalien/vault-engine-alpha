@@ -198,6 +198,20 @@ describe('memoriesProvider', () => {
     const lines = r!.text.split('\n').filter(line => line.startsWith('- '));
     expect(lines).toEqual(['- from an Engine with no valid_at', '- from last week', '- from a 2021 meeting, read today']);
   });
+
+  it('orders a memory dated by a time its source states by the day it was noted (#773)', async () => {
+    const call = async (_name: string, args: Record<string, unknown>) => args.source !== 'curator'
+      ? jsonResult({ ok: true, data: { memories: [], total: 0 } })
+      : jsonResult({ ok: true, data: { memories: [
+        { id: 1, content: 'from last week', category: null, scope: 'vault', node_id: null,
+          created_at: '2026-11-13T10:00:00.000Z', valid_at: '2026-11-13T10:00:00.000Z' },
+        { id: 2, content: 'led the team since early 2021, noted yesterday', category: null, scope: 'vault', node_id: null,
+          created_at: '2026-11-20T10:00:00.000Z', valid_at: '2021-01-01T00:00:00.000Z', metadata: { true_since: 'early 2021', noted_on: '2026-11-19' } },
+      ], total: 2 } });
+    const r = await memoriesProvider.build({ ...base, call, manifest: {}, state: emptyState });
+    const lines = r!.text.split('\n').filter(line => line.startsWith('- '));
+    expect(lines).toEqual(['- led the team since early 2021, noted yesterday', '- from last week']);
+  });
   it('ranks the memories about the open note (#554) after preferences and rules and before its project\'s', async () => {
     const m = (id: number, content: string, category: string | null, created_at: string) =>
       ({ id, content, category, scope: 'vault', node_id: null, created_at });

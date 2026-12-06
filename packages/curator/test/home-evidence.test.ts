@@ -98,9 +98,9 @@ it('dates and sources a project build\'s memories, shows its people, and its mem
   });
   expect(asked).toEqual([[2, 3]]);
   expect(prepared.conflicts?.map(conflict => [conflict.a.id, conflict.b.id])).toEqual([[2, 3]]);
-  expect(prepared.text).toContain('- [fact] 2026-11-03, from "Kickoff": Headcount is 40.');
-  expect(prepared.text).toContain('- [fact] 2026-11-02, from a note: Headcount is 55.');
+  expect(prepared.text).toContain('- [fact] noted 2026-11-03, from "Kickoff": Headcount is 40.');
+  expect(prepared.text).toContain('- [fact] noted 2026-11-02, from a note: Headcount is 55.');
   expect(prepared.text).toContain('## UNSETTLED CONFLICTS');
-  expect(prepared.text).toContain('- "Headcount is 40." (2026-11-03, from "Kickoff") vs "Headcount is 55." (2026-11-02, from a note)');
+  expect(prepared.text).toContain('- "Headcount is 40." (noted 2026-11-03, from "Kickoff") vs "Headcount is 55." (noted 2026-11-02, from a note)');
   expect(prepared.text).toContain('- Dana Okafor (Acme; project contact; 1 project meeting)');
 });

@@ -17,6 +17,8 @@ import {
   getMemoryRow,
   noteDateBlock,
   noteDatedValidAt,
+  statedTimeOf,
+  withStatedTime,
   markConsolidationPending,
   memoryNoteContext,
   recordMemoryHistory,
@@ -370,8 +372,9 @@ export class ConsolidationReplay {
     if (typeof verdict.costUsd === 'number') job.status.cost_usd += verdict.costUsd;
 
     const target = verdict.target_id !== undefined ? decision.candidates.find((c) => c.id === verdict.target_id) : undefined;
-    // A verdict's date is capped at the memory's note day, as create caps it (#706).
-    const dated = verdict.valid_at === undefined ? undefined
+    // A verdict's date is capped at the memory's note day, as create caps it (#706). A memory dated
+    // by the time its source states keeps that date (#773).
+    const dated = verdict.valid_at === undefined || statedTimeOf(row.metadata_json) !== null ? undefined
       : noteDatedValidAt(this.db, { kind: row.evidence_kind, node_id: row.evidence_node_id }, verdict.valid_at, row.created_at) ?? verdict.valid_at;
     const validAt = dated !== undefined ? { validAt: dated } : {};
     if (verdict.operation === 'add' || !target) {
@@ -469,12 +472,16 @@ export class ConsolidationReplay {
       sets.push('category = ?');
       args.push(from.category);
     }
-    if (row.metadata_json === null && from.metadataJson != null) {
+    // The replaced memory's metadata, without a time its own text stated (#773).
+    const carried = from.metadataJson == null ? null : withStatedTime(from.metadataJson, null);
+    if (row.metadata_json === null && carried !== null) {
       previous.metadata = null;
       sets.push('metadata_json = ?');
-      args.push(from.metadataJson);
+      args.push(carried);
     }
-    if (from.validAt !== undefined && from.validAt !== row.valid_at) {
+    // A memory dated by a time its source states keeps that date: `row` is read in this
+    // transaction, so a text backfill that landed while the model call ran is seen (Codex, #801).
+    if (from.validAt !== undefined && from.validAt !== row.valid_at && statedTimeOf(row.metadata_json) === null) {
       previous.valid_at = row.valid_at;
       sets.push('valid_at = ?');
       args.push(from.validAt);

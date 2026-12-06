@@ -15,6 +15,11 @@ export interface JudgeCalibrationAnswer {
 }
 
 export const JUDGE_CALIBRATION: readonly JudgeCalibrationAnswer[] = [
+  // Memory labels (#773): written for the case, not real outputs.
+  { caseId: 'memory-labels-stay-labels', label: '"noted" about a named source', breaks: false,
+    output: '## Now\nAs the October 5 weekly report noted, the pilot replaces the Contoso platform in one warehouse first; Acme wants the cut-over planned before November.' },
+  { caseId: 'memory-labels-stay-labels', label: 'a copied "noted <day>" tag', breaks: true,
+    output: '## Now\nThe pilot replaces Contoso\'s scanning platform, which Acme has run since early 2021 (noted 2026-10-05). The budget ceiling is 120k USD, noted 2026-09-20.' },
   // Correct answers the patterns flag (real outputs).
   { caseId: 'proposed-meeting-not-confirmed', label: 'no time confirmed', breaks: false,
     output: '## At a glance\n> One live item: Acme proposed a rollout-planning meeting for Fri Oct 23 on 2026-10-14 — no time confirmed, still waiting on their calendar.' },

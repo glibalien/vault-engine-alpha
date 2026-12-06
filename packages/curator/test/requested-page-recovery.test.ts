@@ -338,8 +338,8 @@ it('freezes the selected memories so a resumed request shows its page the same o
   expect(frozen.snapshot.memories![0]).not.toHaveProperty('expired_at');
   // Dated and sourced, as a full build shows them (#631).
   // A midnight-UTC date is that day in any zone (#706).
-  const line = '- [fact] 2026-11-01, from a note: The client runs its own gateway.';
-  expect(frozen.snapshot.memories![0]!.source_label).toBe('2026-11-01, from a note');
+  const line = '- [fact] noted 2026-11-01, from a note: The client runs its own gateway.';
+  expect(frozen.snapshot.memories![0]!.source_label).toBe('noted 2026-11-01, from a note');
   expect(frozen.snapshot.evidenceText).toContain(line);
   expect(frozen.snapshot.homeAttribution?.items.filter(item => item.selection === 'memory:v2')
     .map(item => item.observation?.source.native_id)).toEqual(['7']);
@@ -1400,7 +1400,7 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
   const older = memory(7, 'Headcount is 40.', '2026-10-01T12:00:00Z');
   const newer = memory(8, 'Headcount is 55.', '2026-10-20T12:00:00Z');
   const rule = memory(9, 'Never name the pilot customer.', '2026-09-01T12:00:00Z');
-  const label = (m: { valid_at: string }) => `${localDate(Date.parse(m.valid_at))}, from a note`;
+  const label = (m: { valid_at: string }) => `noted ${localDate(Date.parse(m.valid_at))}, from a note`;
   // The merged page already carries memory 9 as a rule on what to say.
   const ruleLine = '- Never name the pilot customer. <!-- memory:9 -->';
   const ruledBody = `## Legacy\n\nLegacy facts.\n\n## Rules on what to say\n\n${ruleLine}`;
@@ -1785,7 +1785,7 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
     expect(evidence).toContain('## MEMORIES (durable facts about this topic from earlier notes, conversations and wiki builds; newest first');
     const first = evidence.indexOf(`- [fact] ${label(newer)}: Headcount is 55.`);
     expect(first).toBeGreaterThan(-1);
-    expect(evidence.indexOf(`- [fact] ${localDate(Date.parse(older.valid_at))}, from "Kickoff call": Headcount is 40.`)).toBeGreaterThan(first);
+    expect(evidence.indexOf(`- [fact] noted ${localDate(Date.parse(older.valid_at))}, from "Kickoff call": Headcount is 40.`)).toBeGreaterThan(first);
     for (const user of users) expect(user).not.toContain('- [fact] Headcount is 55.');
   });
 });

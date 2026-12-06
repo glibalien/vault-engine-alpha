@@ -631,7 +631,7 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
     const sources = sourcesPhrase(p.gathered.memories, p.gathered.counts);
     const page = renderDossierPage({ ...lineInput, lines: shown, rules: p.gathered.memories.rules, lastContact: p.gathered.lastContact,
       contactSearched: p.gathered.contactSearched, contactWithheld,
-      header: `_Built ${localDate(generatedAt, deps.config.curatorTz)} from ${sources}. Each line gives where it came from, and the day it became true when its source gives one._` });
+      header: `_Built ${localDate(generatedAt, deps.config.curatorTz)} from ${sources}. Each line gives where it came from, and the time it states or the day it was noted._` });
     if (page.dropped > 0) {
       console.warn(`[curator] dossier "${title}": ${page.dropped} of the model's lines left out (${droppedPhrase(page.droppedWhy)}); first: `
         + JSON.stringify(page.droppedExamples.map(line => ({ why: line.reason, section: line.section, text: line.text.slice(0, 120),

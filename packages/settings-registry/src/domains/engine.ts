@@ -25,6 +25,7 @@ export interface EngineSettings {
   visionProvider: 'gemini' | 'claude' | 'model';
   visionModel: string;
   memoryConsolidationModel: string;
+  memoryMergeScores: 'off' | 'record';
 }
 
 const csv = (raw: string): string[] => raw.split(',').map(s => s.trim()).filter(Boolean);
@@ -92,4 +93,6 @@ export const ENGINE_DESCRIPTORS: SettingDescriptor[] = [
   { key: 'memoryConsolidationModel', domain: 'engine', type: { kind: 'model-ref' }, default: '[[Qwen 3.7 Plus]]', reload: 'next-use',
     envSeed: { var: 'MEMORY_CONSOLIDATION_MODEL' },
     description: 'Catalog reference for the memory-consolidation classifier, on any provider. Consolidation runs when any provider key is set; without one, new memories are stored without consolidation, and a missing key for the chosen model stores that memory unconsolidated. Read per call.' },
+  { key: 'memoryMergeScores', domain: 'engine', type: { kind: 'enum', values: ['off', 'record'] }, default: 'off', reload: 'next-use',
+    description: 'A record-only trial (#775). With record, the Engine scores each memory merge decision with a local cross-encoder (bge-reranker-base, about 280 MB, downloaded once on first use) and keeps the score beside the decision: the candidates create-memory\'s merge model judged, and the near pairs list-memory-near-pairs offers the nightly reconcile. No decision changes. off scores nothing.' },
 ];

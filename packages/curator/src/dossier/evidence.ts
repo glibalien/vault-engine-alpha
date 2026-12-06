@@ -10,7 +10,7 @@ import { ownerName } from '../memory-extract.js';
 import { EvidenceCollector } from '../provenance-evidence.js';
 import { completeHomeEvidenceObservations } from '../provenance-evidence-read.js';
 import { renderPageRules } from '../page-rules.js';
-import { MEMORY_CHAR_CAP, OWNER_MEMORY_LIMIT, RULE_CATEGORY, memoryDay, memoryRole, withSourceLabels } from '../wiki-memories.js';
+import { MEMORY_CHAR_CAP, OWNER_MEMORY_LIMIT, RULE_CATEGORY, memoryDay, memoryRole, statedTime, withSourceLabels } from '../wiki-memories.js';
 import type { DossierKind } from '../prompts/dossier.js';
 import type { EngineNode, EvidenceMeeting, ExistingWiki, Memory, ProjectEvidence } from '../types.js';
 import type { DossierWebResult, DossierWebSearch } from './web.js';
@@ -227,7 +227,8 @@ export function dossierNodeIds(evidence: ProjectEvidence, subjectId: string): st
 
 function newestFirst(memories: readonly Memory[]): Memory[] {
   const time = (memory: Memory): number => {
-    const ms = Date.parse(memory.valid_at ?? memory.created_at);
+    // When the vault last heard it (#773): a stated time's noted day, as the Engine orders them.
+    const ms = Date.parse(statedTime(memory)?.notedOn ?? memory.valid_at ?? memory.created_at);
     return Number.isFinite(ms) ? ms : 0;
   };
   return [...memories].sort((a, b) => time(b) - time(a) || b.id - a.id);
@@ -406,7 +407,7 @@ export function renderDossierEvidence(input: {
     lines.push('');
   }
   if (input.memories.omitted > 0) collector.omissions.push({ code: 'memory_limit', source: null });
-  memoryBlock(`## MEMORIES ABOUT ${name.toUpperCase()} (live facts, newest first, each with the day it became true and where it came from; ${memoryCountPhrase(memories)})`,
+  memoryBlock(`## MEMORIES ABOUT ${name.toUpperCase()} (live facts, newest first, each with the day it was noted, the time it states when its source gives one, and where it came from; ${memoryCountPhrase(memories)})`,
     memories.facts);
   const shownPast = memories.past.filter(memory => input.memories.replacedBy?.has(memory.id));
   if (shownPast.length > 0) {
@@ -422,7 +423,7 @@ export function renderDossierEvidence(input: {
       const start = pastFactStart(memory);
       const end = pastFactEnd(memory);
       // The day it was recorded is no day it became true: then only its end is said.
-      const shownLabel = start ? memory : { ...memory, ...(memory.source_label ? { source_label: memory.source_label.replace(/^\d{4}-\d{2}-\d{2}(, )?/, '') } : {}) };
+      const shownLabel = start ? memory : { ...memory, ...(memory.source_label ? { source_label: memory.source_label.replace(/^noted \d{4}-\d{2}-\d{2}(, )?/, '') } : {}) };
       const days = start && end ? ` (true from ${day(start)} until ${day(end)})` : end ? ` (until ${day(end)})` : '';
       const own = capped(memory);
       let at = lines.length;

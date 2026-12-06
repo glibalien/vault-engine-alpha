@@ -23,6 +23,9 @@ export interface SettingDescriptor {
   description: string;
   /** Env var this key seeds from on first boot; parse converts the raw string. */
   envSeed?: { var: string; parse?: (raw: string) => unknown };
+  /** A nullable model-ref: the key of the same domain whose model a null value uses (#568).
+   *  `modelKeyChain` follows it, and every reader of the key follows that chain. */
+  inheritsFrom?: string;
 }
 
 export interface SettingIssue {

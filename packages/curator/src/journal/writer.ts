@@ -8,6 +8,7 @@ import { eventsForRunRefs, stampJournaled, unjournaledEvents, type JournalEventR
 import { attentionLede, deterministicLede, formatStamp, isJournalNoteTitle, JOURNAL_MARKER, journalNoteTitle, renderBody, renderEntry, renderFallbacks, SUITE_NOTE_FIELD } from './render.js';
 import { journalFallbacks, markJournalFallbacksReported } from '../fallbacks.js';
 import type { ActionRecorder } from './recorder.js';
+import { jobModel } from '../job-model.js';
 
 export type JournalScope = { kind: 'all-unjournaled' } | { kind: 'run-refs'; runRefs: string[] };
 
@@ -75,7 +76,7 @@ export function ledeClient(llm: LlmClient, model: string): LlmClient {
  *  provider failure — the caller falls back to the deterministic lede. */
 async function llmLede(deps: JournalWriterDeps, bodyText: string): Promise<string> {
   const call = async (): Promise<string> => {
-    const model = deps.config.journalModel ?? deps.config.model;
+    const model = jobModel(deps.config, 'journalModel');
     const { output } = await ledeClient(deps.llm, model).structuredCall({
       model,
       maxTokens: LEDE_MAX_TOKENS,

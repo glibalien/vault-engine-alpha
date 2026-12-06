@@ -1433,6 +1433,41 @@ export function upgradeToMemorySubjects(db: Database.Database): void {
 }
 
 /**
+ * Merge scores of the #775 trial (`src/memories/merge-scores.ts`): a cross-encoder's score for
+ * a pair of memories, kept beside the merge decision it accompanied, while the Engine setting
+ * `memoryMergeScores` is `record`. Two kinds of row:
+ * - `create`: one per candidate create-memory's merge model judged. `memory_id` is the memory
+ *   the create wrote (NULL for a noop, which writes none), `candidate_id` the candidate,
+ *   `verdict` the model's operation and `is_target` whether it named this candidate.
+ * - `near-pair`: one per pair `list-memory-near-pairs` listed, `memory_id` the lower id and
+ *   `candidate_id` the higher, as the Curator's `reconcile_ledger` keys them; its verdict is
+ *   the Curator's, so `verdict` and `is_target` are NULL. Each pair is scored once.
+ * No content is kept, and no foreign key, as `memory_history`: a purge deletes a memory's rows.
+ *
+ * Idempotent (`IF NOT EXISTS`); run on every boot and in `createTestDb`.
+ */
+export function upgradeToMemoryMergeScores(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS memory_merge_scores (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('create', 'near-pair')),
+      memory_id INTEGER,
+      candidate_id INTEGER NOT NULL,
+      distance REAL NOT NULL,
+      score REAL NOT NULL,
+      verdict TEXT,
+      is_target INTEGER,
+      model TEXT NOT NULL,
+      scored_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_merge_scores_pair
+      ON memory_merge_scores(memory_id, candidate_id) WHERE kind = 'near-pair';
+    CREATE INDEX IF NOT EXISTS idx_memory_merge_scores_memory ON memory_merge_scores(memory_id);
+    CREATE INDEX IF NOT EXISTS idx_memory_merge_scores_candidate ON memory_merge_scores(candidate_id);
+  `);
+}
+
+/**
  * When a token was revoked and when an authorization code was exchanged (#533), so a second
  * presentation can be told from a first and timed against it: a rotated refresh token or an
  * exchanged code presented again signs that client out (`src/auth/provider.ts`). The auth
@@ -1473,6 +1508,19 @@ export function upgradeToWikiStatusVersions(db: Database.Database): void {
       node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
       base_version INTEGER NOT NULL,
       last_version INTEGER NOT NULL
+    );
+  `);
+}
+
+/** The parts behind each project evidence hash a build may stamp (#781; `src/wiki/evidence-snapshots.ts`),
+ *  so a wiki that is behind can say what moved. Idempotent; run on every boot. */
+export function upgradeToWikiEvidenceSnapshots(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wiki_evidence_snapshots (
+      evidence_hash TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      parts TEXT NOT NULL,
+      kept_at INTEGER NOT NULL
     );
   `);
 }

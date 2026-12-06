@@ -112,6 +112,8 @@ export interface CreateMemoryArgs {
   subjects?: readonly string[] | undefined;
   /** How the subjects were set; the memory note's ingest passes `owner`. Default `tool`. */
   subjects_set_by?: SubjectSetBy | undefined;
+  /** When the fact became true, as its source words it (#773): "early 2018", "July 2013", "2014". */
+  true_since?: string | undefined;
 }
 
 /** Who a create's consolidation call is spent for: the calling service and its run or

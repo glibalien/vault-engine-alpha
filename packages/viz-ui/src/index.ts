@@ -82,7 +82,7 @@ export type { ImpactCandidate } from './use-source-impact-review.js';
 export type { InspectorTarget } from './provenance-inspector.js';
 export { HomeRefresh } from './HomeRefresh.js';
 export { WikiRebuild } from './WikiRebuild.js';
-export { WikiSection, useWikiStatus, wikiState, type WikiSectionProps, type WikiLive } from './WikiSection.js';
+export { WikiSection, useWikiStatus, useWikiChanges, wikiState, wikiChangesText, type WikiSectionProps, type WikiLive, type WikiChanges } from './WikiSection.js';
 export type { PageWiki, WikiHomeStatus, PageDossier, DossierKind, NoteKind, DossierRebuild } from './use-provenance-inspector.js';
 export { DossierSection, useDossierStatus, useDossierNews, dossierState, dossierPageState, dossierPageTitle, DOSSIER_POLL_MS, type DossierSectionProps, type DossierLive, type DossierNews, type DossierChanges } from './DossierSection.js';
 export type { WikiRebuildProps } from './use-wiki-rebuild.js';

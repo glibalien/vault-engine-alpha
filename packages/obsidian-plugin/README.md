@@ -198,9 +198,16 @@ From the top:
   pause, resume or behind status is no change to a page that read it (#787). The wiki is *Up to date*, *Behind* (its notes
   changed since its last build), *Paused*, *Building now*, *Queued*, *Not built yet* or *Last build
   failed*. The row that needs you gets the accent button; the coins icon marks a paid action.
+  A project wiki that is *Behind* (or *Paused, and behind*) says what moved since its build (#781):
+  "1 new meeting since its Nov 29 build: Weekly sync." or "2 notes edited and 1 task done since its
+  Nov 29 build." It names the notes when one kind of change has three or fewer, and counts by kind
+  past that. A meeting's date passing doesn't put a wiki behind (#795). It comes from `get-node`
+  `include_wiki_changes` on the home, read only while the home says behind. A wiki built before the
+  Engine kept its evidence, or an older Engine, says only that notes have changed.
 - **Wiki.** A **Scheduled builds** toggle (pausing is free and takes effect at once: scheduled
   builds skip a paused wiki, and it changes only when it is rebuilt on request), the last full
-  build with its estimated cost, today's Curator budget, and **Open wiki home**.
+  build with its estimated cost, today's Curator budget, **What changed since the last build**
+  (each change with its note, when the wiki is behind) and **Open wiki home**.
 - **Changed since this build**, **Sources** and **History**: see below.
 - **Pages built from this note**: the reverse question, below. It reads nothing until opened; it
   is open from the start on a note that isn't a wiki page.

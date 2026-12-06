@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { DOMAINS, settingsNotesForKeys } from '@vault/settings-registry';
-import type { SettingsDomain, SettingIssue } from '@vault/settings-registry';
+import { DOMAINS, MODEL_JOB_DOMAINS, modelJobChanges, settingsNotesForKeys } from '@vault/settings-registry';
+import type { ModelJobDomain, SettingsDomain, SettingIssue } from '@vault/settings-registry';
 import { ok, fail } from './errors.js';
 import type { Issue } from './errors.js';
 import type { SettingsService } from '../../settings/service.js';
@@ -45,10 +45,12 @@ function modelsPayload(catalog: ModelCatalog) {
   };
 }
 
+const isJobDomain = (domain: string): domain is ModelJobDomain => (MODEL_JOB_DOMAINS as readonly string[]).includes(domain);
+
 export function registerGetSettings(server: McpServer, service: SettingsService, catalog: ModelCatalog): void {
   server.tool(
     'get-settings',
-    'Return effective + stored settings, version, seeded flag, and current issues per domain, plus the read-only "models" pseudo-domain (the Settings/Models/ catalog). Omit domain for all domains + models. The "vault" domain is the vocabulary map (Settings/Vault.md): the kinds of notes (types), fields, status values and folders the suite reads in your notes; a kind or field that is null is none, and what depends on it is off. Its issues name designated types and fields no note has. wiki and curator still report their old names for vault keys (projectType, statusField, wikiDir, topicDir, activeStatuses, ...). settingsDir and attachmentDir are the folders set at install; typeKey is the frontmatter key that holds a note\'s types, also set at install.',
+    'Return effective + stored settings, version, seeded flag, and current issues per domain, plus the read-only "models" pseudo-domain (the Settings/Models/ catalog). Omit domain for all domains + models. model_jobs (with no domain, or for curator, engine or chat) says which model each job uses: per job its setting key, the catalog title it names (ref) and what runs (model: title, provider, model id), source (explicit, inherited with inherited_from, default, or fixed for a model no setting names, such as Gemini vision or the local embedder), unresolved when the ref names no enabled model (and what runs instead), inactive when the setting has no effect now and why, issue when the settings note holds a refused value (the last good one is in effect), and its output-token cap and reasoning keys with values. The "vault" domain is the vocabulary map (Settings/Vault.md): the kinds of notes (types), fields, status values and folders the suite reads in your notes; a kind or field that is null is none, and what depends on it is off. Its issues name designated types and fields no note has. wiki and curator still report their old names for vault keys (projectType, statusField, wikiDir, topicDir, activeStatuses, ...). settingsDir and attachmentDir are the folders set at install; typeKey is the frontmatter key that holds a note\'s types, also set at install.',
     { domain: z.string().optional() },
     async (params) => {
       const domain = params.domain as string | undefined;
@@ -63,7 +65,8 @@ export function registerGetSettings(server: McpServer, service: SettingsService,
         const list = domain ? [domain as SettingsDomain] : DOMAINS;
         const domains: Record<string, unknown> = Object.fromEntries(list.map(d => [d, domainPayload(service, d)]));
         if (domain === undefined) domains[MODELS_PSEUDO_DOMAIN] = modelsPayload(catalog);
-        return ok({ ...folders(service), domains });
+        const jobs = domain === undefined ? MODEL_JOB_DOMAINS : isJobDomain(domain) ? [domain] : [];
+        return ok({ ...folders(service), domains, ...(jobs.length > 0 ? { model_jobs: service.modelJobs(jobs) } : {}) });
       } catch (err) {
         return fail('INTERNAL_ERROR', err instanceof Error ? err.message : String(err));
       }
@@ -76,8 +79,12 @@ export function registerUpdateSettings(
 ): void {
   server.tool(
     'update-settings',
-    'Patch a settings domain. Omitted keys are unchanged; null resets a key to its default, except in the vault domain, where null sets a kind or field to none (turning off what depends on it); to restore a vault default, pass the default value. Rejected keys surface as warnings. Regenerates the settings notes that show the patched keys (every note for an empty patch). The wiki and curator domains still accept their old names for vault keys (null resets them) and write the vault key.',
-    { domain: z.string(), patch: z.record(z.string(), z.unknown()) },
+    'Patch a settings domain. Omitted keys are unchanged; null resets a key to its default, except in the vault domain, where null sets a kind or field to none (turning off what depends on it); to restore a vault default, pass the default value. Rejected keys surface as warnings. Regenerates the settings notes that show the patched keys (every note for an empty patch). The wiki and curator domains still accept their old names for vault keys (null resets them) and write the vault key. For the curator, engine and chat domains, model_jobs_moved lists the jobs whose model the patch changes ({job, label, from, to}, plus inactive_from/inactive_to when it turns one off or on): changing model moves every job that inherits it. dry_run: true writes nothing and returns would_apply and model_jobs_moved for the patch.',
+    {
+      domain: z.string(),
+      patch: z.record(z.string(), z.unknown()),
+      dry_run: z.boolean().optional().describe('Check the patch and list the jobs it would move, writing nothing'),
+    },
     async (params) => {
       const domain = params.domain as string;
       if (domain === MODELS_PSEUDO_DOMAIN) {
@@ -88,11 +95,19 @@ export function registerUpdateSettings(
       }
       try {
         const d = domain as SettingsDomain;
-        const result = service.applyPatch(
-          d,
-          params.patch as Record<string, unknown>,
-          { journalProjection: true },
-        );
+        const patch = params.patch as Record<string, unknown>;
+        const jobsBefore = isJobDomain(d) ? service.modelJobs() : null;
+        if (params.dry_run) {
+          const preview = service.previewPatch(d, patch);
+          const moved = jobsBefore && isJobDomain(d)
+            ? modelJobChanges(jobsBefore, service.modelJobs(MODEL_JOB_DOMAINS, { [d]: preview.stored }))
+            : null;
+          return ok(
+            { domain: d, dry_run: true, would_apply: preview.applied, ...(moved ? { model_jobs_moved: moved } : {}) },
+            preview.issues.map(toWarning),
+          );
+        }
+        const result = service.applyPatch(d, patch, { journalProjection: true });
         const warnings = result.issues.map(toWarning);
         // Service-side seeding contract (Phase 2): any successful programmatic
         // write means this domain is now canonically managed — env seeding for
@@ -112,7 +127,7 @@ export function registerUpdateSettings(
           });
         };
         // The notes that show the patch's keys (#746); every note for an empty patch.
-        const written = settingsNotesForKeys(d, Object.keys(params.patch));
+        const written = settingsNotesForKeys(d, Object.keys(patch));
         try {
           writeSettingsNotes(noteDeps, d, { notes: written, touchedFields: result.applied });
         } catch (noteErr) {
@@ -127,8 +142,12 @@ export function registerUpdateSettings(
           noteWriteFailed(noteErr);
         }
         const payload = domainPayload(service, d);
+        const moved = jobsBefore ? modelJobChanges(jobsBefore, service.modelJobs()) : null;
         return ok(
-          { domain: d, effective: payload.effective, stored: payload.stored, version: payload.version, applied: result.applied },
+          {
+            domain: d, effective: payload.effective, stored: payload.stored, version: payload.version, applied: result.applied,
+            ...(moved ? { model_jobs_moved: moved } : {}),
+          },
           warnings,
         );
       } catch (err) {

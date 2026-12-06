@@ -57,6 +57,20 @@ describe('runUsageReport', () => {
     expect(none.unpriced).toEqual([]);
   });
 
+  it('groups by the paying key, so a test key\'s spend is its own line (#766)', () => {
+    const rec = new UsageRecorder(db);
+    rec.recordOrThrow({ ts: '2026-07-03T01:00:00.000Z', provider: 'openrouter', service: 'curator', purpose: 'wiki-synthesis', model: 'qwen/qwen3.7-plus', inputTokens: 1_000, outputTokens: 100, keyRef: 'aaaaaaaaaaaaaaaa' });
+    rec.recordOrThrow({ ts: '2026-07-03T02:00:00.000Z', provider: 'openrouter', service: 'curator', purpose: 'wiki-synthesis', model: 'qwen/qwen3.7-plus', inputTokens: 2_000, outputTokens: 200, keyRef: 'bbbbbbbbbbbbbbbb', experiment: 'eval-wiki' });
+    rec.recordOrThrow({ ts: '2026-07-03T03:00:00.000Z', provider: 'openrouter', service: 'curator', purpose: 'wiki-synthesis', model: 'qwen/qwen3.7-plus', inputTokens: 3_000, outputTokens: 300, keyRef: 'bbbbbbbbbbbbbbbb', experiment: 'eval-wiki' });
+    const res = runUsageReport(db, { groupBy: ['provider', 'key'], provider: 'openrouter' });
+    const byKey = new Map(res.groups.map((g) => [g.key, g]));
+    expect(byKey.get('aaaaaaaaaaaaaaaa')).toMatchObject({ provider: 'openrouter', events: 1, input_tokens: 1_000 });
+    expect(byKey.get('bbbbbbbbbbbbbbbb')).toMatchObject({ provider: 'openrouter', events: 2, input_tokens: 5_000 });
+    // Rows recorded without a fingerprint group under null.
+    const all = runUsageReport(db, { groupBy: ['key'] });
+    expect(all.groups.find((g) => g.key === null)).toMatchObject({ events: 6 });
+  });
+
   it('rejects unknown group_by dims before building SQL (runtime whitelist)', () => {
     expect(() =>
       runUsageReport(db, { groupBy: ['ts; DROP TABLE usage_events; --' as never] }),

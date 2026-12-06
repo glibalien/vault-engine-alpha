@@ -59,7 +59,8 @@ export interface Memory {
   metadata?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
-  /** ISO timestamp the fact became true (engine `valid_at`); absent on older payloads. */
+  /** ISO timestamp the memory is dated by (engine `valid_at`): the first day of a time its source
+   *  states (`metadata.true_since`, #773), else the day its note gives or it was written. */
   valid_at?: string | null;
   /** Set on a memory another replaced (#717): when it stopped being true, when it was expired, and why. */
   invalid_at?: string | null;
@@ -71,8 +72,8 @@ export interface Memory {
   evidence_kind?: string;
   /** The note it was drawn from, when the Engine gives it. */
   evidence_node_id?: string | null;
-  /** Set by a project wiki build, not the Engine (#474 idea 4): the day the memory became true and
-   *  where it came from, as its line in a wiki prompt shows them. */
+  /** Set by a build, not the Engine (#474 idea 4): when the memory was noted, the time its source
+   *  states when it gives one (#773), and where it came from, as its line in a prompt shows them. */
   source_label?: string;
 }
 
@@ -557,6 +558,8 @@ export interface MemoryProposal {
   category: 'fact' | 'preference' | 'rule' | 'note';
   /** Who or what the fact is about, by name (#554): only the memory sweeps are asked for them. */
   subjects?: string[];
+  /** When the fact became true, ended or held, as the source words it (#773): only the memory sweeps give it. */
+  true_since?: string;
 }
 
 // Outcome of one curator memory-write attempt, captured on CurateResult (v1.5).

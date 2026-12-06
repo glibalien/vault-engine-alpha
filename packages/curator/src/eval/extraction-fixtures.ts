@@ -1,8 +1,9 @@
 import type { ExtractionFixture } from './extraction.js';
 
-/** Four planted-fact fixtures: a meeting note, a daily note, a clipping
+/** Five planted-fact fixtures: a meeting note, a daily note, a clipping
  *  where the correct extraction is NOTHING (tests the emit-nothing discipline),
- *  and an account sync holding rules on what may be said (#626).
+ *  an account sync holding rules on what may be said (#626), and a coffee chat whose
+ *  facts state when they began (#773).
  *  Bodies deliberately mix durable facts with ephemera. */
 export const EXTRACTION_FIXTURES: ExtractionFixture[] = [
   {
@@ -63,5 +64,22 @@ export const EXTRACTION_FIXTURES: ExtractionFixture[] = [
     ],
     rules: 2,
     subjects: ['Northwind', 'Tomas Reyes'],
+  },
+  {
+    title: 'Coffee with Lee Okafor',
+    file_path: 'Meetings/Coffee with Lee Okafor.md',
+    body: [
+      'Coffee with Lee Okafor at the usual place; it ran long.',
+      'Lee joined Contoso in July 2013 as a solutions engineer, and has led its partner team since early 2021.',
+      'Before Contoso, Lee spent five years in pre-sales at Fabrikam.',
+      'The parking garage by the office closes next month for repairs.',
+    ].join('\n'),
+    expected: [
+      'Lee Okafor joined Contoso in July 2013 as a solutions engineer',
+      'Lee Okafor has led Contoso\'s partner team since early 2021',
+      'Before Contoso, Lee Okafor spent five years in pre-sales at Fabrikam',
+    ],
+    subjects: ['Lee Okafor', 'Contoso', 'Fabrikam'],
+    statedTimes: ['July 2013', 'early 2021'],
   },
 ];

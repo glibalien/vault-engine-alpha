@@ -86,6 +86,7 @@ import { deleteStageCheckpoint, stageCheckpointStore } from './db/stage-checkpoi
 import type { StageCheckpointStore } from './stage-checkpoints.js';
 import { writeJournalEntry, type JournalScope } from './journal/writer.js';
 import { clearWikiField, type WikiFieldClear } from './wiki-field.js';
+import { jobModel } from './job-model.js';
 
 export interface CoreDeps {
   /** Strict read-only settings reload for confirmed selective refreshes. */
@@ -760,7 +761,7 @@ async function scheduledTopicAdmissionSafe(
           ...(spec.brief === undefined ? {} : { brief: spec.brief }),
           committed,
           current,
-          model: deps.config.topicEarlyRefreshAssessmentModel ?? deps.config.model,
+          model: jobModel(deps.config, 'topicEarlyRefreshAssessmentModel'),
           maxTokens: deps.config.topicEarlyRefreshAssessmentMaxTokens,
         })).assessment;
       } finally {

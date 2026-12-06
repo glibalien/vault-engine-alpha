@@ -369,7 +369,7 @@ export async function buildTopicEvidence(
   }
 
   const rendered = supplied.map(source => source.rendered);
-  // Each memory line says when it became true and which source it came from, newest first, as a
+  // Each memory line says when it was noted (and the time its source states, #773) and which source it came from, newest first, as a
   // project build's do (#474 idea 4).
   const shownMemories = withSourceLabels(
     typeof memories === 'function' ? await memories(rendered.map(source => source.id)) : memories,

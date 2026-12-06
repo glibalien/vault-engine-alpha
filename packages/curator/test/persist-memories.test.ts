@@ -120,6 +120,17 @@ describe('persistSweepMemories (v1.6)', () => {
     expect(calls[1]).not.toHaveProperty('subjects');
   });
 
+  it('passes the time a fact states to create-memory, and none when it has none (#773)', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const engine = { createMemory: async (args: Record<string, unknown>) => { calls.push(args); return { id: 1 }; } } as unknown as Engine;
+    await persistSweepMemories(engine, [
+      { content: 'Avery left Contoso in early 2018.', category: 'fact', true_since: 'early 2018' },
+      { content: 'Plain fact', category: 'fact' },
+    ], { dryRun: false, evidence });
+    expect(calls[0]).toMatchObject({ true_since: 'early 2018' });
+    expect(calls[1]).not.toHaveProperty('true_since');
+  });
+
   it('dry-run previews without engine calls', async () => {
     let called = 0;
     const engine = { createMemory: async () => { called += 1; return { id: 1 }; } } as unknown as Engine;

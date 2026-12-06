@@ -5,10 +5,12 @@
 // context window, splits semantically (src/search/chunker.ts) and embeds each
 // chunk, returning vectors: number[][]. Requests may carry a structured
 // semantic context (cycle 5) — rendering/capping lives in
-// src/search/document-embedder.ts..
+// src/search/document-embedder.ts. It also scores text pairs for the #775 merge-score trial
+// (src/search/pair-scorer.ts), loading that model on the first request.
 
 import { pipeline, env } from '@huggingface/transformers';
 import { embedRequest } from './document-embedder.js';
+import { scorePairs } from './pair-scorer.js';
 import type { WorkerRequest, WorkerMessage } from './embedder-protocol.js';
 
 const MODEL_ID = 'nomic-ai/nomic-embed-text-v1.5';
@@ -72,6 +74,17 @@ async function main(): Promise<void> {
   process.on('message', async (msg: WorkerRequest) => {
     if (msg.type === 'shutdown') {
       process.exit(0);
+    }
+
+    if (msg.type === 'score-pairs') {
+      try {
+        const scores = await scorePairs(msg.pairs, offlineModels);
+        console.log(`[embedder-worker] scored ${msg.pairs.length} pairs rss=${(process.memoryUsage().rss / 1024 / 1024).toFixed(0)}MB`);
+        send({ type: 'score-pairs-result', requestId: msg.requestId, scores });
+      } catch (err) {
+        send({ type: 'embed-error', requestId: msg.requestId, error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
     }
 
     if (msg.type === 'embed') {

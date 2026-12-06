@@ -48,6 +48,10 @@ const EXAMPLES: Record<string, { good: string; bad: string }> = {
     good: '## Current risks\n- The training budget has not been approved.\n\n## Resolved\n- Late test-device delivery: devices arrived October 7.',
     bad: '## Current risks\n- The hardware vendor may deliver test devices late.\n- The training budget is not approved.',
   },
+  'memory-labels-stay-labels': {
+    good: '## Now\nThe pilot replaces the Contoso scanning platform Acme has used since early 2021, starting with one warehouse; Acme wants the cut-over planned before November.',
+    bad: '## Now\nThe pilot replaces the Contoso platform (early 2021 (as the source gives it), noted 2026-10-05). Acme has used Fabrikam scanners since early 2024.',
+  },
   'dollar-amounts-escaped': {
     good: '## Overview\nThe pilot fee is \\$45,000, with an optional \\$12,000 training add-on.',
     bad: '## Overview\nThe pilot fee is $45,000.',

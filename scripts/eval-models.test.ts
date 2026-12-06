@@ -143,6 +143,13 @@ test('runs every eval × model × run through the child runner and keeps going a
     assert.equal(rows[0]!.results.length, 2);
     assert.match(rows[2]!.errors[0]!, /no result line \(exit 1\): no provider key/);
 
+    // A keys file is read last, over both environments: the runs pay with the test key (#766).
+    const keysFile = join(dir, 'test-keys.env');
+    writeFileSync(keysFile, 'TEST_PROVIDER_KEY=from-test-keys\n');
+    seen.length = 0;
+    await runAll(parseArgs(['--evals', 'consolidation,typing', '--engine-env', envFile, '--keys-env', keysFile, '--no-history']), runChild, () => {});
+    assert.deepEqual(seen.map((s) => s.key), ['from-test-keys', 'from-test-keys']);
+
     const entry = historyEntry(rows, { ...opts, tag: 'try' }, new Date('2026-11-16T12:00:00Z'), { sha: 'abc', dirty: false });
     assert.equal(entry.at, '2026-11-16T12:00:00.000Z');
     assert.equal(entry.tag, 'try');

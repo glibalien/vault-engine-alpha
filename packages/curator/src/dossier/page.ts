@@ -4,11 +4,13 @@ import type { Memory } from '../types.js';
 import { titleKey, type DossierRef } from './evidence.js';
 import { isPastFact, pastFactEnd, pastFactStart } from './past.js';
 import type { DossierWebResult } from './web.js';
+import { statedTime } from '../wiki-memories.js';
 
 /**
  * The dossier page as code writes it from the model's lines (#554). Each line becomes
  * `- text · noted 2026-03-04 · [[Kickoff call]] <!-- memory:812 -->`: the day comes from the
- * newest memory it cites, as the day a note recorded it (#773); a line citing only a meeting shows
+ * newest memory it cites, as the day a note recorded it (#773), or, for a memory dated by a time
+ * its source states, that time as written (`- text · early 2018 · …`); a line citing only a meeting shows
  * the meeting's day; a line citing only notes, `since` the day the model read in one of them, when
  * code finds it there (`statedDay`; a History line shows that day bare). The source comes from
  * each cited memory's note ("from a chat" for a chat memory) or each cited note. A line that cites nothing the build showed is dropped and counted.
@@ -317,7 +319,10 @@ function renderLine(line: DossierLineOutput, input: LineInput): RenderedLine | D
     const startAt = pastFactStart(last);
     const from = startAt ? input.day(startAt) : null;
     const to = end ? input.day(end) : null;
-    const when = from && to && from < to ? `${from} to ${to}` : to ? `until ${to}` : from;
+    // A time the memory's source states (#773) is shown as written, bare, with when it stopped.
+    const stated = statedTime(last);
+    const when = stated ? (to ? `${stated.wording}, until ${to}` : stated.wording)
+      : from && to && from < to ? `${from} to ${to}` : to ? `until ${to}` : from;
     const sources = [...new Set([...memories.map(memory => memorySource(memory, input.sourceTitles)), ...notes.map(note => noteLink(note.title))])];
     const markers = [...new Set(memories.map(memory => memory.id))].sort((a, b) => a - b).map(id => `<!-- memory:${id} -->`);
     const parts = [said, ...(when ? [when] : []), ...(sources.length > 0 ? [sources.join(', ')] : [])];
@@ -329,9 +334,12 @@ function renderLine(line: DossierLineOutput, input: LineInput): RenderedLine | D
   const noteDay = memoryDayText === null && meetingDay === null ? statedDay(line, text, notes, input) : null;
   const sortDay = memoryDayText ?? noteDay ?? meetingDay;
   // A memory's day is when a note recorded it (#706), not when the fact began, so it says "noted"
-  // in every section (#773, until memories carry the time a fact states). A day a cited note gives
-  // for the fact is that fact's own: "since", bare in History, as is a meeting's.
-  const when = memoryDayText !== null ? `noted ${memoryDayText}`
+  // in every section (#773). A memory dated by a time its source states (#773) shows that time as
+  // written and bare (owner, 2026-12-06: such times often mark an end, "until early 2018", so not
+  // "since"); its first day sorts the line. A day a cited note gives for the fact is that fact's
+  // own: "since", bare in History, as is a meeting's.
+  const stated = newest ? statedTime(newest) : null;
+  const when = stated !== null ? stated.wording : memoryDayText !== null ? `noted ${memoryDayText}`
     : noteDay !== null ? (section === 'History' ? noteDay : `since ${noteDay}`) : meetingDay;
   const sources = [...new Set([...memories.map(memory => memorySource(memory, input.sourceTitles)), ...notes.map(note => noteLink(note.title))])];
   const markers = [...new Set(memories.map(memory => memory.id))].sort((a, b) => a - b).map(id => `<!-- memory:${id} -->`);

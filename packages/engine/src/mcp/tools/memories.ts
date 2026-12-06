@@ -7,6 +7,7 @@ import { CONSOLIDATION_PURPOSES, type CreateMemoryArgs, type MemoryWarning } fro
 import { MAX_SUBJECTS } from '../../memories/subjects.js';
 import { backfillMemorySubjects, clearMatchedSubjects } from '../../memories/subject-backfill.js';
 import { backfillMemoryDates, undoMemoryDates } from '../../memories/date-backfill.js';
+import { backfillStatedDates, undoStatedDates } from '../../memories/stated-date-backfill.js';
 import { SUBJECT_PASS_LIMITS, clearModelSubjects, listSubjectPassMemories, writeModelSubjects } from '../../memories/subject-pass.js';
 import { ConsolidationReplay, ConsolidationReplayRefusal, REPLAY_MAX_LIMIT } from '../../memories/consolidation-replay.js';
 import { USAGE_SERVICES } from '../../usage/recorder.js';
@@ -103,6 +104,7 @@ export function registerMemoriesTools(
       dedup_threshold: z.number().min(0).max(1).optional().describe('Cosine distance threshold for dedup (0-1, default 0.06). Lower = stricter match.'),
       evidence: evidenceSchema.optional().describe('REQUIRED provenance: what this memory was created from. kind "note" needs node_id+hash; "conversation"/"curation-run" need ref. Chat/curator clients stamp this automatically — other MCP callers must supply it explicitly.'),
       subjects: subjectsSchema.optional().describe('Who or what the memory is about: the titles, aliases or [[links]] of notes of the kinds the vault map lists in entityTypes (people, companies, projects by default), or their note ids. A name no such note answers to yet is kept and matched once one does; a name several notes answer to links to none of them.'),
+      true_since: z.string().max(40).optional().describe('When the fact became true, as the source words it: a year ("2014"), a month ("July 2013") or a day, with "early", "mid" or "late" if it says so. When that period lies wholly before the note\'s date (or today), the memory is dated by its first day and the wording is kept as metadata.true_since, with the day it was noted as metadata.noted_on. Omit it when the source does not place the fact in time.'),
       usage: z.object({
         service: z.enum(USAGE_SERVICES),
         run_ref: z.string().optional(),
@@ -210,9 +212,10 @@ export function registerMemoriesTools(
   // -------------------------------------------------------------------------
   server.tool(
     'backfill-memory-dates',
-    'Date the memories drawn from notes by their notes, as new ones are: each live memory whose source note has a readable date (its date field, else the last date in its title) gets that day as valid_at, so a fact from an old note no longer lists as new. A date the merge check gave (one that differs from when the memory was written) is kept, unless it is later than the note\'s day. Memories from chats, and notes with no date, are left as they are. Previews by default (dry_run true): how many memories change, and samples with the old and new date. Each change is kept in the memory\'s history; undo: true puts back the old dates on the memories nothing has changed since.',
+    'Date the memories drawn from notes by their notes, as new ones are: each live memory whose source note has a readable date (its date field, else the last date in its title) gets that day as valid_at, so a fact from an old note no longer lists as new. A date the merge check gave (one that differs from when the memory was written) is kept, unless it is later than the note\'s day. Memories from chats, and notes with no date, are left as they are. With from "text", date each live memory instead by the one time its own text states after a preposition ("As of 2020", "until early 2018", "joined in July 2013"), when that period lies wholly before its current date: valid_at becomes the period\'s first day, and metadata keeps the wording (true_since) and the date it had (noted_on); a text naming several times is left alone. Previews by default (dry_run true): how many memories change, and samples with the old and new date. Each change is kept in the memory\'s history; undo: true puts back the old dates (and, for text, the metadata) on the memories nothing has changed since.',
     {
       dry_run: z.boolean().default(true).describe('Preview without writing (default). Pass false to write.'),
+      from: z.enum(['note', 'text']).default('note').describe('note: date by the source note (default). text: date by the one time the memory\'s text states.'),
       undo: z.boolean().default(false).describe('Put back the dates the backfill replaced instead of dating any.'),
       samples: z.number().int().min(0).max(50).default(10).describe('How many changed memories to show.'),
     },
@@ -220,9 +223,13 @@ export function registerMemoriesTools(
       try {
         // A chat client's changes are marked on the memories, as the other memory tools do (#532).
         const changedBy = editor(extra);
-        const data = params.undo
-          ? undoMemoryDates(service.database, { dryRun: params.dry_run, changedBy })
-          : backfillMemoryDates(service.database, { dryRun: params.dry_run, samples: params.samples, changedBy });
+        const data = params.from === 'text'
+          ? params.undo
+            ? undoStatedDates(service.database, { dryRun: params.dry_run, changedBy })
+            : backfillStatedDates(service.database, { dryRun: params.dry_run, samples: params.samples, changedBy })
+          : params.undo
+            ? undoMemoryDates(service.database, { dryRun: params.dry_run, changedBy })
+            : backfillMemoryDates(service.database, { dryRun: params.dry_run, samples: params.samples, changedBy });
         return ok(data);
       } catch (e) {
         return fail('INTERNAL_ERROR', e instanceof Error ? e.message : String(e));

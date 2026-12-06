@@ -21,6 +21,7 @@ import { readExplicitNullFields } from '../../fields/explicit-null.js';
 import { MemoryService } from '../../memories/service.js';
 import { memoriesBearingOn } from '../../memories/bearing.js';
 import { textHashOf } from '../../notes/text-hash.js';
+import { wikiBuildChanges } from '../../wiki/build-changes.js';
 
 const paramsShape = {
   node_id: z.string().optional(),
@@ -28,6 +29,7 @@ const paramsShape = {
   title: z.string().optional(),
   include_provenance: z.boolean().optional(),
   include_memories: z.boolean().optional().describe('Add the memories that bear on this node: scoped to it or drawn from it, then those naming it as a subject, then its project\'s (see the description)'),
+  include_wiki_changes: z.boolean().optional().describe('On a project wiki\'s home page, add what has changed in the project since the wiki\'s last build (see the description)'),
   include_embeds: z.boolean().optional().default(true),
   max_embeds: z.number().optional().default(20),
   expand: z.object({
@@ -68,7 +70,7 @@ export function registerGetNode(
   let memoryService: MemoryService | undefined;
   server.tool(
     'get-node',
-    'Returns full details for a single node. Specify exactly one of: node_id, file_path, or title. Optional expand={types, direction?, max_nodes?} fetches one-hop neighbor nodes matching the given types, ranked by file_mtime DESC, capped at max_nodes (default 10, hard max 25). direction is "outgoing" (default), "incoming", or "both". When provided, the response includes expanded (map keyed by node_id with {id,title,types,fields,body}) and expand_stats ({returned,considered,truncated}). link_counts gives {incoming, outgoing, unresolved}: how many distinct notes link here, how many this node links to, and how many it links to that do not exist (the same counts query-nodes filters and sorts on). include_memories:true adds memories, the live memories that bear on this node: those scoped to it or drawn from it, then those that name it as a subject (a person\'s or a company\'s, from any note or chat), then the memory set of each project it is filed under, with preferences, corrections and rules first and newest first within each, up to about 6,000 characters (memory_stats gives {returned,considered,truncated}). Each names its source (evidence_kind, evidence_node_id or evidence_ref, created_at) and via ("node", "subject" or "project"); open the source before relying on a memory. list-memories with search_mode "semantic" finds memories by meaning.',
+    'Returns full details for a single node. Specify exactly one of: node_id, file_path, or title. Optional expand={types, direction?, max_nodes?} fetches one-hop neighbor nodes matching the given types, ranked by file_mtime DESC, capped at max_nodes (default 10, hard max 25). direction is "outgoing" (default), "incoming", or "both". When provided, the response includes expanded (map keyed by node_id with {id,title,types,fields,body}) and expand_stats ({returned,considered,truncated}). link_counts gives {incoming, outgoing, unresolved}: how many distinct notes link here, how many this node links to, and how many it links to that do not exist (the same counts query-nodes filters and sorts on). include_memories:true adds memories, the live memories that bear on this node: those scoped to it or drawn from it, then those that name it as a subject (a person\'s or a company\'s, from any note or chat), then the memory set of each project it is filed under, with preferences, corrections and rules first and newest first within each, up to about 6,000 characters (memory_stats gives {returned,considered,truncated}). Each names its source (evidence_kind, evidence_node_id or evidence_ref, created_at) and via ("node", "subject" or "project"); open the source before relying on a memory. list-memories with search_mode "semantic" finds memories by meaning. include_wiki_changes:true on a project wiki\'s home page adds wiki_changes, what its build would read differently now: the project\'s status, meetings, notes, tasks, contacts and companies that changed since its last build, which is why a home\'s wiki_status reads behind. It gives counts ({kind, change, count}) and up to 100 changes ({kind, change, id, title, from?, to?}; change is new, added, edited, done, status, due, removed or deleted), omitted, and matches_build (true when the project again matches that build). kept:false when that build\'s evidence was not kept (built before the Engine kept it); null on any other note.',
     paramsShape,
     async (params) => {
       const { node_id, file_path, title } = params;
@@ -180,6 +182,15 @@ export function registerGetNode(
 
         if (params.include_provenance) resultObj.provenance_observation = observeNode(db, node.id);
         if (params.include_memories) Object.assign(resultObj, memoriesBearingOn(memoryService!, node.id));
+        if (params.include_wiki_changes) {
+          try {
+            resultObj.wiki_changes = wikiBuildChanges(db, node.id);
+          } catch (err) {
+            // The node is still worth returning; the panel then says only that notes changed.
+            console.warn(`[get-node] could not compare ${node.id} with its wiki's last build: ${err instanceof Error ? err.message : String(err)}`);
+            resultObj.wiki_changes = null;
+          }
+        }
         const catalog = outgoing.length ? buildReferenceCatalog(db) : null;
         const version = readReferencePolicyVersion(db);
         const warnings = buildReferenceWarnings(outgoing.map(row => {

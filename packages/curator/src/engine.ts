@@ -1088,6 +1088,9 @@ export class Engine {
     metadata?: Record<string, unknown>;
     /** Who or what the memory is about, by name (#554). The Engine resolves them. */
     subjects?: string[];
+    /** When the fact began, ended or held, as the source words it (#773). The Engine dates the
+     *  memory by it when it reads it as a time before the note; an older Engine drops it. */
+    true_since?: string;
     /** First-class provenance (Memories v3 §3). REQUIRED by the engine once P2 enforcement flips. */
     evidence?: { kind: 'note' | 'curation-run' | 'conversation'; node_id?: string; hash?: string; ref?: string };
     /** The run (and source) the consolidation call, if any, is spent under; `purpose` names a run

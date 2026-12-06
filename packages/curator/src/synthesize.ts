@@ -164,7 +164,10 @@ export function parseMemories(input: unknown): MemoryProposal[] {
       ? (o.category as MemoryProposal['category'])
       : 'fact';
     const subjects = parseSubjects(o.subjects);
-    out.push({ content, category, ...(subjects.length > 0 ? { subjects } : {}) });
+    // The time the fact states (#773), as written; the Engine reads it and ignores what isn't a time.
+    const trueSince = typeof o.true_since === 'string' ? o.true_since.trim().replace(/\s+/g, ' ') : '';
+    out.push({ content, category, ...(subjects.length > 0 ? { subjects } : {}),
+      ...(trueSince !== '' && trueSince.length <= 40 ? { true_since: trueSince } : {}) });
   }
   return out;
 }

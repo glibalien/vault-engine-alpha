@@ -47,6 +47,7 @@ import { createDispatchingLlmClient } from './llm/index.js';
 import { providerForModel } from './llm/provider-for-model.js';
 import type { LlmClient, StructuredCallResult } from './llm/types.js';
 import { buildRuntimeConfig, vaultFromPayload } from './settings.js';
+import { jobModel } from './job-model.js';
 
 const ZERO_USAGE = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 } as const;
 
@@ -646,12 +647,10 @@ export async function runCaptureEval(options: {
   const standaloneJudgeFailures: string[] = [];
   const plannerComposerModel = options.mode === 'offline'
     ? 'offline-deterministic'
-    : config.conversationCaptureModel ?? config.model;
+    : jobModel(config, 'conversationCaptureModel');
   const coverageModel = options.mode === 'offline'
     ? 'offline-deterministic'
-    : config.conversationCaptureCoverageModel
-      ?? config.conversationCaptureModel
-      ?? config.model;
+    : jobModel(config, 'conversationCaptureCoverageModel');
   for (const fixture of fixtures) {
     const evaluated = await evaluateCaptureEvalFixture(fixture, {
       config,

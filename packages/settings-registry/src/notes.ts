@@ -118,7 +118,7 @@ const ENGINE_GROUPS: readonly SettingsGroup[] = [
   {
     name: 'Models',
     summary: 'Reading attachments (audio, images, scanned PDFs) and the model that merges memories.',
-    keys: ['extractionEnabled', 'visionProvider', 'visionModel', 'memoryConsolidationModel'],
+    keys: ['extractionEnabled', 'visionProvider', 'visionModel', 'memoryConsolidationModel', 'memoryMergeScores'],
   },
   {
     name: 'Backups and retention',

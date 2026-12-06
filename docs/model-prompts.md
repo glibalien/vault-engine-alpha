@@ -103,6 +103,8 @@ Rewritten in plain words: the capture prompts (#599), the wiki page, page-rewrit
 
 Reviewed and kept as written, because they already say plainly what the input is, what to return and the rules: the memory sweep, conversation sweep, memory reconciler, type classifier, topic inference, the chat prompts and the vision prompts. The topology planner is left to #474.
 
+Since then, #773 added one sentence to each memory sweep (`EXTRACT_SYSTEM_PROMPT`, `CONVERSATION_EXTRACT_SYSTEM_PROMPT`) asking for the time a fact states in `true_since`. An override of either prompt doesn't carry it until it is edited to.
+
 ## Changing a prompt
 
 - A changed built-in reaches every install that has no override for it, at the next deploy.
@@ -135,3 +137,6 @@ npm run eval:models -- --models "Qwen 3.7 Plus,DeepSeek V4 Pro" --runs 3 --judge
   uncommitted changes, every row and every eval's raw result). Commit it to keep the trend. On the production host, run in a throwaway clone and copy
   the line back, or pass `--history <file>`; `--no-history` writes none.
 - Each eval also takes `--json`, which adds the one result line the runner reads.
+- Pay for these runs with the separate test key, not the services' keys: add
+  `--keys-env ~/.config/vault-engine/test-keys.env`. It is read last, over both environments
+  (Curator README, "Paying for tests with a separate key", #766).

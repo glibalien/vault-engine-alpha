@@ -18,8 +18,10 @@ import {
   upgradeToMemoryConsolidationPending,
   upgradeToMemoryChangedBy,
   upgradeToMemorySubjects,
+  upgradeToMemoryMergeScores,
   upgradeToProvenance,
   upgradeToWikiStatusVersions,
+  upgradeToWikiEvidenceSnapshots,
   upgradeToFallbackEvents,
 } from '../../src/db/migrate.js';
 
@@ -48,9 +50,11 @@ export function createTestDb(options: { verbose?: (message?: unknown) => void } 
   upgradeToMemoryConsolidationPending(db);
   upgradeToMemoryChangedBy(db);
   upgradeToMemorySubjects(db);
+  upgradeToMemoryMergeScores(db);
   ensureMetaTable(db);
   upgradeToProvenance(db);
   upgradeToWikiStatusVersions(db);
+  upgradeToWikiEvidenceSnapshots(db);
   upgradeToFallbackEvents(db);
   return db;
 }

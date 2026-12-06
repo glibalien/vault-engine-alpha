@@ -22,12 +22,32 @@ describe('memories in a project build (#474 idea 4)', () => {
       '## OWNER MEMORIES (the owner\'s own standing notes: follow them)',
       '- Owner rule.',
       '',
-      '## MEMORIES (durable facts about this project from earlier notes, conversations and wiki builds; newest first, each with the day it became true and where it came from)',
-      '- [fact] 2026-11-03, from a note: Newer fact.',
-      '- [fact] 2026-11-01, from a wiki build: From a build.',
-      '- [fact] 2026-10-20, from a chat: Said in chat.',
-      '- [fact] 2026-10-01, from "Kickoff \'call\'": Older fact.',
+      '## MEMORIES (durable facts about this project from earlier notes, conversations and wiki builds; newest first, each with the day it was noted, the time it states when its source gives one, and where it came from)',
+      '- [fact] noted 2026-11-03, from a note: Newer fact.',
+      '- [fact] noted 2026-11-01, from a wiki build: From a build.',
+      '- [fact] noted 2026-10-20, from a chat: Said in chat.',
+      '- [fact] noted 2026-10-01, from "Kickoff \'call\'": Older fact.',
       '',
+    ]);
+  });
+
+  it('shows the time a memory\'s source states, and the day it was noted (#773)', () => {
+    const [labelled] = withSourceLabels([
+      memory(1, 'Avery left Contoso in early 2018.', { valid_at: '2018-01-01T00:00:00.000Z', evidence_kind: 'note', evidence_node_id: 'n1',
+        metadata: { true_since: 'early 2018', noted_on: '2026-08-18' } }),
+    ], new Map([['n1', 'Northwind call']]), day);
+    expect(labelled!.source_label).toBe('early 2018 (as the source gives it), noted 2026-08-18, from "Northwind call"');
+  });
+
+  it('lists a memory dated by a time its source states by the day it was noted (#773)', () => {
+    const memories = withSourceLabels([
+      memory(1, 'Older fact.', { valid_at: '2026-10-01T00:00:00.000Z', evidence_kind: 'note', evidence_node_id: 'n1' }),
+      memory(2, 'Led the team since early 2021.', { valid_at: '2021-01-01T00:00:00.000Z', evidence_kind: 'note', evidence_node_id: 'n1',
+        metadata: { true_since: 'early 2021', noted_on: '2026-11-03' } }),
+    ], new Map([['n1', 'Kickoff']]), day);
+    expect(renderWikiMemories(memories, 'project').lines.slice(1, 3)).toEqual([
+      '- [fact] early 2021 (as the source gives it), noted 2026-11-03, from "Kickoff": Led the team since early 2021.',
+      '- [fact] noted 2026-10-01, from "Kickoff": Older fact.',
     ]);
   });
 

@@ -415,7 +415,20 @@ they still hold the earlier values and win when read again.
 
 The static schema and defaults live in
 [`@vault/settings-registry`](../settings-registry/README.md). The `get-settings` and
-`update-settings` MCP tools expose the same configuration to agents. Environment
+`update-settings` MCP tools expose the same configuration to agents.
+
+**Which model each job uses (#568).** `get-settings` returns `model_jobs`: for each job
+that calls a model (the Curator's wiki stages, sweeps and runs, the Engine's memory
+merging, image and scanned-PDF reading, audio and search embeddings, chat replies, titles
+and board requests), the setting it reads, what runs, and why: its own setting, the
+setting it inherits when empty, its default, or a fixed model no setting names. It says
+when a setting has no effect (`visionModel` while `visionProvider` is `gemini`; a job
+whose feature is off) and when a stored model no longer matches an enabled catalog note,
+with what runs instead. `update-settings` lists the jobs a patch moved
+(`model_jobs_moved`); with `dry_run: true` it writes nothing and lists the jobs the
+patch would move. `Settings/Curator/Models.md`, `Settings/Engine/Models.md` and
+`Settings/Chat.md` show the same table, as of the note's last write (a change to one of
+its settings, or an Engine start); `get-settings` is the table as it is now. Environment
 variables marked as migrated in `.env.example` are first-boot seed inputs only;
 change the generated note after seeding.
 
@@ -609,7 +622,10 @@ The registered surface spans:
   `find-missing-nodes` lists the names that have no note (see [Names with no note](#names-with-no-note)),
   and `list-inline-tags` lists the `#tags` in notes' text (see [Inline tags](#inline-tags)).
 - **Wikis:** project evidence, managed-region writes, and deterministic page
-  reconciliation used by Curator.
+  reconciliation used by Curator. `get-node` with `include_wiki_changes: true` on a project
+  wiki's home returns `wiki_changes`: the project's status, meetings, notes, tasks, contacts
+  and companies that changed since the home's last build, which is why its `wiki_status`
+  reads behind (#781).
 - **Memory:** create, read, update, expire or purge, list with an optional full-text
   or meaning-based (`search_mode: "semantic"`) query, near-pair discovery,
   consolidation replay, and Markdown-projection refresh. `get-node` and
@@ -1763,12 +1779,15 @@ estimation; callers must not supply estimated dollars in this field. Existing
 callers that send only raw units retain their prior behavior.
 
 `usage-report` adds `sweep`, `run`, `source`, `stage`, `target`, `outcome`,
-`reported_model`, and `cost_basis` grouping dimensions, `sweep_ref`/`run_ref`/
+`reported_model`, `cost_basis` and `key` grouping dimensions, `sweep_ref`/`run_ref`/
 `source_ref` filters, and group `offset`. Actual and estimated dollars are returned
 separately with their event counts, unpriced counts and Curator usage-completeness
 counts. `cost_usd` remains the backward-compatible known subtotal. It must not be
 presented as a complete bill when pricing or capture is incomplete. Group limits
 do not limit totals. Null attribution means unavailable, not a guessed value.
+`key` is the paying key's fingerprint (`key_ref`, the first 16 hex characters of its SHA-256),
+so `["provider","key"]` puts spend on a separate test key on its own line (#766). Rows recorded
+without a fingerprint (older rows, the plugin) group under null.
 
 The automatic `usage-curator-sweeps.csv` export uses the same cost classifications.
 The existing raw and summary exports remain compatible. Curator's separate

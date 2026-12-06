@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MODEL_PROVIDERS } from '@vault/settings-registry';
 import type { Config } from './config.js';
 import { supportsReasoningBudget, type LlmClient, type WikiCallContext } from './llm/types.js';
+import { jobModel } from './job-model.js';
 
 export type WikiPolicyStage = 'planning' | 'page' | 'home';
 export type WikiReasoningChoice = 'inherit' | 'provider-default' | 'none' | 'low' | 'medium' | 'high';
@@ -42,7 +43,7 @@ const prefix = { planning: 'wikiPlanning', page: 'wikiPage', home: 'wikiHome' } 
 
 /** The stage's own model when configured, else the shared synthesis model. */
 export function resolveWikiModel(config: Config, stage: WikiPolicyStage): string {
-  return config[`${prefix[stage]}Model`] ?? config.model;
+  return jobModel(config, `${prefix[stage]}Model`);
 }
 
 export function resolveWikiMaxTokens(config: Config, stage: WikiPolicyStage): number {

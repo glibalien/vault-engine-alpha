@@ -5,7 +5,8 @@ import { reconciliationSummary, type ReconciliationSummary } from './openrouter-
 
 export type UsageGroupDim =
   | 'day' | 'provider' | 'model' | 'service' | 'purpose'
-  | 'conversation' | 'experiment' | 'variant' | 'sweep' | 'run' | 'source' | 'stage' | 'target' | 'outcome' | 'reported_model' | 'cost_basis';
+  | 'conversation' | 'experiment' | 'variant' | 'sweep' | 'run' | 'source' | 'stage' | 'target' | 'outcome' | 'reported_model' | 'cost_basis'
+  | 'key';
 
 export interface UsageReportParams {
   groupBy?: UsageGroupDim[] | undefined;
@@ -57,6 +58,8 @@ const GROUP_COLS: Record<Exclude<UsageGroupDim, 'day'>, string> = {
   outcome: OUTCOME_COLUMN,
   reported_model: REPORTED_MODEL_COLUMN,
   cost_basis: 'cost_basis',
+  // The paying key's fingerprint (#345): spend on a separate test key is its own group (#766).
+  key: 'key_ref',
 };
 
 const SUMS = `

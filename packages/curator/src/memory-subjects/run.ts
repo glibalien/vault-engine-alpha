@@ -34,6 +34,7 @@ import {
 } from '../on-demand/run.js';
 import { catalogPricing } from '../pricing.js';
 import { parseSubjects } from '../synthesize.js';
+import { jobModel, modelSettingOf } from '../job-model.js';
 
 /**
  * Subjects for memories by a model, on demand (#554, slice 2): the second half of the owner's
@@ -79,15 +80,15 @@ export const SUBJECT_RUN_LIMITS = {
 export const SUBJECT_RUN_JOB = 'guess-memory-subjects' as const;
 
 /** The job as the shared runner sees it. The model is the nightly memory sweep's: `memorySweepModel`, or `model` when that is not set. */
-export function subjectRunJob(config: Pick<Config, 'memorySweepModel'>): OnDemandJobSpec {
+export function subjectRunJob(config: Pick<Config, 'memorySweepModel' | 'model'>): OnDemandJobSpec {
   return {
-    job: SUBJECT_RUN_JOB, noun: 'subject', modelSetting: config.memorySweepModel ? 'memorySweepModel' : 'model', journalFn: 'memory-sweep',
+    job: SUBJECT_RUN_JOB, noun: 'subject', modelSetting: modelSettingOf(config, 'memorySweepModel'), journalFn: 'memory-sweep',
     undo: undoRecordedSubjects,
   };
 }
 
 function modelOf(deps: OnDemandDeps): { model: string; provider: string | null } {
-  const model = deps.config.memorySweepModel ?? deps.config.model;
+  const model = jobModel(deps.config, 'memorySweepModel');
   return { model, provider: deps.config.modelProviders?.[model] ?? null };
 }
 

@@ -31,6 +31,10 @@ export const EXTRACT_TOOL: { name: string; description: string; schema: JsonSche
               type: 'array', items: { type: 'string' },
               description: 'The people, companies and projects the fact is about, each by its full name as the source gives it; never the owner. Empty when it is only about the owner.',
             },
+            true_since: {
+              type: 'string',
+              description: 'When the fact began, ended or held, as the source words it: a year ("2014"), a month ("July 2013") or a day, with "early", "mid" or "late" if it says so. Omit when the source does not place the fact in time.',
+            },
           },
           required: ['content'],
         },

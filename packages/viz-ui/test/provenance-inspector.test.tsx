@@ -471,6 +471,31 @@ describe('the wiki card on a project wiki page (#545)', () => {
     expect(rebuild).toHaveBeenCalledWith('Project Alpha');
   });
 
+  it('names what changed since the build, and lists it with links (#781)', async () => {
+    const opened = vi.fn(async () => {});
+    const changes = {
+      kept: true, matches_build: false, omitted: 0,
+      counts: [{ kind: 'meeting', change: 'new', count: 1 }],
+      changes: [{ kind: 'meeting', change: 'new', id: 'sync', title: 'Weekly sync' }],
+    };
+    const base = wikiEngine(nodes, true);
+    const engine = vi.fn<CallFn>((req) => req.name === 'get-node' && req.arguments.include_wiki_changes
+      ? Promise.resolve(env({ ...nodes[0]!, wiki_changes: changes }))
+      : base(req));
+    renderInspector(engine, { target: { nodeId: 'home', title: 'Project Alpha Wiki', path: 'Project Alpha Wiki.md' },
+      onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: controlApi(curatorStatus('Project Alpha')), onOpenNode: opened });
+    const wikiRow = within(await findStatusRow('Wiki'));
+    expect(await wikiRow.findByText(/^1 new meeting since its .+ build: Weekly sync\.$/)).toBeTruthy();
+    expect(engine).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'get-node', arguments: { node_id: 'home', include_embeds: false, include_wiki_changes: true },
+    }));
+    const region = within(await card());
+    fireEvent.click(region.getByText('What changed since the last build'));
+    expect(region.getByText('New meeting')).toBeTruthy();
+    fireEvent.click(region.getByRole('button', { name: 'Weekly sync' }));
+    await waitFor(() => expect(opened).toHaveBeenCalledWith('sync', expect.any(Function)));
+  });
+
   it('reads the home\'s status from a sub-page and opens the home', async () => {
     const opened = vi.fn(async () => {});
     renderInspector(wikiEngine(nodes, true), { target: { nodeId: 'sub', title: 'Project Alpha Wiki - Risks', path: 'x.md' },

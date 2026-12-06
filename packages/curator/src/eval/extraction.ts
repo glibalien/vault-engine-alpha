@@ -15,6 +15,9 @@ export interface ExtractionFixture {
   /** The subjects the facts should name between them, by full name (#554): checked by name, not
    *  judged. Absent: none expected. */
   subjects?: string[];
+  /** The times the facts should state in true_since, as the note words them (#773): checked by
+   *  wording, not judged. Absent: none expected. */
+  statedTimes?: string[];
 }
 
 /** The owner the extraction eval names to the model: the fixtures' "Avery" (never a subject). */

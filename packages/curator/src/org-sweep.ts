@@ -10,6 +10,7 @@ import type { RunTrigger } from './db/runs.js';
 import type { JsonSchema, LlmClient } from './llm/types.js';
 import { orgLedgerHash, upsertOrgLedger } from './db/org-sweep.js';
 import { RejectionBreaker } from './rejection-breaker.js';
+import { jobModel } from './job-model.js';
 
 const ORG_CLASSIFY_BODY_MAX_CHARS = 100_000;
 
@@ -300,7 +301,7 @@ async function runTypingPass(
   // Machinery-owned types (e.g. wiki, transcript) are excluded at the enum
   // level — the classifier cannot emit what it cannot see. The full catalog
   // still reaches the move pass, so excluded types route normally.
-  const model = config.orgSweepModel ?? config.model;
+  const model = jobModel(config, 'orgSweepModel');
   const classifier = buildClassifier(offerableTypes(catalog, config), model);
 
   let untyped: Awaited<ReturnType<Engine['listUntypedNodes']>>;

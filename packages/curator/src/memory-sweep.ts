@@ -18,6 +18,7 @@ import { RejectionBreaker } from './rejection-breaker.js';
 import { SPEND_LIMIT_TEXT } from './llm/diagnostics.js';
 import { fieldValue } from './evidence.js';
 import { localDate } from './date-line.js';
+import { jobModel } from './job-model.js';
 
 export { EXTRACT_TOOL, parseExtractedFacts, parseUnsupportedIds } from './memory-extract.js';
 
@@ -32,6 +33,8 @@ A durable fact is a standalone, self-contained statement that will still be true
 A rule on what may or may not be said, shared or claimed is durable too: a name or wording to use or avoid, a date or detail not to give, material to keep internal, a claim not to make. Give each one the category "rule". Use "preference" for a person's likes and habits, and "fact" for everything else.
 
 For each fact, list in subjects the people, companies and projects it is about, each by its full name as the note gives it (a person's first and last name when the note has both). Never list the vault's owner, named at the top when known. Leave subjects empty when the fact is only about the owner.
+
+When the note says when a fact began, ended or held ("joined in July 2013", "left in early 2018", "as of 2020"), give that time in true_since as the note words it; leave true_since out otherwise.
 
 Do NOT extract:
 - Summaries or restatements of what the note is about
@@ -301,7 +304,7 @@ async function sweep(deps: MemorySweepDeps, db: Database.Database, dryRun: boole
   const result: MemorySweepResult = {
     ...emptyResult(dryRun), ran: true, scanned: candidates.length, liveMemoryTotal: known.total,
   };
-  const model = config.memorySweepModel ?? config.model;
+  const model = jobModel(config, 'memorySweepModel');
   let capLeft = config.memorySweepCap;
   let extractionsLeft = config.memorySweepExtractionCap ?? SWEEP_EXTRACTION_CAP;
   let halted = false; // fact cap hit — every later note needing extraction defers whole

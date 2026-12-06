@@ -18,11 +18,12 @@ import {
   upgradeToMemories, upgradeToMemoriesV2, upgradeToMemoriesV3, upgradeToRicherFts,
   upgradeToMemoryNoteReceipts,
   upgradeToMemoryHistory,
-  upgradeToMemoryConsolidationPending, upgradeToMemoryChangedBy, upgradeToMemorySubjects, upgradeToOAuthReuseTimes,
+  upgradeToMemoryConsolidationPending, upgradeToMemoryChangedBy, upgradeToMemorySubjects, upgradeToMemoryMergeScores, upgradeToOAuthReuseTimes,
   upgradeToFallbackEvents,
   dropRetiredNodeFacts,
   upgradeToProvenance,
   upgradeToWikiStatusVersions,
+  upgradeToWikiEvidenceSnapshots,
 } from './db/migrate.js';
 import { createServer } from './mcp/server.js';
 import type { ToolSurface } from './mcp/tool-surface.js';
@@ -55,7 +56,7 @@ import { recordFallback } from './fallbacks/record.js';
 import { KnownWebAddresses } from './web/known-addresses.js';
 import { ExtractionCache } from './extraction/cache.js';
 import { TranscriptStore } from './extraction/transcript-store.js';
-import { createSubprocessEmbedder, resolveModelsDir, type Embedder } from './search/embedder.js';
+import { createSubprocessEmbedder, resolveModelsDir, type Embedder, type PairScorer } from './search/embedder.js';
 import { createEmbeddingIndexer, type EmbeddingIndexer } from './search/indexer.js';
 import { CURRENT_SEARCH_VERSION, getSearchVersion, setSearchVersion, planSearchUpgrade } from './db/search-version.js';
 import { backfillResolvedTargets } from './resolver/refresh.js';
@@ -69,6 +70,7 @@ import { startUsageCsvReports } from './usage/csv-reports.js';
 import { createConsolidator } from './mcp/tools/memory-consolidation.js';
 import { wikiTimeZone } from './wiki/today.js';
 import { MemoryService } from './memories/service.js';
+import { MergeScoreRecorder } from './memories/merge-scores.js';
 import { MemoryNoteReceipts } from './memories/note-receipts.js';
 import { MemoryNoteIngest } from './memories/note-ingest.js';
 import { MemoryNoteProjection } from './memories/note-projection.js';
@@ -142,9 +144,11 @@ upgradeToMemoryHistory(db); // reactivation + in-place edit history (#300)
 upgradeToMemoryConsolidationPending(db); // memories added without consolidation, for replay (#346)
 upgradeToMemoryChangedBy(db); // which chat client last wrote a memory (#532)
 upgradeToMemorySubjects(db); // what each memory is about (#554)
+upgradeToMemoryMergeScores(db); // merge scores of the record-only trial (#775)
 upgradeToOAuthReuseTimes(db); // when a token was revoked and a code exchanged (#533)
 upgradeToProvenance(db); // independent retained-input domain
 upgradeToWikiStatusVersions(db); // wiki home versions only a status write produced (#547)
+upgradeToWikiEvidenceSnapshots(db); // the evidence behind each build's stamp, to say what moved (#781)
 dropRetiredNodeFacts(db); // node facts retired 2026-11-09 (#352)
 upgradeToRicherFts(db); // finding #4a - widen nodes_fts; must run after ensureMetaTable
 
@@ -399,7 +403,7 @@ const memoryConsolidator = MODEL_PROVIDERS.some(provider => providerClients.has(
 // --- Phase 4: Embedding indexer (subprocess-isolated) ---
 // Skipped in --normalize mode: saves ~1.5 GB ONNX arena; any fullIndex deletions leak embedding rows until the next server-mode startup cleans them up.
 let embeddingIndexer: EmbeddingIndexer | undefined;
-let embedderRef: (Embedder & { shutdown(): Promise<void> }) | undefined;
+let embedderRef: (Embedder & PairScorer & { shutdown(): Promise<void> }) | undefined;
 
 if (!args.normalize) {
   const modelsDir = resolveModelsDir(vaultPath, process.env.EMBEDDER_MODELS_DIR);
@@ -447,9 +451,15 @@ try {
 // Settings/Memories.md note ingest path reuse one instance so prepared
 // statements, dedup posture, and versioning rules are identical.
 // Constructed after embedderRef + memoryConsolidator are resolved (above).
+// The #775 trial scores merge decisions in the embedder's worker while memoryMergeScores is
+// `record`, read at each decision; it changes none of them.
+const mergeScores = embedderRef
+  ? new MergeScoreRecorder(db, embedderRef, () => settingsService.engine().memoryMergeScores)
+  : undefined;
 const memoryService = new MemoryService(db, {
   ...(embedderRef ? { embedder: embedderRef } : {}),
   ...(memoryConsolidator ? { consolidator: memoryConsolidator } : {}),
+  ...(mergeScores ? { mergeScores } : {}),
 });
 // Memory note ingest: compose the existing settings change hook so both
 // SettingsIngest and MemoryNoteIngest see watcher events; each filters exact
@@ -736,6 +746,7 @@ async function shutdown(): Promise<void> {
   await watcher.close();
   await mutex.onIdle();
   await embeddingIndexer?.drain();
+  mergeScores?.stop();
   await embedderRef?.shutdown();
   db.close();
   process.exit(0);

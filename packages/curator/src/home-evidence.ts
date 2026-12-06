@@ -290,7 +290,7 @@ export async function prepareHomeEvidence(input: HomeEvidenceInput): Promise<Rec
 }
 
 
-/** A project build's memories with the day each became true and where it came from (#474 idea 4),
+/** A project build's memories with when each was noted (and the time its source states, #773) and where it came from (#474 idea 4),
  *  as their lines in a wiki prompt show them. A requested page labels its memories the same way (#631). */
 export function labelProjectMemories(memories: readonly Memory[], evidence: ProjectEvidence, reads: readonly EngineNode[],
   candidates: readonly GapFillCandidate[], timeZone: string | undefined): Memory[] {

@@ -16,6 +16,7 @@ import {
   lastConversationSweepAt, setLastConversationSweepAt,
 } from './db/conversation-sweep.js';
 import { RejectionBreaker } from './rejection-breaker.js';
+import { jobModel } from './job-model.js';
 
 // ---------------------------------------------------------------------------
 // Extraction prompt
@@ -30,6 +31,8 @@ A durable fact is standalone and still true months from now: standing preference
 A standing rule the user gives on what may or may not be said, shared or claimed is durable too: a name or wording to use or avoid, a date or detail not to give, material to keep internal, a claim not to make. Give each one the category "rule". Use "preference" for the user's likes and habits, and "fact" for everything else.
 
 For each fact, list in subjects the other people, companies and projects it is about, each by its full name as the conversation gives it (a person's first and last name when either side gives both). Never list the user. Leave subjects empty when the fact is only about the user.
+
+When the user says when a fact began, ended or held ("joined in July 2013", "left in early 2018", "as of 2020"), give that time in true_since as the user words it; leave true_since out otherwise.
 
 Do NOT extract:
 - Instructions to the assistant. "Attach the meeting summary to that node" is a request, not a fact. Most of this corpus is vault operations; expect nothing from them.
@@ -288,7 +291,7 @@ async function sweep(
   const result: ConversationSweepResult = {
     ...emptyResult(dryRun), ran: true, scanned: candidates.length, liveMemoryTotal,
   };
-  const model = config.conversationSweepModel ?? config.model;
+  const model = jobModel(config, 'conversationSweepModel');
   let capLeft = config.conversationSweepCap;
   let halted = false;
 
@@ -428,6 +431,7 @@ async function sweep(
         source: 'curator', scope: 'vault',
         content: f.content, ...(f.category !== undefined ? { category: f.category } : {}),
         ...(f.subjects && f.subjects.length > 0 ? { subjects: f.subjects } : {}),
+        ...(f.true_since !== undefined ? { true_since: f.true_since } : {}),
         evidence: { kind: 'conversation', ref: meta.id, hash },
         usage: { runRef, sourceRef: 'conversation-sweep' },
       }, dryRun, 'conversation memory'));

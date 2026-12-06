@@ -545,7 +545,7 @@ it('shows a rebuilt page the memory pairs nothing has settled, as a full build d
   expect(user.evidence).toContain('## UNSETTLED CONFLICTS');
   // A midnight-UTC date is that day in any zone (#706).
   const day = '2026-11-02';
-  expect(user.evidence).toContain(`- "Headcount is 40." (${day}, from a note) vs "Headcount is 55." (${day}, from a note)`);
+  expect(user.evidence).toContain(`- "Headcount is 40." (noted ${day}, from a note) vs "Headcount is 55." (noted ${day}, from a note)`);
 });
 
 it('dates and sources a rebuilt page\'s memory lines, newest first, as a full build does', async () => {
@@ -558,9 +558,9 @@ it('dates and sources a rebuilt page\'s memory lines, newest first, as a full bu
   await executeHomeRefresh(f.deps, f.req);
   await f.drain();
   const evidence = JSON.parse((f.providerCall.mock.calls[0]![0] as any).messages.at(-1).content).evidence as string;
-  expect(evidence).toContain('newest first, each with the day it became true and where it came from');
-  const newer = evidence.indexOf(`- [fact] ${localDate(Date.parse('2026-10-20T12:00:00Z'))}, from a chat: Headcount is 55.`);
-  const older = evidence.indexOf(`- [fact] ${localDate(Date.parse('2026-10-05T12:00:00Z'))}, from "prior": Headcount is 40.`);
+  expect(evidence).toContain('newest first, each with the day it was noted, the time it states when its source gives one, and where it came from');
+  const newer = evidence.indexOf(`- [fact] noted ${localDate(Date.parse('2026-10-20T12:00:00Z'))}, from a chat: Headcount is 55.`);
+  const older = evidence.indexOf(`- [fact] noted ${localDate(Date.parse('2026-10-05T12:00:00Z'))}, from "prior": Headcount is 40.`);
   expect(newer).toBeGreaterThan(-1);
   expect(older).toBeGreaterThan(newer);
 });

@@ -64,6 +64,7 @@ import type {
 } from './types.js';
 import type { UsageReporter } from './usage-reporter.js';
 import { RejectionBreaker } from './rejection-breaker.js';
+import { jobModel } from './job-model.js';
 
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -1007,10 +1008,10 @@ export class CaptureRejectionBreakers {
   private readonly breakers: Record<CaptureModelStage, RejectionBreaker>;
 
   constructor(config: Pick<Config, 'model' | 'conversationCaptureModel' | 'conversationCaptureCoverageModel'>) {
-    const model = config.conversationCaptureModel ?? config.model;
+    const model = jobModel(config, 'conversationCaptureModel');
     this.breakers = {
       planner: new RejectionBreaker('conversation capture (planner)', model),
-      coverage: new RejectionBreaker('conversation capture (coverage)', config.conversationCaptureCoverageModel ?? model),
+      coverage: new RejectionBreaker('conversation capture (coverage)', jobModel(config, 'conversationCaptureCoverageModel')),
       composer: new RejectionBreaker('conversation capture (composer)', model),
     };
   }

@@ -2,12 +2,13 @@ import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import {
   validateDomainPatch, effectiveSettings, descriptorsFor, defaultsFor, deviationsOnly, normalizeModelRef,
+  modelJobs, MODEL_JOB_DOMAINS,
   vaultAliasFor, vaultAliasesOf, vaultAliasValues, settingsNotesOf, settingsNotesForKeys, settingsNoteForIssue,
   settingsNoteOfKey, settingsNotePath,
 } from '@vault/settings-registry';
 import type {
   SettingsDomain, SettingIssue, EngineSettings, WikiSettings, ModelCatalogEntry, VaultAlias, VaultSettings,
-  SettingsNote,
+  SettingsNote, ModelJobDomain, ModelJobRow,
 } from '@vault/settings-registry';
 import {
   getStoredSettings, setStoredSettings, getSettingsVersion, isDomainSeeded,
@@ -29,6 +30,8 @@ export interface ApplyResult {
   vaultApplied?: string[];
 }
 export interface PromptDefaultsResult { changed: boolean; applied: string[]; issues: SettingIssue[]; }
+/** {@link SettingsService.previewPatch}: what a patch would apply, its issues, and the domain's stored settings after it. */
+export interface PatchPreview { applied: string[]; issues: SettingIssue[]; stored: Record<string, unknown>; }
 export interface ApplyPatchOptions {
   /** Persist applied-field ownership for a later Markdown projection retry. */
   journalProjection?: boolean;
@@ -261,6 +264,13 @@ export class SettingsService {
     patch: Record<string, unknown>,
     options: ApplyPatchOptions,
   ): ApplyResult {
+    const { next, applied, issues } = this.patched(domain, patch);
+    return this.commit(domain, next, applied, issues, options.journalProjection === true);
+  }
+
+  /** What a patch of the domain's own keys would store, and its issues; writes nothing. */
+  private patched(domain: SettingsDomain, patch: Record<string, unknown>):
+    { next: Record<string, unknown>; applied: string[]; issues: SettingIssue[] } {
     // Only the vault domain stores null (none); everywhere else null resets, as before.
     const nullable = new Set(domain !== 'vault' ? [] : descriptorsFor(domain)
       .filter(d => 'nullable' in d.type && d.type.nullable === true).map(d => d.key));
@@ -277,7 +287,45 @@ export class SettingsService {
       else issues.push({ key: k, code: 'SETTINGS_UNKNOWN_KEY', message: `Unknown ${domain} setting: ${k}` });
     }
     const applied = [...Object.keys(valid), ...resets.filter(k => known.has(k))];
-    return this.commit(domain, next, applied, issues, options.journalProjection === true);
+    return { next, applied, issues };
+  }
+
+  /**
+   * A patch as `applyPatch` would apply it, without writing anything (`update-settings`
+   * `dry_run`, #568): the keys it would apply, their issues, and what the domain would store.
+   * Keys that moved to the vault map are checked against it too.
+   */
+  previewPatch(domain: SettingsDomain, patch: Record<string, unknown>): PatchPreview {
+    const { own, aliased } = splitAliases(domain, patch);
+    const mine = this.patched(domain, aliased.length === 0 ? patch : own);
+    mine.applied = this.keepCoupledLimits(domain, mine.next, mine.applied, mine.issues);
+    if (aliased.length === 0) return { applied: mine.applied, issues: mine.issues, stored: mine.next };
+    const vaultDefaults = defaultsFor('vault');
+    const vault = this.patched('vault', Object.fromEntries(aliased.map(([alias, value]) =>
+      [alias.vaultKey, value === null ? vaultDefaults[alias.vaultKey] : value])));
+    const merged = mergeAliasResult({ applied: mine.applied, issues: mine.issues, changed: false },
+      aliased.map(([alias]) => alias), { applied: vault.applied, issues: vault.issues, changed: false }, []);
+    return { applied: merged.applied, issues: merged.issues, stored: mine.next };
+  }
+
+  /**
+   * Which model each job uses (#568), from the effective settings of the curator, engine and
+   * chat domains and the model catalog. `stored` stands in for a domain's stored settings, so a
+   * preview can ask what a patch would make of the table.
+   */
+  modelJobs(
+    domains: readonly ModelJobDomain[] = MODEL_JOB_DOMAINS,
+    stored: Partial<Record<ModelJobDomain, Record<string, unknown>>> = {},
+  ): ModelJobRow[] {
+    const storedOf = (domain: ModelJobDomain) => stored[domain] ?? this.stored(domain);
+    const resolve = this.modelRefResolver ?? (() => null);
+    return modelJobs({
+      effective: Object.fromEntries(MODEL_JOB_DOMAINS.map(d =>
+        [d, effectiveSettings<Record<string, unknown>>(d, storedOf(d))])),
+      stored: Object.fromEntries(MODEL_JOB_DOMAINS.map(d => [d, storedOf(d)])),
+      resolve,
+      issues: Object.fromEntries(MODEL_JOB_DOMAINS.map(d => [d, this.issues(d)])),
+    }, domains);
   }
 
   /**
@@ -404,26 +452,7 @@ export class SettingsService {
     issues: SettingIssue[],
     journalProjection = false,
   ): ApplyResult {
-    if (domain === 'engine') {
-      try { readProvenanceLimits(effectiveSettings<EngineSettings>('engine', next)); }
-      catch (error) {
-        if (!(error instanceof ProvenanceError)) throw error;
-        // Limits are one coupled configuration. Validate after merging/resetting,
-        // and preserve its last-good state while accepting unrelated settings.
-        const prior = this.stored(domain);
-        const keys = ['provenanceComponentBytes', 'provenanceRequestBytes', 'provenanceOutputBytes',
-          'provenanceTotalBytes', 'provenanceCapacityBytes'];
-        for (const key of keys) {
-          if (applied.includes(key) || next[key] !== prior[key]) issues.push({
-            key, code: 'SETTINGS_INVALID_VALUE',
-            message: 'Provenance limits require component <= request <= total, output <= total, and total <= capacity. Coupled byte limits retained their previous values.',
-          });
-          if (key in prior) next[key] = prior[key];
-          else delete next[key];
-        }
-        applied = applied.filter(key => !keys.includes(key));
-      }
-    }
+    applied = this.keepCoupledLimits(domain, next, applied, issues);
     const changed = !sameValue(domain, this.stored(domain), next);
     // Programmatic settings state and the fields its Markdown projection owns
     // commit atomically. If the subsequent filesystem projection fails, a
@@ -445,6 +474,36 @@ export class SettingsService {
       }
     }
     return { applied, issues, changed };
+  }
+
+  /**
+   * The provenance byte limits are one coupled configuration: validated after merging or
+   * resetting, and kept at their last good values when the merged state breaks them, while
+   * unrelated settings still apply. Changes `next` and `issues` in place; returns `applied`
+   * without the limits it kept. A commit and a dry run (`previewPatch`) both go through it.
+   */
+  private keepCoupledLimits(
+    domain: SettingsDomain, next: Record<string, unknown>, applied: string[], issues: SettingIssue[],
+  ): string[] {
+    if (domain !== 'engine') return applied;
+    try {
+      readProvenanceLimits(effectiveSettings<EngineSettings>('engine', next));
+      return applied;
+    } catch (error) {
+      if (!(error instanceof ProvenanceError)) throw error;
+      const prior = this.stored(domain);
+      const keys = ['provenanceComponentBytes', 'provenanceRequestBytes', 'provenanceOutputBytes',
+        'provenanceTotalBytes', 'provenanceCapacityBytes'];
+      for (const key of keys) {
+        if (applied.includes(key) || next[key] !== prior[key]) issues.push({
+          key, code: 'SETTINGS_INVALID_VALUE',
+          message: 'Provenance limits require component <= request <= total, output <= total, and total <= capacity. Coupled byte limits retained their previous values.',
+        });
+        if (key in prior) next[key] = prior[key];
+        else delete next[key];
+      }
+      return applied.filter(key => !keys.includes(key));
+    }
   }
 
   private syncPromptOverrideHashes(domain: SettingsDomain, stored: Record<string, unknown>): void {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DossierApi, ProvenanceInputMetadata, WikiControlApi } from '@vault/query-core';
 import { useProvenanceInspector, type DossierKind, type FindWiki, type NoteKind } from './use-provenance-inspector.js';
-import { useWikiStatus, wikiState, WikiSection, type RowState } from './WikiSection.js';
+import { useWikiChanges, useWikiStatus, wikiState, WikiSection, type RowState } from './WikiSection.js';
 import { DossierSection, dossierPageState, dossierState, useDossierNews, useDossierStatus } from './DossierSection.js';
 import { shortDay } from './wiki-build-text.js';
 import { PagesBuiltFrom } from './PagesBuiltFrom.js';
@@ -582,6 +582,8 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
     wikiKey + (props.statusKey ?? 0),
     state.reloadWiki,
   );
+  // Read only when the home says behind: what moved since the last build (#781).
+  const wikiChanges = useWikiChanges(props.wikiApi ? wiki : null, wikiKey + (props.statusKey ?? 0));
   const dossier = state.dossier;
   // A build the panel saw running has ended: read the note again, so a first build's new page shows.
   const dossierLive = useDossierStatus(props.dossierApi, dossier, wikiKey + (props.statusKey ?? 0), () => state.refresh());
@@ -955,7 +957,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
     }
     const onRebuildWiki = props.onRebuildWiki;
     if (wiki && props.wikiApi) {
-      const w = wikiState(wiki, live);
+      const w = wikiState(wiki, live, wikiChanges);
       rows.push(
         <StatusRow
           key="wiki"
@@ -1159,7 +1161,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
 
           {wiki && props.wikiApi && (
             <Section id="wiki" title="Wiki" open={isOpen('wiki', true)} onToggle={toggle}>
-              <WikiSection wiki={wiki} live={live} onOpenHome={(id) => void open(id)} />
+              <WikiSection wiki={wiki} live={live} changes={wikiChanges} onOpenHome={(id) => void open(id)} onOpenNode={(id) => void open(id)} />
             </Section>
           )}
 

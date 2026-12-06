@@ -39,6 +39,7 @@ import {
 import { isUnderPathPrefix } from '../org-sweep.js';
 import { catalogPricing } from '../pricing.js';
 import type { HashedNodeRef, Memory, MemoryProposal } from '../types.js';
+import { jobModel, modelSettingOf } from '../job-model.js';
 
 /**
  * Memory extraction on demand (#659): read the notes a query selects for durable facts, as the
@@ -115,15 +116,15 @@ const UNDO_REASON = 'extraction-run-undone';
 const UNSUPPORTED_REASON = 'evidence-changed';
 
 /** The job as the shared runner sees it. The model is the nightly sweep's: `memorySweepModel`, or `model`. */
-export function extractionRunJob(config: Pick<Config, 'memorySweepModel'>): OnDemandJobSpec {
+export function extractionRunJob(config: Pick<Config, 'memorySweepModel' | 'model'>): OnDemandJobSpec {
   return {
-    job: EXTRACTION_RUN_JOB, noun: 'memory extraction', modelSetting: config.memorySweepModel ? 'memorySweepModel' : 'model',
+    job: EXTRACTION_RUN_JOB, noun: 'memory extraction', modelSetting: modelSettingOf(config, 'memorySweepModel'),
     journalFn: 'memory-sweep', undo: undoRecordedExtraction,
   };
 }
 
 function modelOf(deps: OnDemandDeps): { model: string; provider: string | null } {
-  const model = deps.config.memorySweepModel ?? deps.config.model;
+  const model = jobModel(deps.config, 'memorySweepModel');
   return { model, provider: deps.config.modelProviders?.[model] ?? null };
 }
 
@@ -302,6 +303,7 @@ async function writeFact(deps: OnDemandDeps, work: NoteWork, fact: MemoryProposa
     const written = await deps.engine.createMemory({
       source: 'curator', scope: 'vault', content: fact.content, category: fact.category,
       ...(fact.subjects && fact.subjects.length > 0 ? { subjects: fact.subjects } : {}),
+      ...(fact.true_since !== undefined ? { true_since: fact.true_since } : {}),
       evidence: { kind: 'note', node_id: note.id, hash: note.hash },
       usage: { runRef: work.runRef, sourceRef: RUN_CONSOLIDATION_SOURCE, purpose: 'memory-consolidation-run' },
     }, { ...(work.onSpend === undefined ? {} : { onSpend: work.onSpend }), journal: false });

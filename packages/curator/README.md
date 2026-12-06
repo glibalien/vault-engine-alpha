@@ -1240,10 +1240,10 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   and notes it rests on. Code writes each line as
   `- text · noted 2026-03-04 · [[Kickoff call]] <!-- memory:812 -->`: the day the newest cited
   memory was noted, and where each came from ("from a chat" for a chat memory). A memory drawn
-  from a note is dated by that note, not by the time the fact describes, so "noted" says what
-  the day means: a 2026 meeting that mentions a job someone left in 2018 gives "noted 2026-…"
-  (#773; History is still sorted by that day, newest first, until memories carry the time a fact
-  states). A line resting only on a note's own dated entry says `since` that day (bare in
+  from a note is dated by that note, so "noted" says what the day means. A memory dated by a time
+  its source states (#773: "left in early 2018") shows that time as written and bare,
+  `- text · early 2018 · …`, in every section, and History sorts it by the period's first day.
+  It never says "since": such times often mark an end. A line resting only on a note's own dated entry says `since` that day (bare in
   History), and one resting only on a meeting shows the meeting's day. A line that cites nothing the build showed is left
   out and counted. A `[[link]]` in a line stays only when a note has that title: one the build
   read, or, for a name it didn't read, one the Engine finds by that title (letter case aside; one
@@ -1784,6 +1784,29 @@ project names are not committed.
 Evaluation reports are written under `packages/curator/.eval/runs/<tag>/`. Evaluation spend
 uses a separate `eval:<tag>` experiment label in the Engine ledger.
 
+### Paying for tests with a separate key
+
+Paid tests (evals, real-model trials, a run started only to check a fix) should not spend on
+the keys the services use, or they mix into real use and count against the provider-side daily
+limits nightly work depends on (#766). Keep a second OpenRouter key with its own limit for
+them, in a file only you can read, and load it after the service's environment so it replaces
+the service key for that shell:
+
+```bash
+set -a; . <data dir>/curator.env; . ~/.config/vault-engine/test-keys.env; set +a
+npm run eval:dossier -w vault-curator
+```
+
+`test-keys.env` holds `OPENROUTER_API_KEY=<test key>`. `npm run eval:models` reads its
+`--curator-env` and `--engine-env` files over the shell, so give it the keys file as
+`--keys-env ~/.config/vault-engine/test-keys.env`, which it reads last, over both. OpenRouter's
+dashboard then splits the
+spend by key. In the Engine ledger every OpenRouter row carries the paying key's fingerprint
+(`key_ref`), so `usage-report` with `group_by: ["provider", "key"]` shows the test key on its
+own line, and the daily OpenRouter reconciliation, which reads only the Engine's key, reports
+it under `ledger_other_keys_usd`. Calls a test causes inside a running Engine (its memory
+merge check, say) are still paid with the Engine's own key.
+
 ### Golden wiki cases
 
 Page and home writers follow a short list of evidence rules (`src/prompts/writing-rules.ts`),
@@ -1793,6 +1816,8 @@ as event dates, closed tasks described as delivered, superseded scope kept as cu
 restated task counts, stale task text, old wiki prose treated as evidence, resolved risks left
 open, unescaped dollar amounts, and a page rewrite that dropped sections its new notes didn't
 mention.
+
+One case (`memory-labels-stay-labels`, #773) gives the home writer memories labelled as builds label them ("noted <day>", "<time> (as the source gives it), noted <day>") and checks the page neither copies the labels nor reads a stated end as a start.
 
 `npm run eval:wiki -w vault-curator` runs one synthetic case per failure
 (`src/eval/wiki-golden-cases.ts`) through the real page or home writer, with the configured

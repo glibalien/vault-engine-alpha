@@ -35,6 +35,7 @@ import {
 import { buildClassifier, classifyNote, isUnderPathPrefix, noteAsShown, offerableTypes, type TypeClassifier } from '../org-sweep.js';
 import { catalogPricing } from '../pricing.js';
 import type { OrgNodeRef, SchemaRef } from '../types.js';
+import { jobModel, modelSettingOf } from '../job-model.js';
 
 /**
  * On-demand typing (#644): give the untyped notes a query selects a type each, chosen by a model
@@ -88,12 +89,12 @@ export const TYPE_NOTES_QUERY_KEYS: readonly string[] = [
 export type TypeNotesDeps = OnDemandDeps;
 
 /** The job as the shared runner sees it. The model is the nightly typing's: `orgSweepModel`, or `model` when that is not set. */
-export function typeNotesJob(config: Pick<Config, 'orgSweepModel'>): OnDemandJobSpec {
-  return { job: 'type-notes', noun: 'typing', modelSetting: config.orgSweepModel ? 'orgSweepModel' : 'model', journalFn: 'org-sweep' };
+export function typeNotesJob(config: Pick<Config, 'orgSweepModel' | 'model'>): OnDemandJobSpec {
+  return { job: 'type-notes', noun: 'typing', modelSetting: modelSettingOf(config, 'orgSweepModel'), journalFn: 'org-sweep' };
 }
 
 function modelOf(deps: TypeNotesDeps): { model: string; provider: string | null } {
-  const model = deps.config.orgSweepModel ?? deps.config.model;
+  const model = jobModel(deps.config, 'orgSweepModel');
   return { model, provider: deps.config.modelProviders?.[model] ?? null };
 }
 

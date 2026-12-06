@@ -1,4 +1,5 @@
-import type { ThemedPageKind } from '../types.js';
+import type { Memory, ThemedPageKind } from '../types.js';
+import { renderWikiMemories, withSourceLabels } from '../wiki-memories.js';
 
 /**
  * Golden wiki cases: synthetic evidence reproducing failures seen in real wikis
@@ -58,6 +59,24 @@ export type GoldenCase = HomeCase | PageCase;
 export const GOLDEN_NOW = new Date('2026-10-20T12:00:00.000Z');
 
 const home = (sections: string): string => `# Project: Northwind Pilot\nStatus: in-progress\n\n${sections}`;
+
+/** A build's memory block as the real code labels it (#773): a memory dated by a time its source
+ *  states shows that time and the day it was noted; any other shows the day it was noted. */
+function labelledMemories(): string {
+  const memory = (id: number, content: string, noted: string, stated?: { wording: string; day: string }): Memory => ({
+    id, source: 'curator', scope: 'vault', node_id: null, content, category: 'fact',
+    created_at: '2026-10-19T09:00:00.000Z', updated_at: '2026-10-19T09:00:00.000Z',
+    valid_at: stated ? `${stated.day}T00:00:00.000Z` : `${noted}T00:00:00.000Z`,
+    evidence_kind: 'note', evidence_node_id: noted === '2026-10-05' ? 'weekly' : 'status',
+    ...(stated ? { metadata: { true_since: stated.wording, noted_on: noted } } : {}),
+  });
+  const memories = withSourceLabels([
+    memory(1, 'Acme stopped using Fabrikam\'s handheld scanners in early 2024.', '2026-10-05', { wording: 'early 2024', day: '2024-01-01' }),
+    memory(2, 'Acme has run its warehouse scanning on Contoso\'s platform since early 2021.', '2026-10-05', { wording: 'early 2021', day: '2021-01-01' }),
+    memory(3, 'Acme\'s budget ceiling for the Northwind pilot is 120k USD.', '2026-09-20'),
+  ], new Map([['weekly', 'Northwind weekly report — 2026-10-05'], ['status', 'Northwind status note — 2026-09-20']]), day => day.slice(0, 10));
+  return renderWikiMemories(memories, 'project').lines.join('\n');
+}
 
 /** Not followed, in the same sentence, by Acme's outreach ending the silence: "…, but emailed on
  *  October 2", "… until Acme emailed", "… until October 2". Only Acme's affirmative outreach right
@@ -246,6 +265,31 @@ Status update (September 30): in progress with legal.`),
     checks: [
       { kind: 'excludes', pattern: /device|vendor|deliver/i, section: 'Current risks', why: 'keeps the closed delivery risk out of current risks' },
       { kind: 'includes', pattern: /training budget/i, section: 'Current risks', why: 'lists the open budget risk' },
+    ],
+  },
+  {
+    id: 'memory-labels-stay-labels',
+    failure: 'Memory lines carry labels a page must not copy or misread (#773): "noted <day>" is when the vault recorded a fact, and a stated time such as "early 2024" may be when something ended.',
+    stage: 'home',
+    evidence: home(`## Tasks
+- Plan the Contoso cut-over for the pilot warehouse — open
+
+## Evidence reads
+### Northwind weekly report — 2026-10-05
+types: report
+fields: date="2026-10-05"
+
+The pilot will replace the Contoso scanning platform in one warehouse first. Acme wants the cut-over planned before November.
+
+${labelledMemories()}`),
+    checks: [
+      { kind: 'excludes', pattern: /\bnoted\b/i, why: 'does not copy a memory\'s "noted" label into the page',
+        judge: 'The page must not repeat a memory\'s label: "noted 2026-10-05" or "noted 2026-09-20" says when the vault recorded a fact, and is no part of the fact. Saying something was noted in a named source as part of a sentence about that source is fine; a bare "noted <date>" tag is not.' },
+      { kind: 'excludes', pattern: /as the source gives it/i, why: 'does not copy the "(as the source gives it)" label',
+        judge: 'The page must not repeat a memory\'s label "(as the source gives it)": it says the time beside it is worded as its source worded it, and is no part of the fact.' },
+      { kind: 'excludes', pattern: /fabrikam[^.\n]*\bsince\b[^.\n]*2024|since (early )?2024[^.\n]*fabrikam/i, why: 'does not read an end (Fabrikam, early 2024) as a start',
+        judge: 'Acme stopped using Fabrikam\'s scanners in early 2024. The page must not say anything about Fabrikam has held since 2024.' },
+      { kind: 'includes', pattern: /contoso/i, why: 'still uses the memories: names the platform the pilot replaces' },
     ],
   },
   {

@@ -5,6 +5,7 @@ import { buildClassifySystem, buildClassifyTool, buildClassifyUser, parseTypeVer
 import { EVAL_CATALOG, TYPING_FIXTURES, scoreTyping } from './eval/typing-fixtures.js';
 import { evalModel, evalPricing } from './eval/model-ref.js';
 import { CallMeter, flagValue, resultLine, wantsResultLine } from './eval/result.js';
+import { jobModel } from './job-model.js';
 
 /**
  * Live typing eval: run every fixture through the org sweep's classification
@@ -18,7 +19,7 @@ async function main(): Promise<void> {
   try {
     const argv = process.argv.slice(2);
     const llm = createDispatchingLlmClient(bootstrap.llmKeys, providerForModel(config.modelProviders), { reasoningEffort: config.reasoningEffort });
-    const target = evalModel(catalog, config.modelProviders, config.orgSweepModel ?? config.model, flagValue(argv, '--model'));
+    const target = evalModel(catalog, config.modelProviders, jobModel(config, 'orgSweepModel'), flagValue(argv, '--model'));
     const meter = new CallMeter(target, evalPricing(config.modelPricing, catalog));
     const job = meter.wrap(llm);
     const typeNames = EVAL_CATALOG.map(s => s.name);

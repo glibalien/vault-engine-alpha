@@ -29,9 +29,19 @@ interface Memory {
   scope: 'vault' | 'node';
   node_id: string | null;
   created_at: string;
-  /** When it became true: a note memory's note day (#706). The recency order's key; an Engine
-   *  from before returns rows with it set to `created_at`, or not at all. */
+  /** When it became true: a note memory's note day (#706), or the first day of a time its source
+   *  states (#773). An Engine from before returns rows with it set to `created_at`, or not at all. */
   valid_at?: string | null;
+  /** `noted_on`: the day a memory dated by a stated time was noted (#773), the recency key then. */
+  metadata?: Record<string, unknown> | null;
+}
+
+/** When the vault last heard a memory, as the Engine orders them (#706, #773): the noted day of a
+ *  memory dated by a time its source states, else `valid_at`, else `created_at`. */
+function recency(m: Memory): string {
+  const noted = m.metadata?.noted_on;
+  if (typeof noted === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(noted)) return `${noted}T00:00:00.000Z`;
+  return m.valid_at ?? m.created_at;
 }
 
 function formatLine(m: Memory): string {
@@ -65,10 +75,10 @@ function byTierThenRecency(sets: OpenNoteSets) {
 function compareTiered(a: Memory, b: Memory, sets: OpenNoteSets): number {
   const t = tierOf(a, sets) - tierOf(b, sets);
   if (t !== 0) return t;
-  // Recency is when each became true (#706), as the Engine lists them: a fact from an old note
-  // read today is not new.
-  const aWhen = a.valid_at ?? a.created_at;
-  const bWhen = b.valid_at ?? b.created_at;
+  // Recency is when the vault last heard each (#706, #773), as the Engine lists them: a fact from an
+  // old note read today is not new, and a time a recent note states keeps the note's day.
+  const aWhen = recency(a);
+  const bWhen = recency(b);
   if (aWhen !== bWhen) return aWhen < bWhen ? 1 : -1;
   if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1;
   return b.id - a.id;

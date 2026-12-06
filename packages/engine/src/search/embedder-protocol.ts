@@ -2,6 +2,10 @@
 
 import type { EmbeddingDocumentContext } from './semantic-context.js';
 
+/** The merge scorer the worker loads for `score-pairs` (#775). Here, not in `pair-scorer.ts`, so
+ *  the Engine's own process can name it without loading the model runtime. */
+export const PAIR_SCORER_MODEL = 'Xenova/bge-reranker-base';
+
 /** Parent → child: embed a text string */
 export interface EmbedRequest {
   type: 'embed';
@@ -13,12 +17,19 @@ export interface EmbedRequest {
   context?: EmbeddingDocumentContext;
 }
 
+/** Parent → child: score text pairs with the merge scorer (#775), loaded on first use. */
+export interface ScorePairsRequest {
+  type: 'score-pairs';
+  requestId: string;
+  pairs: Array<[string, string]>;
+}
+
 /** Parent → child: shut down gracefully */
 export interface ShutdownRequest {
   type: 'shutdown';
 }
 
-export type WorkerRequest = EmbedRequest | ShutdownRequest;
+export type WorkerRequest = EmbedRequest | ScorePairsRequest | ShutdownRequest;
 
 /** Child → parent: model is loaded and ready */
 export interface ReadyMessage {
@@ -32,11 +43,18 @@ export interface EmbedResponse {
   vectors: number[][]; // Float32 values serialized as JSON arrays, one per chunk
 }
 
-/** Child → parent: embedding error */
+/** Child → parent: one score per pair, in order. */
+export interface ScorePairsResponse {
+  type: 'score-pairs-result';
+  requestId: string;
+  scores: number[];
+}
+
+/** Child → parent: an embed or score request failed. */
 export interface EmbedError {
   type: 'embed-error';
   requestId: string;
   error: string;
 }
 
-export type WorkerMessage = ReadyMessage | EmbedResponse | EmbedError;
+export type WorkerMessage = ReadyMessage | EmbedResponse | ScorePairsResponse | EmbedError;

@@ -24,6 +24,7 @@ import type { ExistingWiki, Memory, ProjectEvidence } from '../src/types.js';
 import { buildDossierRequest, builtInDossierShape, dossierSchema, dossierSystemPrompt, parseDossierLines } from '../src/prompts/dossier.js';
 import { BUILT_IN_DOSSIER_SECTIONS, builtInDossierSections, dossierSectionsFor, parseDossierSections } from '../src/dossier/sections.js';
 import { DOSSIER_LIMITS, DossierError, bodyReadOrder, lastContactOf, readDossierBodies, readDossierMemories, renderDossierEvidence, resolveDossierSubject, sourcesPhrase, type DossierRef, type DossierSubject } from '../src/dossier/evidence.js';
+import { pastFactStart } from '../src/dossier/past.js';
 import { dayInSameEntry, droppedPhrase as droppedPhraseOf, linkNames, noContactLine, noteEntries, renderDossierPage, unknownLinkNames, unlinkUnknown, webLink } from '../src/dossier/page.js';
 import { DOSSIER_ASSEMBLY, DOSSIER_LINK_LOOKUPS, DOSSIER_TRANSFORM, DOSSIER_WEB_ASSEMBLY, DOSSIER_WEB_TRANSFORM, ESTIMATED_OUTPUT_TOKENS, dossierBuildKey, estimateNote, recentAnswer, recoverDossierBuilds, startDossier, vaultLinkTitles, webPhrase } from '../src/dossier/build.js';
 import { makeBuildDossierHandler, BUILD_DOSSIER_DESCRIPTION } from '../src/tools/build-dossier.js';
@@ -385,6 +386,24 @@ describe('dossier page lines (#554)', () => {
     expect(page.content).not.toContain('since');
   });
 
+  it('shows the time a memory\'s source states as written and bare, sorted by its first day (#773; owner, 2026-12-06)', () => {
+    const stated = new Map(memories);
+    stated.set(7, memory(7, 'Avery worked in pre-sales at Contoso until early 2018.', {
+      valid_at: '2018-01-01T00:00:00.000Z', metadata: { true_since: 'early 2018', noted_on: '2026-08-18' } }));
+    const page = render([
+      { section: 'Who', text: 'Worked in pre-sales at Contoso until early 2018.', memory_ids: [7], note_ids: [] },
+      { section: 'History', text: 'Left Contoso in early 2018.', memory_ids: [7], note_ids: [] },
+      { section: 'History', text: 'Signed.', memory_ids: [4], note_ids: [] },
+    ], { memories: stated });
+    expect(page.content).toContain('- Worked in pre-sales at Contoso until early 2018. · early 2018 · [[Kickoff call]] <!-- memory:7 -->');
+    const history = page.content.split('## History\n\n')[1]!.split('\n\n')[0]!.split('\n');
+    expect(history).toEqual([
+      '- Signed. · noted 2026-06-10 · from a wiki build <!-- memory:4 -->',
+      '- Left Contoso in early 2018. · early 2018 · [[Kickoff call]] <!-- memory:7 -->',
+    ]);
+    expect(page.content).not.toContain('since');
+  });
+
   describe('a day the model read in a note (owner: "same entry only", 2026-11-21)', () => {
     const NOTE = [
       '## Background',
@@ -505,7 +524,7 @@ describe('dossier evidence (#554)', () => {
     const rendered = renderDossierEvidence({ subject, evidence: evidenceFor('dana'), memories, owner: 'Avery Stone',
       sourceTitles: new Map([['kickoff', 'Kickoff call']]), meetingReads: 5, timeZone: 'UTC' });
     expect(rendered.text).toContain('VAULT OWNER (never the subject; call them "you"): Avery Stone');
-    expect(rendered.text).toContain('- [m1] 2026-03-04, from "Kickoff call": Leads the Northwind account.');
+    expect(rendered.text).toContain('- [m1] noted 2026-03-04, from "Kickoff call": Leads the Northwind account.');
     expect(rendered.text).toContain('- [m3] Never share pricing.');
     expect(rendered.text).toContain('- [n2] upcoming 2026-12-02 · Planning call');
     expect(rendered.text).toContain('- [n3] 2026-03-04 · Kickoff call · with Lee Okafor, Avery Stone');
@@ -1584,6 +1603,18 @@ describe('dossier links to notes the vault does not have (#772)', () => {
       day, today: '2026-11-21', noteTitles: new Set(['dana whitfield']) });
     expect(out.content).toContain('- Worked at Fabrikam. · 2026-03-04 to 2026-06-01 · [[Kickoff call]]');
     expect(out.unlinked).toBe(1);
+  });
+
+  it('shows a past fact\'s stated time as written, never as the start of a span (#773; Codex, #801)', () => {
+    const past = memory(8, 'Dana Whitfield worked at Contoso until early 2018.', { valid_at: '2018-01-01T00:00:00.000Z',
+      metadata: { true_since: 'early 2018', noted_on: '2026-08-18' },
+      expired_at: '2026-06-01T00:00:00.000Z', expire_reason: 'contradicted', invalid_at: '2026-06-01T00:00:00.000Z' });
+    expect(pastFactStart(past)).toBeNull();
+    const out = renderDossierPage({ kind: 'person', sections: PERSON_SECTIONS, lines: [{ section: 'History', text: 'Worked at Contoso until early 2018.', memory_ids: [8], note_ids: [] }],
+      memories: new Map([[8, past]]), refs: refs(), sourceTitles: new Map([['kickoff', 'Kickoff call']]), rules: [], lastContact: null, header: '_h_',
+      day, today: '2026-11-21' });
+    expect(out.content).toContain('- Worked at Contoso until early 2018. · early 2018, until 2026-06-01 · [[Kickoff call]]');
+    expect(out.content).not.toContain('2018-01-01');
   });
 
   it('lists the link targets to look up: once each, outside the build\'s notes and the web section', () => {

@@ -174,20 +174,29 @@ function evidenceCore(db: Database.Database, options: Omit<ProjectEvidenceOption
  * The notes and meetings the evidence hash keys on, each as `id|text hash` (#332). Notes are all
  * of the project's notes, not the newest 50 the evidence lists: those are picked by when a file
  * was last saved, so a link added to an older note would bring it into the list and push another
- * out, changing the hash although no text changed. Meetings are picked without the file time too
- * (`hashedMeetingIds`).
+ * out, changing the hash although no text changed. Meetings are all of the project's meetings
+ * too (#795), not the recent and upcoming ones a build reads: those move as days pass, so a
+ * meeting's date passing changed the hash when the project had more meetings than a build reads,
+ * and nothing when it had fewer. A new, edited, re-filed or deleted meeting still changes it.
  */
 export interface EvidenceTextKeys {
   readonly notes: readonly string[];
   readonly meetings: readonly string[];
 }
 
+/** Which meetings the text keys hold: every meeting filed under the project (`all`, since #795), or
+ *  the ones a build reads (`windowed`, the formula builds stamped from #332 to #795). */
+type MeetingKeys = 'all' | 'windowed';
+
 function evidenceTextKeys(
   db: Database.Database,
   core: Pick<ReturnType<typeof evidenceCore>, 'config' | 'projectId' | 'today' | 'meetingCaps'>,
+  meetingKeys: MeetingKeys = 'all',
 ): EvidenceTextKeys {
   const noteIds = associatedNoteIds(db, core.projectId, core.config);
-  const meetingIds = hashedMeetingIds(db, core.projectId, core.config, core.today, core.meetingCaps);
+  const meetingIds = meetingKeys === 'all'
+    ? projectMeetingIds(db, core.projectId, core.config)
+    : windowedMeetingIds(db, core.projectId, core.config, core.today, core.meetingCaps);
   const hashes = textHashes(db, [...noteIds, ...meetingIds]);
   return {
     notes: noteIds.map(id => `${id}|${hashes.get(id) ?? ''}`),
@@ -201,9 +210,21 @@ function evidenceTextKeys(
  * build stamped (#547).
  */
 export function projectEvidenceHash(db: Database.Database, options: Omit<ProjectEvidenceOptions, 'since'>): string {
+  return projectEvidenceParts(db, options).hash;
+}
+
+/**
+ * The parts the project's evidence hash is computed from, with the hash and the project's id
+ * (#781): what a build's stamp stands for, so a later reader can say what moved since.
+ */
+export function projectEvidenceParts(
+  db: Database.Database,
+  options: Omit<ProjectEvidenceOptions, 'since'>,
+): { projectId: string; parts: EvidenceParts; hash: string } {
   const core = evidenceCore(db, options);
   const { digest, status, meetings, contacts } = core;
-  return computeEvidenceHash(status, digest, meetings, contacts, evidenceTextKeys(db, core));
+  const parts = evidenceParts(status, digest, meetings, contacts, evidenceTextKeys(db, core));
+  return { projectId: core.projectId, parts, hash: evidencePartsHash(parts) };
 }
 
 /**
@@ -216,12 +237,40 @@ export function projectEvidenceHashBeforeTextHashes(db: Database.Database, optio
   return computeEvidenceHash(status, digest, meetings, contacts);
 }
 
+/**
+ * The project's evidence hash by each formula builds stamped before the current one, newest
+ * first: text hashes with the meetings a build reads (#332 to #795), then content hashes (before
+ * #332). The wiki status check reads them to recognize a home whose evidence still matches its
+ * stamp by an earlier formula, and stamps the current one in its place.
+ */
+export function projectEvidenceHashesBefore(db: Database.Database, options: Omit<ProjectEvidenceOptions, 'since'>): string[] {
+  const core = evidenceCore(db, options);
+  const { digest, status, meetings, contacts } = core;
+  return [
+    computeEvidenceHash(status, digest, meetings, contacts, evidenceTextKeys(db, core, 'windowed')),
+    computeEvidenceHash(status, digest, meetings, contacts),
+  ];
+}
+
 export function buildProjectEvidence(db: Database.Database, options: ProjectEvidenceOptions): ProjectEvidence {
+  return buildProjectEvidenceAndParts(db, options).evidence;
+}
+
+/**
+ * The project's evidence, with the parts its evidence hash is computed from (#781). The
+ * `project-evidence` tool keeps the parts once its read is done (`keepEvidenceSnapshot`), so a
+ * build's stamp can later be compared item by item; the read itself writes nothing.
+ */
+export function buildProjectEvidenceAndParts(
+  db: Database.Database,
+  options: ProjectEvidenceOptions,
+): { evidence: ProjectEvidence; parts: EvidenceParts } {
   const core = evidenceCore(db, options);
   const { config, digest, projectId, status, meetings, contacts } = core;
   const now = Date.now();
   const keys = evidenceTextKeys(db, core);
-  const evidence_hash = computeEvidenceHash(status, digest, meetings, contacts, keys);
+  const parts = evidenceParts(status, digest, meetings, contacts, keys);
+  const evidence_hash = evidencePartsHash(parts);
   const evidence_components = computeEvidenceComponents(status, digest, meetings, contacts, keys);
 
   const sinceMs = options.since === 'auto'
@@ -232,7 +281,7 @@ export function buildProjectEvidence(db: Database.Database, options: ProjectEvid
   const signals_detail = buildSignalsDetail(db, digest, meetings, config);
   const salience = buildSalience(db, projectId, config, digest);
 
-  return {
+  const evidence: ProjectEvidence = {
     project: { ...digest.project, status },
     windows: digest.windows,
     tasks: digest.tasks,
@@ -250,6 +299,7 @@ export function buildProjectEvidence(db: Database.Database, options: ProjectEvid
     ...(changed ? { changed_since_curation: changed } : {}),
     ...(closed_since ? { closed_since } : {}),
   };
+  return { evidence, parts };
 }
 
 function clamp(value: number): number {
@@ -319,14 +369,27 @@ function projectMeetings(
   return [...seen.values()];
 }
 
+/** Every meeting filed under the project, by id: the meetings the evidence hash keys on (#795). */
+function projectMeetingIds(db: Database.Database, projectId: string, config: WikiConfig): string[] {
+  if (config.meetingType === null) return [];
+  const rows = db.prepare(`
+    SELECT DISTINCT m.id
+    FROM relationships r
+    JOIN nodes m ON m.id = r.source_id
+    JOIN node_types nt ON nt.node_id = m.id AND nt.schema_type = ?
+    WHERE r.resolved_target_id = ? AND m.id != ?
+    ORDER BY m.id
+  `).all(config.meetingType, projectId, projectId) as Array<{ id: string }>;
+  return rows.map(row => row.id);
+}
+
 /**
- * The meetings the evidence hash keys on (#332): the ones `fetchMeetings` lists for the same caps,
- * except that meetings on one date, and undated ones, are told apart by when the Engine first saw
- * each, then by id, rather than by the file's last save. A link the sweep adds to a meeting saves
- * its file, and with the file time it could bring that meeting into the recent list and push
- * another out while no meeting's text changed.
+ * The meetings the evidence hash keyed on from #332 to #795, kept to recognize a stamp made then:
+ * the ones `fetchMeetings` lists for the same caps, except that meetings on one date, and undated
+ * ones, are told apart by when the Engine first saw each, then by id, rather than by the file's
+ * last save.
  */
-function hashedMeetingIds(
+function windowedMeetingIds(
   db: Database.Database,
   projectId: string,
   config: WikiConfig,
@@ -891,13 +954,29 @@ export function resolveAutoSinceMs(db: Database.Database, homeId: string | null)
  * hashes: the content hashes of the digest's notes and of the meetings.
  */
 /** The canonical evidence parts, in hash order: status, tasks, notes, meetings, contacts, companies. */
+export interface EvidenceParts {
+  /** The project's status. */
+  readonly status: string | null;
+  /** Its actionable tasks, each `id|status|due`. */
+  readonly tasks: readonly string[];
+  /** Its notes, each `id|text hash` (`id|content hash` by the formula from before #332). */
+  readonly notes: readonly string[];
+  /** Its meetings as a build reads them, each `id|text hash`. */
+  readonly meetings: readonly string[];
+  /** The people in its meetings, each `id|meeting count`. */
+  readonly contacts: readonly string[];
+  /** Its companies' ids. */
+  readonly companies: readonly string[];
+}
+
+/** The evidence parts from the digest, meetings and contacts, keyed on text hashes when `keys` are given. */
 function evidenceParts(
   status: string | null,
   digest: ProjectDigest,
   meetings: { recent: EvidenceMeeting[]; upcoming: EvidenceMeeting[] },
   contacts: { people: EvidenceContact[]; companies: Array<{ id: string; title: string; file_path: string }> },
   keys?: EvidenceTextKeys,
-) {
+): EvidenceParts {
   // done_recent is windowed on file_mtime >= now - recentDays; excluding it stops a
   // completed task aging out of the window from flipping the fingerprint.
   // This list is the hand-maintained "all task buckets minus done_recent" set:
@@ -931,7 +1010,12 @@ export function computeEvidenceHash(
   contacts: { people: EvidenceContact[]; companies: Array<{ id: string; title: string; file_path: string }> },
   keys?: EvidenceTextKeys,
 ): string {
-  return sha256(JSON.stringify(evidenceParts(status, digest, meetings, contacts, keys)));
+  return evidencePartsHash(evidenceParts(status, digest, meetings, contacts, keys));
+}
+
+/** The evidence hash of these parts: what a build stamps as `wiki_evidence_hash`. */
+export function evidencePartsHash(parts: EvidenceParts): string {
+  return sha256(JSON.stringify(parts));
 }
 
 /** Per-component fingerprints of the same evidence, so callers can tell which part changed. */

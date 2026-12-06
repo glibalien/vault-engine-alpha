@@ -91,6 +91,7 @@ export async function persistSweepMemories(
       source: 'curator', scope: 'vault',
       content: p.content, category: p.category,
       ...(p.subjects && p.subjects.length > 0 ? { subjects: p.subjects } : {}),
+      ...(p.true_since !== undefined ? { true_since: p.true_since } : {}),
       evidence: { kind: 'note', node_id: opts.evidence.node_id, hash: opts.evidence.hash },
       ...(opts.runRef !== undefined ? { usage: { runRef: opts.runRef, sourceRef: 'memory-sweep' } } : {}),
     }, opts.dryRun));

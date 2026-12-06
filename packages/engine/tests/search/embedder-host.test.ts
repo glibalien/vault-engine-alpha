@@ -51,6 +51,21 @@ describe('SubprocessEmbedder idle lifecycle', () => {
     expect(run.stderr).toContain('[stdout-embedder-worker] embed served');
   });
 
+  it('scores text pairs in the worker, alongside embeds (#775)', async () => {
+    const workerPath = resolve(import.meta.dirname, '..', 'fixtures', 'pair-scorer-worker.cjs');
+    embedder = createSubprocessEmbedder({ modelsDir: '', workerPath });
+
+    const [scores, vector] = await Promise.all([
+      embedder.scorePairs([['ab', 'cde'], ['x', 'y']]),
+      embedder.embedQuery('q'),
+    ]);
+
+    expect(scores).toEqual([5, 2]);
+    expect(vector).toHaveLength(256);
+    expect(await embedder.scorePairs([])).toEqual([]);
+    await expect(embedder.scorePairs([['fail', 'x']])).rejects.toThrow('scorer failed');
+  });
+
   it('sends only bounded semantic context over IPC', async () => {
     // Given
     const contextSizeWorkerPath = resolve(import.meta.dirname, '..', 'fixtures', 'context-size-embedder-worker.cjs');

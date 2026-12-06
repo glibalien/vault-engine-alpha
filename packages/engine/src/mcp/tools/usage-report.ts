@@ -9,11 +9,11 @@ import { readFallbacks } from '../../fallbacks/record.js';
 const FALLBACK_GROUPS_LIMIT = 50;
 
 const DIMS = ['day', 'provider', 'model', 'service', 'purpose', 'conversation', 'experiment', 'variant',
-  'sweep', 'run', 'source', 'stage', 'target', 'outcome', 'reported_model', 'cost_basis'] as const;
+  'sweep', 'run', 'source', 'stage', 'target', 'outcome', 'reported_model', 'cost_basis', 'key'] as const;
 
 const paramsShape = {
   group_by: z.array(z.enum(DIMS)).default([])
-    .describe('Composable grouping dimensions, e.g. ["day","provider"] for daily spend per provider or ["conversation"] for a per-conversation cost leaderboard'),
+    .describe('Composable grouping dimensions, e.g. ["day","provider"] for daily spend per provider or ["conversation"] for a per-conversation cost leaderboard. "key" is the paying API key\'s fingerprint (key_ref; null for rows recorded without one), so ["provider","key"] splits spend on a separate test key from the services\' own'),
   since: z.string().optional().describe('ISO 8601 lower bound (inclusive)'),
   until: z.string().optional().describe('ISO 8601 upper bound (inclusive)'),
   utc_offset_minutes: z.number().int().min(-840).max(840).default(0)

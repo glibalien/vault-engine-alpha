@@ -172,7 +172,37 @@ export interface CurrentNode {
   version: number;
   /** get-node's metadata. A removal by stored value sends `content_hash` back as a guard. */
   metadata?: { content_hash: string | null; file_mtime?: number | null; indexed_at?: number | null };
+  /** With `include_wiki_changes`: what changed in a project wiki's evidence since its home's last
+   *  build (#781); null on a note that isn't a project wiki's home. */
+  wiki_changes?: WikiBuildChanges | null;
 }
+
+/** What an item is in a project wiki's evidence (Engine `src/wiki/build-changes.ts`). */
+export type WikiChangeKind = 'status' | 'meeting' | 'note' | 'task' | 'contact' | 'company';
+/** How it moved since the build: new (created since), added (older, now read), edited, done (a task),
+ *  status (the project's or a task's), due (a task's date), removed (no longer read, still exists) or
+ *  deleted. */
+export type WikiChangeWhat = 'new' | 'added' | 'edited' | 'done' | 'status' | 'due' | 'removed' | 'deleted';
+/** One item that moved. `title` is null when the note is gone. */
+export interface WikiEvidenceChange {
+  kind: WikiChangeKind;
+  change: WikiChangeWhat;
+  id: string;
+  title: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+/** get-node `wiki_changes`: counts of every change, the first 100 changes and how many more there are;
+ *  `kept: false` when the Engine didn't keep that build's evidence. */
+export type WikiBuildChanges =
+  | {
+      kept: true;
+      matches_build: boolean;
+      counts: Array<{ kind: WikiChangeKind; change: WikiChangeWhat; count: number }>;
+      changes: WikiEvidenceChange[];
+      omitted: number;
+    }
+  | { kept: false };
 
 /** One memory, as list-memories returns it: the fields the clients read. */
 export interface MemoryRow {

@@ -2,10 +2,12 @@ import type Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  DOMAINS, descriptorsFor, normalizeModelRef, settingsDomainTitle, settingsNoteOfKey, settingsNotePath,
-  settingsNoteTitle, settingsNotesOf, vaultAliasesOf,
+  DOMAINS, MODEL_JOB_DOMAINS, PROVIDERS, descriptorsFor, normalizeModelRef, settingsDomainTitle, settingsNoteOfKey,
+  settingsNotePath, settingsNoteTitle, settingsNotesOf, vaultAliasesOf,
 } from '@vault/settings-registry';
-import type { SettingsDomain, SettingIssue, ModelCatalogEntry, SettingsNote } from '@vault/settings-registry';
+import type {
+  SettingsDomain, SettingIssue, ModelCatalogEntry, ModelJobDomain, ModelJobRow, SettingsNote,
+} from '@vault/settings-registry';
 import { createFieldMap } from '../fields/field-map.js';
 import { ContentHashMismatchError, executeMutation } from '../pipeline/execute.js';
 import type { WriteLockManager } from '../sync/write-lock.js';
@@ -38,10 +40,55 @@ function siblingLinks(settingsDir: string, note: SettingsNote): string {
 /** Values set at install rather than in a settings note; Settings/Vault.md lists them. */
 export interface InstallFolders { settingsDir: string; attachmentDir: string | null; typeKey?: string; }
 
+/**
+ * The note that shows a domain's model jobs (#568): `Settings/Curator/Models.md`,
+ * `Settings/Engine/Models.md` and `Settings/Chat.md`. Null for any other domain.
+ */
+export function modelJobsNoteOf(domain: SettingsDomain): SettingsNote | null {
+  if (!(MODEL_JOB_DOMAINS as readonly string[]).includes(domain)) return null;
+  const notes = settingsNotesOf(domain);
+  return notes.find(note => note.group === 'Models') ?? (notes.length === 1 ? notes[0]! : null);
+}
+
+const FIXED_PROVIDER_LABELS: Record<string, string> = { gemini: 'Google', deepgram: 'Deepgram', local: 'this machine' };
+
+function providerLabel(provider: string): string {
+  return (PROVIDERS as Record<string, { label: string } | undefined>)[provider]?.label ?? FIXED_PROVIDER_LABELS[provider] ?? provider;
+}
+
+/** A Markdown table cell: one line, its pipes escaped. */
+function cell(text: string): string {
+  return text.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+}
+
+/** The "Which model each job uses" section of a domain's model jobs note (#568). */
+function modelJobsSection(rows: readonly ModelJobRow[]): string[] {
+  const lines = [
+    '## Which model each job uses', '',
+    'What each job ran on when this note was last written, and why. A model disabled or a setting changed in another note since shows here when this note is next written (a change to one of its settings, or an Engine start); `get-settings` gives the table as it is now (`model_jobs`), and `update-settings` lists the jobs a change would move.', '',
+    '| Job | Runs on | Because |', '|---|---|---|',
+  ];
+  for (const row of rows) {
+    const runsOn = row.model ? `${row.model.title} (${providerLabel(row.model.provider)})` : 'nothing';
+    const why: string[] = [];
+    if (row.key === null) why.push('No setting chooses it.');
+    else if (row.source === 'explicit') why.push(`Set in \`${row.key}\`.`);
+    else if (row.source === 'default') why.push(`\`${row.key}\`'s default.`);
+    else if (row.source === 'inherited') why.push(`\`${row.key}\` is empty, so it uses \`${row.inherited_from}\`.`);
+    if (row.client_dependent) why.push(`${row.client_dependent[0]!.toUpperCase()}${row.client_dependent.slice(1)}.`);
+    if (row.unresolved) why.push(`⚠️ ${row.unresolved}.`);
+    if (row.inactive) why.push(`${row.inactive}.`);
+    if (row.issue) why.push(`⚠️ ${row.issue}`);
+    lines.push(`| ${cell(row.label)} | ${cell(runsOn)} | ${cell(why.join(' '))} |`);
+  }
+  lines.push('');
+  return lines;
+}
+
 export function noteBodyFor(
   note: SettingsNote, issues: SettingIssue[], effective: Record<string, unknown>,
   promptDefaults: Record<string, string> = {}, stalePrompts: Set<string> = new Set(),
-  folders?: InstallFolders,
+  folders?: InstallFolders, modelJobs: readonly ModelJobRow[] = [],
 ): string {
   const { domain } = note;
   const lines: string[] = [];
@@ -71,6 +118,7 @@ export function noteBodyFor(
     }
     lines.push('');
   }
+  if (modelJobs.length > 0) lines.push(...modelJobsSection(modelJobs));
   lines.push('## Keys', '');
   const shown = new Set(note.keys);
   for (const d of descriptorsFor(domain).filter(d => shown.has(d.key))
@@ -222,8 +270,10 @@ export function writeSettingsNote(
   // Supplying the current refs as raw text stops the pipeline from carrying a
   // raw ref ingested from an earlier file edit over a changed value.
   const rawFieldTexts = modelRefRawTexts(domain, wrapped, preserveRaw);
+  const jobs = modelJobsNoteOf(domain) === note ? service.modelJobs([domain as ModelJobDomain]) : [];
   const body = noteBodyFor(note, service.noteIssues(note), effective, service.promptDefaults(domain),
-    service.stalePrompts(domain), { settingsDir: service.settingsDir, attachmentDir: service.attachmentDir, typeKey: typeKey() });
+    service.stalePrompts(domain), { settingsDir: service.settingsDir, attachmentDir: service.attachmentDir, typeKey: typeKey() },
+    jobs);
   const authoredNullFields = authoredNulls(domain, effective, preserveRaw);
   // The journal's fields no note shows go to the first note only ({@link pendingFieldsOf}),
   // but a caller's own touched fields name lines in the note being written: one that is no

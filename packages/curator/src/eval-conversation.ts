@@ -8,6 +8,7 @@ import { CONVERSATION_FIXTURES } from './eval/conversation-fixtures.js';
 import { evalModel, evalPricing } from './eval/model-ref.js';
 import { CallMeter, flagValue, judgedScore, resultLine, wantsResultLine } from './eval/result.js';
 import type { MemoryProposal } from './types.js';
+import { jobModel } from './job-model.js';
 
 /**
  * Live conversation-sweep eval (#605): run every fixture chat through the conversation sweep's
@@ -24,7 +25,7 @@ async function main(): Promise<void> {
   try {
     const argv = process.argv.slice(2);
     const llm = createDispatchingLlmClient(bootstrap.llmKeys, providerForModel(config.modelProviders), { reasoningEffort: config.reasoningEffort });
-    const target = evalModel(catalog, config.modelProviders, config.conversationSweepModel ?? config.model, flagValue(argv, '--model'));
+    const target = evalModel(catalog, config.modelProviders, jobModel(config, 'conversationSweepModel'), flagValue(argv, '--model'));
     const judgeTarget = evalModel(catalog, config.modelProviders, target.model, flagValue(argv, '--judge-model'), '--judge-model');
     const pricing = evalPricing(config.modelPricing, catalog);
     const meter = new CallMeter(target, pricing);

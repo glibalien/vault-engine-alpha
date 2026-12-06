@@ -124,9 +124,47 @@ Closer than 0.06 is rejected as a duplicate; further than 0.35 is just added. An
 falls back to add. The model's `valid_at` is kept only when it parses as a date, and is
 stored as a UTC ISO timestamp.
 
+**Merge scores, a trial (#775).** With the Engine setting `memoryMergeScores` at `record` (default
+`off`), a local cross-encoder (`bge-reranker-base`, run in the embedder's worker and downloaded
+on first use) scores each pair the merge decision looks at, and the score is kept in
+`memory_merge_scores` beside the decision. That covers each candidate the consolidation model
+judged, with its verdict, and each pair `list-memory-near-pairs` hands the nightly reconcile, whose
+verdict the Curator keeps under the same ids. Nothing is decided by the score. Scoring runs after
+the decision returns, and a failure is logged and stops scoring for an hour. The point is to read
+two weeks of real decisions against their scores and propose a threshold. Using the score is a
+separate change. On production's merge history the cross-encoder separated duplicates from
+distinct pairs at an AUC of 0.876, against 0.743 for the embedder's distance (numbers on #775).
+
 A memory drawn from a dated note is dated by that note (#706): its `valid_at` is the note's
 day, or the model's date when it gives one that is not later than the note's day. A note dated
 ahead of today gives today. Chat memories keep the model's date or the time they were written.
+
+**A time the source states (#773).** A fact often says when it began, ended or held ("left in
+early 2018", "As of 2020"), and the note that mentions it can be years later. Owner's choices
+(2026-12-06):
+
+- **New memories:** both memory sweeps give that time with each fact (`true_since`, as the
+  source words it: a year, a month or a day, with "early", "mid" or "late"). `create-memory`
+  dates the memory by the first day of the period when the whole period lies before the note's
+  date (or today): "early 2018" gives 2018-01-01. The wording is kept in `metadata.true_since`,
+  and the day the memory would otherwise have had in `metadata.noted_on`. A period that reaches
+  the note's date ("in 2026" from an August 2026 note) changes nothing. A time the Engine can't
+  read (a season, "a while back") is ignored with a `TRUE_SINCE_UNREAD` warning.
+- **Existing memories:** `backfill-memory-dates` with `from: "text"` is a free pass over each live
+  memory's own text. It takes the one time stated after "as of", "since", "until", "in" and
+  similar words, under the same rule. A text naming several times or any other year is left
+  alone ("from 2014 to 2018"), and so is a bare year followed by a noun ("in 2000 branches"). It previews by default, and `undo: true` puts the
+  dates and metadata back.
+- **What pages show:** a dossier line shows the time as written and bare ("· early 2018 ·"), in
+  every section. Such times often mark an end ("until early 2018"), so it never says "since"
+  (owner, 2026-12-06, after a side agent pointed this out). Wiki and dossier prompts get "early
+  2018 (as the source gives it), noted 2026-08-18". A memory dated only by its note shows
+  "noted <day>". A past fact (#717) with a stated time shows it the same way, with when it
+  stopped ("early 2018, until 2026-06-01"), and the time is never read as the start of a span.
+- **Kept as dated:** a new version keeps its own stated time or none, never the old memory's,
+  and the consolidation replay leaves a stated date alone.
+- **Newest first is still the noted day:** lists, wikis, dossiers and chat keep their newest few
+  by when the vault last heard each memory, so a long-standing fact is not pushed out (below).
 
 A memory added because the call failed is flagged in `memory_consolidation_pending`, and the
 caller gets a `MEMORY_CONSOLIDATION_FAILED` warning. The Curator's memory sweep stops if the
@@ -199,6 +237,11 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
 - **Newest first means newest `valid_at` (#706).** Lists, a project's set, `include_memories`
   and the chat order memories by when each became true, with `created_at` only breaking ties.
   So a fact from a 2021 meeting read today lists with 2021, not ahead of last week's facts.
+  A memory dated by a time its source states (#773) orders by the day it was noted
+  (`metadata.noted_on`), not by that time: "has led the team since early 2021" from last week's
+  note is recent news, and a page that keeps only the newest few must not drop it (owner,
+  2026-12-06, after a side agent pointed this out). Dossier History and line labels still use the
+  stated time.
   `backfill-memory-dates` (preview by default) gives the memories written before this their
   notes' days by the same rule; each change is kept in the memory's history and `undo: true`
   puts the old dates back. Wiki prompts show a midnight-UTC date as that day in any zone.
@@ -340,6 +383,9 @@ as_of` at the run's start:
   of old notes (the nightly sweep's backlog, a #659 extraction run) pushed recent memories out
   of wikis and chat. Note memories are now dated by their notes, and newest first reads that
   date.
+- **#773 (fixed):** a memory about the past was dated by the note that mentioned it, and
+  dossiers showed that day as when the fact began. A time the fact states now dates it, as
+  written (above).
 
 With #297, facts the November memory-backlog run extracted from a project's notes reach that
 project's wiki, through the evidence-note selection, instead of crowding every build.

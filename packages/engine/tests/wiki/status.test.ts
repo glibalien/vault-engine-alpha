@@ -10,7 +10,7 @@ import { processFileChange } from '../../src/sync/watcher.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
 import { ensureWikiSchema, upgradeWikiSchemaOnBoot } from '../../src/wiki/bootstrap.js';
 import { DEFAULT_WIKI_CONFIG } from '../../src/wiki/config.js';
-import { buildProjectEvidence, projectEvidenceHash, projectEvidenceHashBeforeTextHashes } from '../../src/wiki/evidence.js';
+import { buildProjectEvidence, projectEvidenceHash, projectEvidenceHashBeforeTextHashes, projectEvidenceHashesBefore } from '../../src/wiki/evidence.js';
 import { checkWikiStatuses, startWikiStatusChecks } from '../../src/wiki/status.js';
 import { builtWikiStatus } from '../../src/wiki/reconcile-apply.js';
 import { setStoredSettings } from '../../src/settings/store.js';
@@ -128,6 +128,23 @@ describe('wiki status check (#547)', () => {
     expect(statusOf(homeId)).toBe('current');
   });
 
+  it('stamps a wiki built while the hash read only the meetings a build reads with the current formula (#795)', () => {
+    const { homeId, projectId } = builtWiki('current');
+    // More past meetings than a build reads, so the windowed set and the whole set differ.
+    for (let day = 1; day <= CURATOR_MEETING_READS + 2; day++) {
+      const date = `2026-10-${String(day).padStart(2, '0')}`;
+      create(`Meetings/Alpha sync ${date}.md`, ['meeting'], { date }, 'Sync for [[Alpha]].\n');
+    }
+    const options = { project: projectId, meeting_recent_limit: CURATOR_MEETING_READS };
+    const [windowed] = projectEvidenceHashesBefore(db, options);
+    edit(homeId, { fields: { wiki_evidence_hash: windowed } });
+    expect(windowed).not.toBe(projectEvidenceHash(db, options));
+
+    expect(checkWikiStatuses(deps())).toEqual([]);
+    expect(statusOf(homeId)).toBe('current');
+    expect(stampOf(homeId)).toBe(projectEvidenceHash(db, options));
+  });
+
   it('writes behind to a wiki stamped before text hashes whose notes changed since (#332)', () => {
     const { homeId, projectId, noteId } = builtWiki('paused');
     const before = projectEvidenceHashBeforeTextHashes(db, { project: projectId, meeting_recent_limit: CURATOR_MEETING_READS });
@@ -188,7 +205,7 @@ describe('wiki status check (#547)', () => {
     expect(statusOf(homeId)).toBe('current');
   });
 
-  it('compares with the evidence read at the Curator\'s meetingReads', () => {
+  it('reads one evidence hash whatever the meeting limit, so it agrees with the Curator\'s meetingReads (#795)', () => {
     setStoredSettings(db, 'curator', { meetingReads: 2 });
     const projectId = create('Alpha.md', ['project'], {}, 'Project note.\n');
     for (const day of ['01', '02', '03', '04']) {
@@ -200,7 +217,7 @@ describe('wiki status check (#547)', () => {
       wiki_status: 'current',
     }, 'Home prose.\n');
     expect(projectEvidenceHash(db, { project: projectId, meeting_recent_limit: 12 }))
-      .not.toBe(projectEvidenceHash(db, { project: projectId, meeting_recent_limit: 2 }));
+      .toBe(projectEvidenceHash(db, { project: projectId, meeting_recent_limit: 2 }));
 
     expect(checkWikiStatuses(deps())).toEqual([]);
     expect(statusOf(homeId)).toBe('current');

@@ -61,7 +61,8 @@ export interface Client {
     reference_edit: ReferenceMemberEdit;
     expected_version: number;
   }): Promise<Envelope<ReferenceEditPreviewData>>;
-  getNode(args: ({ node_id: string; file_path?: never } | { file_path: string; node_id?: never }) & { include_embeds?: boolean }): Promise<Envelope<CurrentNode>>;
+  /** get-node. `include_wiki_changes` on a project wiki's home adds `wiki_changes` (#781). */
+  getNode(args: ({ node_id: string; file_path?: never } | { file_path: string; node_id?: never }) & { include_embeds?: boolean; include_wiki_changes?: boolean }): Promise<Envelope<CurrentNode>>;
   /** list-memories, newest first by when each became true. `subject_of` is a note's id: the memories about it. */
   listMemories(args: { subject_of?: string; limit?: number; offset?: number }): Promise<Envelope<MemoryList>>;
   createNode(args: {

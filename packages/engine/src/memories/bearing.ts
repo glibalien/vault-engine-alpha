@@ -1,5 +1,5 @@
 import type { MemoryService } from './service.js';
-import { toMemory } from './service.js';
+import { memoryRecency, memoryRecencySql, toMemory } from './service.js';
 import type { Memory, MemoryRow } from './types.js';
 
 /**
@@ -56,12 +56,13 @@ function tierOf(memory: BearingMemory): number {
   return memory.via === 'node' ? 1 : memory.via === 'subject' ? 2 : 3;
 }
 
-function compare(a: BearingMemory, b: BearingMemory): number {
+function compare(a: BearingMemory, b: BearingMemory, recency: ReadonlyMap<number, string>): number {
   const tier = tierOf(a) - tierOf(b);
   if (tier !== 0) return tier;
-  // Newest first by when each became true (#706), as list-memories orders them.
-  const aWhen = a.valid_at ?? a.created_at;
-  const bWhen = b.valid_at ?? b.created_at;
+  // Newest first by when the vault last heard each (#706, #773), as list-memories orders them. The
+  // key is read before the projection, which leaves the metadata out (Codex, #801).
+  const aWhen = recency.get(a.id) ?? a.valid_at ?? a.created_at;
+  const bWhen = recency.get(b.id) ?? b.valid_at ?? b.created_at;
   if (aWhen !== bWhen) return aWhen < bWhen ? 1 : -1;
   if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1;
   return b.id - a.id;
@@ -98,7 +99,7 @@ export function memoriesBearingOn(service: MemoryService, nodeId: string): Beari
     `SELECT * FROM memories
      WHERE expired_at IS NULL AND source IN (${marks})
        AND ((scope = 'node' AND node_id = ?) OR evidence_node_id = ?)
-     ORDER BY COALESCE(valid_at, created_at) DESC, created_at DESC, id DESC
+     ORDER BY ${memoryRecencySql('')} DESC, created_at DESC, id DESC
      LIMIT ?`,
   ).all(...READER_MEMORY_SOURCES, nodeId, nodeId, SPARE_LIMIT) as MemoryRow[];
   const subject = service.list({ subject_of: nodeId, limit: SPARE_LIMIT, offset: 0 });
@@ -109,14 +110,16 @@ export function memoriesBearingOn(service: MemoryService, nodeId: string): Beari
   // A memory can be in several sets (drawn from a person's note and about them, say); it counts
   // once, in the first: the node's own, then about it, then its project's.
   const found = new Map<number, BearingMemory>();
-  for (const row of own.slice(0, NODE_LIMIT)) found.set(row.id, bearing(toMemory(row), 'node'));
-  for (const memory of subject.data.memories.slice(0, SUBJECT_LIMIT)) {
-    if (!found.has(memory.id)) found.set(memory.id, bearing(memory, 'subject'));
-  }
-  for (const memory of project.data.memories.slice(0, PROJECT_LIMIT)) {
-    if (!found.has(memory.id)) found.set(memory.id, bearing(memory, 'project'));
-  }
-  const ordered = [...found.values()].sort(compare);
+  const recency = new Map<number, string>();
+  const add = (memory: Memory, via: BearingMemory['via']): void => {
+    if (found.has(memory.id)) return;
+    found.set(memory.id, bearing(memory, via));
+    recency.set(memory.id, memoryRecency(memory));
+  };
+  for (const row of own.slice(0, NODE_LIMIT)) add(toMemory(row), 'node');
+  for (const memory of subject.data.memories.slice(0, SUBJECT_LIMIT)) add(memory, 'subject');
+  for (const memory of project.data.memories.slice(0, PROJECT_LIMIT)) add(memory, 'project');
+  const ordered = [...found.values()].sort((a, b) => compare(a, b, recency));
   // Past any limit, a memory no other fetch brought is one left out. A memory drawn from the node
   // is in several sets, so the project's 31st may be the node's own and leave nothing out.
   const leftOut = [

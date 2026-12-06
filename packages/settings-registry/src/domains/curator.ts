@@ -75,7 +75,7 @@ const modelRef = (key: string, dflt: string, envVar: string, description: string
   ({ key, domain: D, type: { kind: 'model-ref' }, default: dflt,
      reload: 'next-use', envSeed: { var: envVar }, description });
 const nullModel = (key: string, envVar: string, description: string): SettingDescriptor =>
-  ({ key, domain: D, type: { kind: 'model-ref', nullable: true }, default: null,
+  ({ key, domain: D, type: { kind: 'model-ref', nullable: true }, default: null, inheritsFrom: 'model',
      reload: 'next-use', envSeed: { var: envVar }, description });
 const text = (key: string, description: string): SettingDescriptor =>
   ({ key, domain: D, type: { kind: 'text' }, default: '', reload: 'next-use', description });
@@ -97,11 +97,11 @@ const captureDescriptors: SettingDescriptor[] = [
   { key: 'conversationCaptureWriteCap', domain: D, type: { kind: 'int', min: 1 },
     default: 5, reload: 'next-use', description: 'Maximum destination writes per run.' },
   { key: 'conversationCaptureModel', domain: D, type: { kind: 'model-ref', nullable: true },
-    default: null, reload: 'next-use', description: 'Capture model override; null uses the main Curator model.' },
+    default: null, inheritsFrom: 'model', reload: 'next-use', description: 'Capture model override; null uses the main Curator model.' },
   { key: 'conversationCapturePlannerMaxTokens', domain: D, type: { kind: 'int', min: 256 },
     default: 4000, reload: 'next-use', description: 'Planner output-token budget.' },
   { key: 'conversationCaptureCoverageModel', domain: D, type: { kind: 'model-ref', nullable: true },
-    default: null, reload: 'next-use',
+    default: null, inheritsFrom: 'conversationCaptureModel', reload: 'next-use',
     description: 'Coverage adjudication model override. null uses the capture model, then the main Curator model.' },
   { key: 'conversationCaptureCoverageMaxTokens', domain: D, type: { kind: 'int', min: 256 },
     default: 2000, reload: 'next-use',
@@ -127,13 +127,13 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
   { key: 'wikiHomeMaxTokens', domain: D, type: { kind: 'int', min: 0 }, default: 16000, reload: 'next-use', description: 'Wiki home output cap per attempt, including reasoning; 0 inherits homeMaxTokens.' },
   { key: 'wikiHomeReasoningEffort', domain: D, type: { kind: 'enum', values: ['inherit', 'provider-default', 'none', 'low', 'medium', 'high'] }, default: 'inherit', reload: 'next-use', description: 'Wiki home reasoning: inherit the client setting, omit with provider-default, or request explicit effort on compatible providers (none turns thinking off). Some models ignore the level: Qwen 3.7 Plus on OpenRouter reasons the same at low and high, and honors only none.' },
   { key: 'wikiHomeReasoningBudget', domain: D, type: { kind: 'int', min: 0 }, default: 0, reload: 'next-use', description: 'Most tokens a wiki home call may spend reasoning, sent as reasoning.max_tokens; 0 sets none of its own, and a Qwen model on OpenRouter then gets the default budget (reasoning stops with a quarter of the output cap left for the answer). OpenRouter models only, and it must be below the stage output cap so the answer has room. A budget replaces the reasoning effort, so leave wikiHomeReasoningEffort at inherit or provider-default. Too small a budget cuts reasoning short and can hurt answers.' },
-  { key: 'wikiPlanningModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, reload: 'next-use', description: 'Wiki planning, repair and scope-adjudication model — a Settings/Models/ catalog reference on any provider. null = use model.' },
-  { key: 'wikiPageModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, reload: 'next-use', description: 'Wiki sub-page writing model — a Settings/Models/ catalog reference on any provider. null = use model.' },
+  { key: 'wikiPlanningModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, inheritsFrom: 'model', reload: 'next-use', description: 'Wiki planning, repair and scope-adjudication model — a Settings/Models/ catalog reference on any provider. null = use model.' },
+  { key: 'wikiPageModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, inheritsFrom: 'model', reload: 'next-use', description: 'Wiki sub-page writing model — a Settings/Models/ catalog reference on any provider. null = use model.' },
   { key: 'dailyBudgetCents', domain: D, type: { kind: 'int', min: 1, nullable: true }, default: 100, reload: 'next-use', description: 'Hard daily cap on Curator model spend, in US cents, per local day (tz). A call is refused unless spend so far plus its worst case fits; models without pricing are refused while a cap is set. null removes the cap.' },
   { key: 'runDailyBudgetCents', domain: D, type: { kind: 'int', min: 0, nullable: true }, default: 500, reload: 'next-use', description: 'Most all on-demand runs together (fill-fields, type-notes) may spend in a local day (tz), in US cents. It is apart from dailyBudgetCents, which those runs do not use. A run states its own limit when it starts, and that limit must fit what is left of this ceiling that day. 0 turns on-demand runs off; null removes the ceiling.' },
   { key: 'wikiTaskOnlyRefreshDays', domain: D, type: { kind: 'int', min: 0 }, default: 7, reload: 'next-use', description: 'When only task evidence changed, re-render the project home\'s live task sections without model calls, and refresh the narrative only once it is at least this many days old. 0 refreshes the narrative on every task change.' },
   { key: 'wikiFailureHoldDays', domain: D, type: { kind: 'int', min: 0 }, default: 7, reload: 'next-use', description: 'Scheduled sweeps skip a wiki whose last run failed after paid model calls until its evidence or its wiki model, token cap, reasoning effort or reasoning budget changes, for at most this many days; manual and forced runs are not held. 0 disables.' },
-  { key: 'wikiHomeModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, reload: 'next-use', description: 'Wiki home writing model — a Settings/Models/ catalog reference on any provider. null = use model.' },
+  { key: 'wikiHomeModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, inheritsFrom: 'model', reload: 'next-use', description: 'Wiki home writing model — a Settings/Models/ catalog reference on any provider. null = use model.' },
 
   modelRef('model', '[[Claude Sonnet 4.6]]', 'CURATOR_MODEL',
     'Home/page-creation synthesis model — a Settings/Models/ catalog reference ([[Model Note Title]]). Provider is derived from the referenced entry. Read at each run start.'),
@@ -185,6 +185,7 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
     domain: D,
     type: { kind: 'model-ref', nullable: true },
     default: null,
+    inheritsFrom: 'model',
     reload: 'next-use',
     description: 'Web materiality model override; null uses the main Curator model.',
   },
@@ -278,7 +279,7 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
     description: 'Memories v3 §4c: nightly cross-source memory reconciliation (duplicate/contradiction adjudication over embedding near-pairs). THE kill switch — set false to halt the reconciler without a deploy.' },
   { key: 'reconcilePairCap', domain: D, type: { kind: 'int', min: 1 }, default: 10, reload: 'next-use',
     description: 'Max near-pairs adjudicated per nightly reconciliation run (cost + blast-radius bound; the backlog drain lever).' },
-  { key: 'reconcileModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, reload: 'next-use',
+  { key: 'reconcileModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, inheritsFrom: 'model', reload: 'next-use',
     description: 'Verdict model override for reconciliation — a Settings/Models/ catalog reference. null = use model.' },
   { key: 'orgSweepEnabled', domain: D, type: { kind: 'bool' }, default: false, reload: 'next-use',
     envSeed: { var: 'CURATOR_ORG_SWEEP_ENABLED', parse: isTrue },

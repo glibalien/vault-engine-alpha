@@ -15,3 +15,9 @@ export interface Embedder {
   embedQuery(text: string): Promise<Float32Array>;
   isReady(): boolean;
 }
+
+/** Scores text pairs with the merge scorer of the #775 trial (`src/search/pair-scorer.ts`):
+ *  higher reads as more alike. The subprocess embedder serves it from its worker. */
+export interface PairScorer {
+  scorePairs(pairs: ReadonlyArray<readonly [string, string]>): Promise<number[]>;
+}

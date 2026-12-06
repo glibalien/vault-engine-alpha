@@ -7,6 +7,7 @@ import { EXTRACTION_FIXTURES } from './eval/extraction-fixtures.js';
 import { evalModel, evalPricing } from './eval/model-ref.js';
 import { CallMeter, flagValue, judgedScore, resultLine, wantsResultLine } from './eval/result.js';
 import type { MemoryProposal } from './types.js';
+import { jobModel } from './job-model.js';
 
 /**
  * Live extraction eval: run every fixture through the sweep's extraction prompt,
@@ -21,7 +22,7 @@ async function main(): Promise<void> {
   try {
     const argv = process.argv.slice(2);
     const llm = createDispatchingLlmClient(bootstrap.llmKeys, providerForModel(config.modelProviders), { reasoningEffort: config.reasoningEffort });
-    const target = evalModel(catalog, config.modelProviders, config.memorySweepModel ?? config.model, flagValue(argv, '--model'));
+    const target = evalModel(catalog, config.modelProviders, jobModel(config, 'memorySweepModel'), flagValue(argv, '--model'));
     const judgeTarget = evalModel(catalog, config.modelProviders, target.model, flagValue(argv, '--judge-model'), '--judge-model');
     const pricing = evalPricing(config.modelPricing, catalog);
     const meter = new CallMeter(target, pricing);
@@ -53,7 +54,11 @@ async function main(): Promise<void> {
         continue;
       }
       const extracted = facts.map(f => f.content);
-      console.log(`extracted (${extracted.length}): ${facts.map(f => `\n  - [${f.category}] ${f.content}${f.subjects?.length ? ` {${f.subjects.join('; ')}}` : ''}`).join('') || ' (nothing)'}`);
+      console.log(`extracted (${extracted.length}): ${facts.map(f => `\n  - [${f.category}] ${f.content}${f.subjects?.length ? ` {${f.subjects.join('; ')}}` : ''}${f.true_since ? ` <${f.true_since}>` : ''}`).join('') || ' (nothing)'}`);
+      // The times the facts state (#773). Not part of the judged score.
+      const statedTimes = facts.flatMap(f => f.true_since ? [f.true_since.toLowerCase()] : []);
+      const wantedTimes = fixture.statedTimes ?? [];
+      console.log(`stated times: ${wantedTimes.filter(t => statedTimes.includes(t.toLowerCase())).length}/${wantedTimes.length} expected given, ${statedTimes.length} given in all`);
       // Subjects by full name, never the owner (#554). Not part of the judged score.
       const subjects = subjectCheck(fixture.subjects ?? [], facts.flatMap(f => f.subjects ?? []), EVAL_OWNER);
       console.log(`subjects: ${subjects.found}/${subjects.expected} expected named, owner named ${subjects.owner}, first name alone: ${subjects.firstNameOnly.join(', ') || 'none'}`);

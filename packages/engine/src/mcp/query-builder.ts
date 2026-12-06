@@ -80,6 +80,13 @@ export interface FilterClauses {
   whereParams: unknown[];
 }
 
+/** A boolean field's value is stored as JSON text in `value_json` (`'true'`,
+ *  `'false'`; see classifyValue), and SQLite cannot bind a JS boolean, so a
+ *  boolean in a filter is compared as that text. */
+function bindable(value: unknown): unknown {
+  return typeof value === 'boolean' ? JSON.stringify(value) : value;
+}
+
 /**
  * Compiles a NodeQueryFilter into JOINs and WHEREs at a given alias.
  * Used by buildNodeQuery for the outer `n`, and recursively by
@@ -177,27 +184,32 @@ export function buildFilterClauses(
           if (!Array.isArray(value) || value.length === 0) {
             throw new Error('INVALID_PARAMS: one_of requires a non-empty array');
           }
-          const col = typeof value[0] === 'number' ? 'value_number' : 'value_text';
+          const col = typeof value[0] === 'number' ? 'value_number'
+            : typeof value[0] === 'boolean' ? 'value_json' : 'value_text';
           const placeholders = value.map(() => '?').join(', ');
           whereClauses.push(`${a}.${col} IN (${placeholders})`);
-          whereParams.push(...value);
+          whereParams.push(...value.map(bindable));
         } else if (op === 'eq') {
           if (typeof value === 'number') {
             whereClauses.push(`${a}.value_number = ?`);
+          } else if (typeof value === 'boolean') {
+            whereClauses.push(`${a}.value_json = ?`);
           } else {
             // Date-typed fields are stored in value_date (see classifyValue);
             // string-typed fields land in value_text. COALESCE compares against
             // whichever column actually holds the value — both are ISO/lex-safe.
             whereClauses.push(`COALESCE(${a}.value_date, ${a}.value_text) = ?`);
           }
-          whereParams.push(value);
+          whereParams.push(bindable(value));
         } else if (op === 'ne') {
           if (typeof value === 'number') {
             whereClauses.push(`${a}.value_number != ?`);
+          } else if (typeof value === 'boolean') {
+            whereClauses.push(`${a}.value_json != ?`);
           } else {
             whereClauses.push(`COALESCE(${a}.value_date, ${a}.value_text) != ?`);
           }
-          whereParams.push(value);
+          whereParams.push(bindable(value));
         } else if (['gt', 'lt', 'gte', 'lte'].includes(op)) {
           const sqlOp = op === 'gt' ? '>' : op === 'lt' ? '<' : op === 'gte' ? '>=' : '<=';
           if (typeof value === 'number') {

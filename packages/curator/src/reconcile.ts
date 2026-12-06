@@ -10,6 +10,7 @@ import type { RunTrigger } from './db/runs.js';
 import type { JsonSchema, LlmClient } from './llm/types.js';
 import { ledgerVerdict, upsertVerdict } from './db/reconcile.js';
 import { RejectionBreaker } from './rejection-breaker.js';
+import { jobModel } from './job-model.js';
 
 // ---------------------------------------------------------------------------
 // Verdict prompt + schema (§4c)
@@ -174,7 +175,7 @@ export async function runReconcile(deps: ReconcileDeps, opts: { dryRun: boolean;
 async function reconcile(deps: ReconcileDeps, db: Database.Database, dryRun: boolean): Promise<ReconcileResult> {
   const { engine, llm, config } = deps;
   const result: ReconcileResult = { ...emptyReconcileResult(dryRun), ran: true };
-  const model = config.reconcileModel ?? config.model;
+  const model = jobModel(config, 'reconcileModel');
   const system = `${RECONCILE_SYSTEM_PROMPT}\n\n${currentDateLine(new Date(), config.curatorTz)}`;
 
   const { pairs, total_in_band } = await engine.listMemoryNearPairs({ limit: SHORTLIST_LIMIT });

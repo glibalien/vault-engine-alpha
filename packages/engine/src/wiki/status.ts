@@ -9,8 +9,10 @@
 // changed page topology or an invalid catalog, which this does not show.)
 //
 // Notes are compared by text hash (#332), so a link added around words already in a note does not
-// put a wiki behind. A home stamped before that, whose evidence still matches by the old formula,
-// is stamped with the current one instead of being marked behind (`restampWikiEvidence`), once.
+// put a wiki behind, and every meeting filed under the project is compared (#795), so a meeting's
+// date passing does not either. A home stamped before either, whose evidence still matches by the
+// formula it was stamped with, is stamped with the current one instead of being marked behind
+// (`restampWikiEvidence`), once.
 //
 // It runs a few seconds after anything in the vault changes (the node count, the
 // latest index time, or the wiki's calendar day moves), compares each such wiki once,
@@ -29,7 +31,8 @@ import type { SyncLogger } from '../sync/sync-logger.js';
 import type { WriteLockManager } from '../sync/write-lock.js';
 import type { EmbeddingIndexer } from '../search/indexer.js';
 import { getWikiConfig, type WikiConfig } from './config.js';
-import { projectEvidenceHash, projectEvidenceHashBeforeTextHashes } from './evidence.js';
+import { projectEvidenceHash, projectEvidenceHashesBefore, projectEvidenceParts, type EvidenceParts } from './evidence.js';
+import { hasEvidenceSnapshot, keepEvidenceSnapshot } from './evidence-snapshots.js';
 import { calendarDate, wikiTimeZone } from './today.js';
 import { isWikiStatus, type WikiStatus } from './status-values.js';
 import { recordStatusOnlyWrite } from './status-versions.js';
@@ -129,7 +132,7 @@ function checkedHomes(db: Database.Database, config: WikiConfig): CheckedHome[] 
 }
 
 /** Whether the check compares this root: a project note that is not also a topic note. */
-function isCheckedRoot(db: Database.Database, config: WikiConfig, rootId: string): boolean {
+export function isCheckedRoot(db: Database.Database, config: WikiConfig, rootId: string): boolean {
   if (config.projectType === null) return false;
   const types = (db.prepare('SELECT schema_type FROM node_types WHERE node_id = ?').all(rootId) as Array<{ schema_type: string }>)
     .map(row => row.schema_type);
@@ -154,8 +157,8 @@ export function settledWikiStatus(
   try {
     const options = { project: rootId, meeting_recent_limit: curatorMeetingReads(db) };
     if (projectEvidenceHash(db, options) === stampedHash) return status;
-    // A stamp from before text hashes (#332) that still matches; the next check restamps it.
-    return projectEvidenceHashBeforeTextHashes(db, options) === stampedHash ? status : behind;
+    // A stamp by an earlier formula (#332, #795) that still matches; the next check restamps it.
+    return projectEvidenceHashesBefore(db, options).includes(stampedHash) ? status : behind;
   } catch (err) {
     console.warn(`[wiki-status] could not read the evidence of project ${rootId}: ${message(err)}`);
     return status;
@@ -163,7 +166,7 @@ export function settledWikiStatus(
 }
 
 /** The meeting limit the Curator's builds read evidence with (its `meetingReads` setting). */
-function curatorMeetingReads(db: Database.Database): number {
+export function curatorMeetingReads(db: Database.Database): number {
   const settings = effectiveSettings<CuratorSettings>('curator', getStoredSettings(db, 'curator'));
   return Math.min(settings.meetingReads, 100);
 }
@@ -179,17 +182,23 @@ export function checkWikiStatuses(deps: WikiStatusDeps): WikiStatusChange[] {
   const meetingRecentLimit = curatorMeetingReads(deps.db);
   const changes: WikiStatusChange[] = [];
   for (const home of homes) {
-    let liveHash: string;
+    let live: { hash: string; parts: EvidenceParts };
     try {
-      liveHash = projectEvidenceHash(deps.db, { project: home.projectId, meeting_recent_limit: meetingRecentLimit });
+      live = projectEvidenceParts(deps.db, { project: home.projectId, meeting_recent_limit: meetingRecentLimit });
     } catch (err) {
       console.warn(`[wiki-status] could not read the evidence of project ${home.projectId}: ${message(err)}`);
       continue;
     }
-    if (liveHash === home.evidenceHash) continue;
-    if (stampedBeforeTextHashes(deps.db, home, meetingRecentLimit)) {
+    const liveHash = live.hash;
+    if (liveHash === home.evidenceHash) {
+      // A home stamped before the Engine kept evidence (#781): its stamp is this evidence, so keep it now.
+      if (!hasEvidenceSnapshot(deps.db, liveHash)) keepEvidenceSnapshot(deps.db, home.projectId, liveHash, live.parts);
+      continue;
+    }
+    if (stampedByEarlierFormula(deps.db, home, meetingRecentLimit)) {
       try {
-        restampWikiEvidence(deps, home.homeId, home.evidenceHash, liveHash);
+        if (restampWikiEvidence(deps, home.homeId, home.evidenceHash, liveHash))
+          keepEvidenceSnapshot(deps.db, home.projectId, liveHash, live.parts);
       } catch (err) {
         console.warn(`[wiki-status] left the stamp of home ${home.homeId} as it is for now: ${message(err)}`);
       }
@@ -209,11 +218,11 @@ export function checkWikiStatuses(deps: WikiStatusDeps): WikiStatusChange[] {
   return changes;
 }
 
-/** Whether the home's stamp is the project's evidence by the formula from before text hashes (#332). */
-function stampedBeforeTextHashes(db: Database.Database, home: CheckedHome, meetingRecentLimit: number): boolean {
+/** Whether the home's stamp is the project's evidence by a formula from before (#332, #795). */
+function stampedByEarlierFormula(db: Database.Database, home: CheckedHome, meetingRecentLimit: number): boolean {
   try {
-    return projectEvidenceHashBeforeTextHashes(db, { project: home.projectId, meeting_recent_limit: meetingRecentLimit })
-      === home.evidenceHash;
+    return projectEvidenceHashesBefore(db, { project: home.projectId, meeting_recent_limit: meetingRecentLimit })
+      .includes(home.evidenceHash);
   } catch {
     return false;
   }
@@ -221,7 +230,7 @@ function stampedBeforeTextHashes(db: Database.Database, home: CheckedHome, meeti
 
 /**
  * Replace a home's evidence stamp `from` with `to`, the same evidence by the current formula
- * (#332). The field is never rendered, so only the database changes; the version it adds is
+ * (#332, #795). The field is never rendered, so only the database changes; the version it adds is
  * recorded like a status write's, so a build or page request that read the home before it still
  * writes. Nothing is written when the stamp is no longer `from`. Throws as `setWikiHomeStatus`.
  */

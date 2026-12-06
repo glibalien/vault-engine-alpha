@@ -174,6 +174,29 @@ const entry = resolveModelRef(catalog, '[[Claude Sonnet 4.6]]');
 
 Disabled catalog entries do not resolve.
 
+## Which model each job uses
+
+`MODEL_JOBS` (`src/model-jobs.ts`) lists the jobs that call a model: the Curator's (wiki
+planning, pages and homes, the sweeps, conversation capture, field filling, the journal),
+the Engine's (merging memories, reading images and scanned PDFs, audio, search embeddings)
+and chat's. `modelJobs(input)` turns the effective and stored settings of the `curator`,
+`engine` and `chat` domains, a catalog resolver and the domains' issues into one row per
+job: its setting, the catalog title it names, what runs (a catalog entry or a fixed model
+such as Gemini vision or the local embedder), where the choice comes from (`explicit`,
+`inherited` with `inherited_from`, `default`, or `fixed`), `unresolved` when the ref names
+no enabled model (and what runs instead), `inactive` when the setting has no effect now
+(and why), the setting's `issue`, and its output-token cap and reasoning keys. A chat
+job's row says the chat app runs its model only with that provider's key
+(`client_dependent`), since the Engine can't see the app's keys.
+`modelJobChanges(before, after)` lists the jobs whose model moved, which is how
+`update-settings` previews a patch.
+
+A nullable model setting names the setting it falls back to with `inheritsFrom` on its
+descriptor. `modelKeyChain(domain, key)` follows it (`conversationCaptureCoverageModel`,
+then `conversationCaptureModel`, then `model`), and the Curator reads every job's model
+through that chain (`jobModel`), so the table and the code can't disagree. Add a model
+setting to a job here when you add one; a test fails on a model setting no job reads.
+
 ## Public API groups
 
 | Area | Main exports |
@@ -184,6 +207,7 @@ Disabled catalog entries do not resolve.
 | Environment seeding | `seedFromEnv`, `staleEnvVars` |
 | Model catalog | `ModelProvider`, `ModelCatalogEntry`, `PRICE_SOURCES`, `PriceSource`, `normalizeModelRef`, `resolveModelRef`, `SEED_MODELS`, `FALLBACK_MODELS`, `FALLBACK_ENTRY` |
 | Domain types | `EngineSettings`, `WikiSettings`, `ChatSettings`, `CuratorSettings`, `VaultSettings` and each descriptor array |
+| Model jobs | `MODEL_JOBS`, `MODEL_JOB_DOMAINS`, `modelJobs`, `modelJobChanges`, `modelKeyChain`, `ModelJobRow`, `ModelJobChange` |
 | Settings notes | `SETTINGS_GROUPS`, `SettingsNote`, `settingsNotesOf`, `settingsNoteOfKey`, `settingsNotePath`, `settingsNoteTitle`, `settingsNoteLabel`, `settingsNotesForKeys`, `settingsNoteForIssue`, `settingsDomainTitle` |
 | Vault map | `vaultSettingsFrom`, `VAULT_KIND_KEYS`, `VAULT_FIELD_KEYS`, `VAULT_SELF_CREATED_KEYS`, `VAULT_ALIASES`, `vaultAliasFor`, `vaultAliasesOf`, `vaultAliasValues` |
 

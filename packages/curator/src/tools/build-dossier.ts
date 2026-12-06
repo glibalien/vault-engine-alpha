@@ -28,7 +28,7 @@ type Args = { node_id?: string | undefined; title?: string | undefined; dry_run:
 export const BUILD_DOSSIER_DESCRIPTION =
   'Build or rebuild a dossier: one wiki page about a person or a company, named "<Name> Dossier", written from what the vault knows about them: '
   + 'the memories about them (their rules and preferences, then the 60 newest), their own note, and the meetings, notes and tasks that link to them. '
-  + 'Live facts only: each line gives the day it became true and where it came from, a line that cites nothing is left out, '
+  + 'Live facts only: each line gives the time its source states (or the day it was noted) and where it came from, a line that cites nothing is left out, '
   + 'and the page records every memory and note it was built from (inspect-provenance with select "output"). '
   + 'Give the note as node_id or title. '
   + 'dry_run (the default) is free: it says what would be read and what the limits leave out, the page it would create or rebuild, '

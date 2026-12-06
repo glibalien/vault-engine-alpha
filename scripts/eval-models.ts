@@ -6,7 +6,7 @@
  *
  *   npm run eval:models -- --models "Qwen 3.7 Plus,DeepSeek V4 Pro" --runs 3
  *       [--evals consolidation,reconcile,typing,extraction,conversation] [--judge-model "<ref>"]
- *       [--engine-env <file>] [--curator-env <file>] [--engine-db <path>]
+ *       [--engine-env <file>] [--curator-env <file>] [--keys-env <file>] [--engine-db <path>]
  *       [--tag <name>] [--history <file> | --no-history]
  *
  * Models are Settings/Models titles. Without --models each eval runs its configured model. The
@@ -14,7 +14,8 @@
  * does (their env file, or --curator-env); the Engine eval reads its keys and database from
  * --engine-env (or the environment) and --engine-db. --judge-model fixes the judge of the judged
  * evals (extraction, conversation) so models are compared under one judge; without it each model
- * judges itself.
+ * judges itself. --keys-env is read last, over both environments: an env file holding a separate
+ * test key (`OPENROUTER_API_KEY=…`) so the runs are paid with it and not the services' keys (#766).
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
@@ -88,6 +89,8 @@ export interface Options {
   judgeModel?: string;
   engineEnv?: string;
   curatorEnv?: string;
+  /** Read over both environments, last: the key a test run pays with (#766). */
+  keysEnv?: string;
   engineDb?: string;
   tag?: string;
   /** null: write no history line. */
@@ -123,6 +126,7 @@ export function parseArgs(argv: readonly string[]): Options {
       case '--judge-model': opts.judgeModel = value(); break;
       case '--engine-env': opts.engineEnv = value(); break;
       case '--curator-env': opts.curatorEnv = value(); break;
+      case '--keys-env': opts.keysEnv = value(); break;
       // Resolved here: the Engine eval runs from packages/engine, where a relative path would point elsewhere.
       case '--engine-db': opts.engineDb = resolve(value()); break;
       case '--tag': opts.tag = value(); break;
@@ -346,9 +350,10 @@ export async function runAll(
   runChild: RunChild = spawnNpm,
   log: (line: string) => void = (l) => console.error(l),
 ): Promise<Row[]> {
+  const keys = loadEnvFile(opts.keysEnv);
   const envs = {
-    engine: { ...process.env, ...loadEnvFile(opts.engineEnv) },
-    curator: { ...process.env, ...loadEnvFile(opts.curatorEnv) },
+    engine: { ...process.env, ...loadEnvFile(opts.engineEnv), ...keys },
+    curator: { ...process.env, ...loadEnvFile(opts.curatorEnv), ...keys },
   };
   const rows: Row[] = [];
   for (const name of opts.evals) {

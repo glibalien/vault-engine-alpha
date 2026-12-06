@@ -162,21 +162,33 @@ function memoryLine(memory: Memory, content: string): string {
 }
 
 /**
- * Where each of a wiki build's memories came from and when it became true (#474 idea 4):
- * "2026-11-03, from "Kickoff call"", "from a chat", "from a wiki build". A note's title is known
- * when the build's evidence names it; otherwise it is "from a note".
+ * Where each of a wiki build's memories came from and when (#474 idea 4): "noted 2026-11-03, from
+ * "Kickoff call"", "from a chat", "from a wiki build". A memory dated by a time its source states
+ * (#773) shows that time as written and the day it was noted: "early 2018 (as the source gives it),
+ * noted 2026-08-18, from …". A note's title is known when the build's evidence names it; otherwise
+ * it is "from a note".
  */
 export function withSourceLabels(memories: readonly Memory[], titles: ReadonlyMap<string, string>, day: (iso: string) => string): Memory[] {
   return memories.map(memory => {
     if (memory.source === 'owner') return memory;
-    const when = memory.valid_at ?? memory.created_at;
+    const stated = statedTime(memory);
+    const when = stated?.notedOn ?? memory.valid_at ?? memory.created_at;
     const title = memory.evidence_node_id ? titles.get(memory.evidence_node_id) : undefined;
     const from = memory.evidence_kind === 'conversation' ? 'from a chat'
       : memory.evidence_kind === 'curation-run' ? 'from a wiki build'
         : title ? `from "${title.replace(/"/g, "'")}"` : memory.evidence_kind === 'note' ? 'from a note' : null;
-    const label = [when ? day(when) : null, from].filter(Boolean).join(', ');
+    const label = [stated ? `${stated.wording} (as the source gives it)` : null, when ? `noted ${day(when)}` : null, from].filter(Boolean).join(', ');
     return label ? { ...memory, source_label: label } : memory;
   });
+}
+
+/** The time a memory's source states (#773): the Engine keeps it in `metadata.true_since`, with the
+ *  day the memory was noted in `noted_on`, and dates the memory by the time's first day. */
+export function statedTime(memory: Pick<Memory, 'metadata'>): { wording: string; notedOn: string | null } | null {
+  const wording = memory.metadata?.true_since;
+  if (typeof wording !== 'string' || wording.trim() === '') return null;
+  const notedOn = memory.metadata?.noted_on;
+  return { wording: wording.trim(), notedOn: typeof notedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(notedOn) ? `${notedOn}T00:00:00.000Z` : null };
 }
 
 /** The day an ISO time falls on in the Curator's zone, for a memory line's label. Midnight UTC is
@@ -226,7 +238,8 @@ export function memoryConflicts(memories: readonly Memory[], read: ((memoryIds: 
 
 function newestFirst(memories: readonly Memory[]): Memory[] {
   const time = (memory: Memory): number => {
-    const ms = Date.parse(memory.valid_at ?? memory.created_at);
+    // When the vault last heard it (#773): a stated time's noted day, as the Engine orders them.
+    const ms = Date.parse(statedTime(memory)?.notedOn ?? memory.valid_at ?? memory.created_at);
     return Number.isFinite(ms) ? ms : 0;
   };
   return [...memories].sort((a, b) => time(b) - time(a));
@@ -258,7 +271,7 @@ export function renderWikiMemories(memories: readonly Memory[], subject: 'projec
   const others = memories.filter(m => m.source !== 'owner');
   const labelled = others.some(m => m.source_label !== undefined);
   block(labelled
-    ? `## MEMORIES (durable facts about this ${subject} from earlier notes, conversations and wiki builds; newest first, each with the day it became true and where it came from)`
+    ? `## MEMORIES (durable facts about this ${subject} from earlier notes, conversations and wiki builds; newest first, each with the day it was noted, the time it states when its source gives one, and where it came from)`
     : `## MEMORIES (durable facts about this ${subject} from earlier notes, conversations and wiki builds)`,
   labelled ? newestFirst(others) : others);
   return { lines, entries };
