@@ -429,7 +429,7 @@ describe('a dossier page before or during a build (#762)', () => {
     show(engine([page('building'), jordan()]), { dossierApi: dossierApi(curator()), onBuildDossier: vi.fn() });
     const row = within(await findStatusRow('This dossier'));
     expect(await row.findByText('Building now')).toBeTruthy();
-    expect(row.getByText('Curator is building this dossier.')).toBeTruthy();
+    expect(row.getByText('Curator is building this dossier. This usually takes a minute or two, but can take 5–10 minutes or more.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Rebuild this dossier… (paid)' })).toBeNull();
     cleanup();
     show(engine([page('building'), jordan()]), { target: { nodeId: 'jordan', title: 'Jordan Ellis', path: 'Jordan Ellis.md' },

@@ -613,7 +613,7 @@ export async function runFieldGuessSweepWorker(
   opts: FieldGuessSweepOptions,
   result: FieldGuessSweepResult,
 ): Promise<FieldGuessSweepResult> {
-  if (deps.config.fieldGuessCap === 0) return skip(result, 'disabled');
+  if (deps.config.fieldGuessEnabled === false || deps.config.fieldGuessCap === 0) return skip(result, 'disabled');
   if (deps.config.fieldGuessModel === null) {
     return skip(
       result,

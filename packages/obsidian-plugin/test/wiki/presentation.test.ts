@@ -24,7 +24,7 @@ beforeAll(async () => {
     settings: { engineUrl: 'http://synthetic.invalid/mcp', token: '' },
     typeKey: { current: () => engineTypeKey },
     inspectionTarget: new LastMarkdownTarget(),
-    loadSettings: vi.fn(async () => {}),
+    loadSettings: vi.fn(async () => {}), registerTaskChips: vi.fn(),
     registerEvent: vi.fn(), register: vi.fn(), registerView: vi.fn(),
     addCommand: vi.fn(), addRibbonIcon: vi.fn(), addSettingTab: vi.fn(),
     registerMarkdownPostProcessor: (processor: MarkdownPostProcessor) => { processors.push(processor); },

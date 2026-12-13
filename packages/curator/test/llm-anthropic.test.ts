@@ -124,6 +124,21 @@ describe('AnthropicLlmClient', () => {
   });
 
 
+  it('marks a default-mode response cut off before its tool call as truncated, with its billed usage', async () => {
+    const { client } = fakeAnthropic({
+      stop_reason: 'max_tokens',
+      content: [{ type: 'text', text: 'still thinking' }],
+      usage: { input_tokens: 17, output_tokens: 4000 },
+    });
+    const error = await new AnthropicLlmClient(client).structuredCall(req).catch(error => error);
+    expect(error).toBeInstanceOf(StructuredCallFailure);
+    expect(error).toMatchObject({
+      reason: 'truncated',
+      message: 'synthesis output truncated at 4000 tokens (model claude-sonnet-4-6)',
+      usage: { input: 17, output: 4000, cacheWrite: 0, cacheRead: 0 },
+    });
+  });
+
   it('uses one SDK attempt and redacts a retryable provider failure in fail-closed mode', async () => {
     const marker = 'ANTHROPIC_SECRET_MARKER';
     let fetches = 0;

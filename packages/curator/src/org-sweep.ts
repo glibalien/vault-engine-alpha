@@ -387,7 +387,7 @@ async function runMovePass(
 ): Promise<void> {
   const { engine, config } = deps;
   const m = result.moves;
-  if (config.orgMovePaths.length === 0) return; // explicitly disabled
+  if (config.orgMoveEnabled === false || config.orgMovePaths.length === 0) return; // switched off (#756), or no folders
   const dirs = config.orgMovePaths.map(d => d === '/' ? '' : d.replace(/\/+$/, ''));
   const routing = new Map<string, string>();
   for (const s of catalog) if (s.default_directory) routing.set(s.name, s.default_directory);

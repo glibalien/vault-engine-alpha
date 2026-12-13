@@ -281,6 +281,15 @@ describe('OpenAiCompatLlmClient', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
+  it('marks a cut-off answer as truncated, so a caller can tell it from a failed call, and gives no advice', async () => {
+    const { client } = fakeOpenAi(completion({ finish: 'length', content: '{"now":' }));
+    const error = await rejectionOf(new OpenAiCompatLlmClient(client).structuredCall(req));
+    expect(error).toBeInstanceOf(StructuredCallFailure);
+    expect(error).toMatchObject({ reason: 'truncated' });
+    // A model reasoning in circles uses up any limit: "raise max_tokens" sent people the wrong way.
+    expect((error as Error).message).not.toMatch(/raise/);
+  });
+
   describe('a cut-off answer keeps a sample for the server log, beside the failure and never on it', () => {
     const cutOff = (message: Record<string, unknown>) => ({
       choices: [{ message, finish_reason: 'length' }],

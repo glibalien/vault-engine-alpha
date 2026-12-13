@@ -357,9 +357,11 @@ use the rest (`src/llm/reasoning-budget.ts`). It covers every call, not only the
 stages: memory and conversation sweeps, conversation capture, reconciliation, the
 organization sweep, dossiers, evals. It replaces the effort the call would have sent, as a
 set budget does; a call with reasoning turned off (`none`) or a limit under 2,000 tokens is
-sent as before, and so is every other model (DeepSeek too: OpenRouter may turn a budget into
-an effort level for a model without a budget of its own, which would change how much it
-reasons). Why: from 2026-11-01 to 11-30, 104 production calls spent their whole limit
+sent as before, and so is every other model. DeepSeek V4.1 Flash is left out because it was
+measured not to stop at a budget (#805, 2026-12-12): on a task that made it reason long, under a
+32,000-token limit, it went past every budget tried (500, 4,000, 16,000 and 24,000), and with
+24,000 one call in three still reasoned to the full limit with no answer. A budget set by hand
+on a DeepSeek stage is sent, but doesn't stop it either. Why: from 2026-11-01 to 11-30, 104 production calls spent their whole limit
 reasoning and failed with no answer (a model going round in circles; a larger limit only lets
 it loop longer), while the journal lede, with a budget of 1,000, stopped there on every call
 and answered. The budget never takes room from an answer (an answer still gets whatever the
@@ -388,6 +390,20 @@ successful output observed for its stage (19k planning, 27k page, 13k home, most
 reasoning) while stopping the 100,000-token runaway calls that failed. Reasoning stays
 `inherit` by default because native Anthropic rejects explicit effort; on OpenAI-compatible
 reasoning models, `low`/`medium` keep most of the ceiling for the answer.
+
+**A call cut off at its ceiling** (#806) writes one line to the server log, whatever happens
+to the run after it: the wiki, the call (stage, target such as `planner:0`,
+`planner:adjudication:1` or a page, and attempt), the model and the one the provider reported,
+the ceiling, the reasoning budget the request carried (or its effort, when it carried none), the output and reasoning
+tokens, the answer's size, the provider's request id, the run and how long the call ran. On
+OpenAI-compatible routes it adds the first 1,000 and last 2,000 characters of the reasoning and
+the first 1,000 of the answer, as dossiers do; the Anthropic adapter keeps no such sample, and
+the line says so. That is how to tell a model going round in circles (give the stage a
+reasoning budget) from one with too much to say (raise its ceiling). It covers planning,
+adjudication, pages and their rule checks, and the home, in full builds, requested pages and
+page rebuilds, including a cut-off that a fallback absorbed, such as a repair plan the build
+replaced with the reviewed plan. The text stays in the server log: never in the run record,
+the journal, the usage ledger, captures or checkpoints.
 
 Usage rows retain the requested model and existing run/source attribution. Wiki calls add
 `metadata.wiki_call` (version 1): stage, optional target, logical attempt, effective cap,
@@ -1405,7 +1421,21 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   the model the vault wins where the two disagree: it writes the vault's fact in its own section as
   it would without the page and leaves the page's version out (#790: worded only as "leave out the
   web fact", the production home model left the vault's fact out too in 6 of 20 test runs where a
-  page contradicted it, and in none of 8 where nothing did; with this wording, in 1 of 13). Where pages
+  page contradicted it, and in none of 8 where nothing did; with this wording, in 1 of 13). The
+  model also lists each memory a page disagrees with (`web_disagreements`), and code checks that
+  each one's fact is on a line the page keeps. One that isn't, code writes itself: the memory as
+  written, citing it, in the page's first section ("What it is", "Who"), before the rule check,
+  which reads it like the model's lines and can still leave it out. The Log says so ("code wrote 1
+  vault fact a web page disagrees with, which no line included: memory 501 (…)"), as do the run's
+  detail, the journal stats (`web.disagreements`, `web.vault_facts_added`,
+  `web.vault_facts_left_out`) and the build's reply (`vault_facts_added`, `vault_facts_left_out`:
+  any still on no line, which happens only when the page has no section to put it in). It covers a
+  dropped fact only when the model listed the disagreement, and only for a memory: a fact that only
+  a note gives is not checked. A memory the build didn't show and a past fact are left alone (a page
+  that disagrees with a past fact may be right). A build whose own lines were all left out still
+  writes nothing. On the production home model (2026-12-12, 13 runs of the golden case) the model
+  listed the disagreement every time and still left the fact out once; code would have written it
+  that time. Where pages
   disagree with each other, it asks for the fact once, in one line giving each value and citing
   every page (the same production dossier gave two sites' headcounts, 195 and 491, as two lines),
   and for a role, number or status from an undated page as what the page says, not as true now.

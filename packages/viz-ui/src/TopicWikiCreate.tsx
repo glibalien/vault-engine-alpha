@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { TopicProposal, TopicWikiMatch } from '@vault/query-core';
 import { useTopicWikiCreate, type TopicWikiCreateProps, type TopicWikiEnd, type TopicWikiTarget } from './use-topic-wiki-create.js';
-import { budgetLine, plainWikiDetail, usd, waitingInLane } from './wiki-build-text.js';
+import { budgetLine, BUILD_TIME, plainWikiDetail, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
 
 /** Scheduled sweeps refresh a wiki only while Curator's wikiReconciliationMode is live (its default is
  *  off), so resuming one promises no build without saying so (#544). */
@@ -108,14 +108,14 @@ export function TopicWikiCreate(props: TopicWikiCreateProps) {
     {phase === 'running' && <p role="status">{waitingInLane(status, target!.title)
       ? 'Queued: it starts when the curation ahead of it finishes.'
       : status?.in_progress
-        ? `${target!.action === 'create' ? 'Building' : 'Rebuilding'} "${target!.title}". With web research this usually takes a few minutes.`
-        : 'Queued. The build usually takes a few minutes.'}</p>}
+        ? `${target!.action === 'create' ? 'Building' : 'Rebuilding'} "${target!.title}". ${BUILD_TIME.wiki}`
+        : `Queued. ${BUILD_TIME.wiki}`}</p>}
     {(phase === 'unconfirmed' || (phase === 'running' && error)) && <button onClick={() => void state.retryStatus()}>Check status now</button>}
     {phase === 'finished' && <div role="status">
       <p>{outcome(ended, target)}</p>
       {built && props.onOpenWiki && <div className="vp-actions"><button onClick={() => props.onOpenWiki!(target!.title)}>Open the wiki</button></div>}
     </div>}
-    <p>Closing this doesn't stop a build that has already started.</p>
+    {phase === 'running' && target && <p className="vp-hint">{whileItRuns(target.action === 'create' ? 'first topic wiki' : 'wiki')}</p>}
     <button onClick={props.onClose}>Close</button>
   </section>;
 }

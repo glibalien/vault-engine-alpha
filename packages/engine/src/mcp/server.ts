@@ -20,6 +20,7 @@ import type { NoteWriterDeps } from '../settings/note.js';
 import type { ModelCatalog } from '../settings/models.js';
 import { registerAllTools } from './tools/index.js';
 import { registerQueryNodesUi } from './ui/query-nodes/register.js';
+import { registerEditNoteUi } from './ui/edit-note/register.js';
 import { registerToolsForSurface, type ToolSurface } from './tool-surface.js';
 import { registerPrompts } from './prompts.js';
 import { treatBlankOptionalParamsAsAbsent } from './blank-params.js';
@@ -82,5 +83,6 @@ export function createServer(db: Database.Database, ctx?: {
   registerToolsForSurface(server, ctx?.surface ?? 'full', () => registerAllTools(server, db, ctx));
   registerPrompts(server);
   registerQueryNodesUi(server);
+  registerEditNoteUi(server);
   return server;
 }

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { whileItRuns } from '../src/wiki-build-text.js';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DossierApi, DossierCheck, DossierPreview, DossierStart, WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
@@ -63,7 +64,9 @@ it('builds on confirm, follows it by the page\'s status, and offers the page onc
   // Once sent, the heading says what is happening, not the question that was answered (#715).
   expect(screen.getByRole('heading', { name: 'Building “Dana Whitfield Dossier”' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Build a dossier for Dana Whitfield?' })).toBeNull();
-  expect(document.body.textContent).toContain('The wiki panel shows how it stands.');
+  // One voice for every build dialog (#764): an honest time, then closing, where to look and what a failure leaves.
+  expect(document.body.textContent).toContain('Sent to Curator. This usually takes a minute or two, but can take 5–10 minutes or more.');
+  expect(document.body.textContent).toContain(whileItRuns('first dossier'));
   await tick();
   await screen.findByText(/^Curator is writing it now\./);
   await tick();

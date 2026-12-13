@@ -120,7 +120,7 @@ async function fixture(configPatch: Record<string, unknown> = {}) {
   const ref = { id: project.node_id, title: 'Project', file_path: 'Project.md', status: 'active' };
   return { db, engine, deps, config, project, source, sent, writes, results, bundles,
     full: (enabled = true) => curateProject(engine, llm, { ...config, projectHomeProvenanceEnabled: enabled }, ref, false, true,
-      undefined, undefined, undefined, undefined, { waitBeforeRebuild: async () => {} }),
+      undefined, undefined, undefined, undefined, {}),
     setPlan: (next: TopologyPlan) => { plan = next; },
     invalidateStage: (name: string) => { invalidStage = name; },
     setIntercept: (fn: typeof intercept) => { intercept = fn; }, setBefore: (fn: typeof before) => { before = fn; },
@@ -400,49 +400,51 @@ test('real MCP: purged staged requested capture blocks restart and erases cached
   } finally { await f.close(); }
 });
 
-test('real MCP: source drift after captured page dispatch rejects the whole new-mode batch, and a rebuild publishes from the source as it is', async () => {
+test('real MCP: a note edited mid-build is published from what the build read, behind, and named (#821)', async () => {
   const f = await fixture();
   try {
     let changed = false;
     f.setDuringProvider(() => {
+      // While the home is with the model, after every page was captured: the edit the old check refused.
       if (!changed && f.bundles.length === 3) {
         changed = true;
-        f.db.prepare('UPDATE nodes SET version=version+1 WHERE id=?').run(f.source.node_id);
+        f.db.prepare("UPDATE nodes SET version=version+1, body='edited while the build ran' WHERE id=?").run(f.source.node_id);
       }
     });
     const result = await f.full();
     assert.ok(changed);
-    // The first batch was refused before any write; the second build, read afresh, is the one published.
+    // One build, one write: nothing was refused or built twice.
     assert.equal(result.outcome, 'written', JSON.stringify(result));
-    assert.match(result.detail ?? '', /"Source" changed while the build ran, so it waited a minute and built again/);
-    assert.equal(f.bundles.length, 6); assert.equal(f.writes.length, 1); assert.equal(f.results.length, 1);
+    assert.equal(f.bundles.length, 3); assert.equal(f.writes.length, 1); assert.equal(f.results.length, 1);
     assert.deepEqual(f.db.prepare('SELECT COUNT(*) AS n FROM provenance_outputs').get(), { n: 3 });
-    const version = (f.db.prepare('SELECT version FROM nodes WHERE id=?').get(f.source.node_id) as { version: number }).version;
+    assert.match(result.detail ?? '', /built from what it read when it started: "Source" changed after it read it/);
+    assert.deepEqual(f.results[0]!.inputs_changed_since_read?.items.map(item => [item.label, item.comparison]), [['Source', 'changed']]);
+    // The outputs record the version the build read, and the home lands behind.
     const recorded = f.db.prepare(`SELECT DISTINCT o.native_version AS version FROM provenance_observations o
       JOIN provenance_sources s ON s.id=o.source_id JOIN provenance_outputs p ON p.derivation_id=o.derivation_id
       WHERE s.kind='node' AND s.native_id=?`).all(f.source.node_id);
-    assert.deepEqual(recorded, [{ version }]);
+    assert.deepEqual(recorded, [{ version: 1 }]);
+    const home = f.results[0]!.home.node_id!;
+    assert.deepEqual(f.db.prepare("SELECT value_text FROM node_fields WHERE node_id=? AND field_name='wiki_status'").get(home), { value_text: 'behind' });
   } finally { await f.close(); }
 });
 
-test('real MCP: source drift during both builds publishes nothing and says so', async () => {
+test('real MCP: notes edited at two points of a build still publish once (#821)', async () => {
   const f = await fixture();
   try {
     let changes = 0;
     f.setDuringProvider(() => {
-      // Once in each build, while its home is with the model.
-      if (f.bundles.length === 3 * (changes + 1)) {
+      // Once while a page is with the model, once while the home is.
+      if ((changes === 0 && f.bundles.length === 1) || (changes === 1 && f.bundles.length === 3)) {
         changes += 1;
-        f.db.prepare('UPDATE nodes SET version=version+1 WHERE id=?').run(f.source.node_id);
+        f.db.prepare('UPDATE nodes SET version=version+1, body=? WHERE id=?').run(`edit ${changes}`, f.source.node_id);
       }
     });
     const result = await f.full();
     assert.equal(changes, 2);
-    assert.equal(result.outcome, 'error'); assert.match(result.detail ?? '', /PROVENANCE_OBSERVATION_CHANGED/);
-    assert.match(result.detail ?? '', /changed again while it built a second time a minute later, so nothing was written/);
-    assert.equal(f.results.length, 0);
-    assert.deepEqual(f.db.prepare('SELECT COUNT(*) AS n FROM provenance_outputs').get(), { n: 0 });
-    assert.deepEqual(f.db.prepare("SELECT COUNT(*) AS n FROM node_types WHERE schema_type='wiki'").get(), { n: 0 });
+    assert.equal(result.outcome, 'written', JSON.stringify(result));
+    assert.equal(f.writes.length, 1); assert.equal(f.results.length, 1);
+    assert.equal(f.results[0]!.inputs_changed_since_read?.total, 1);
   } finally { await f.close(); }
 });
 
@@ -475,7 +477,7 @@ test('real MCP: legacy subpage classification remains honest after another page 
 
 
 for (const phase of ['preview', 'commit'] as const) {
-test(`real MCP: stale semantic source outside project hash fails requested ${phase} and erases recovery`, async () => {
+test(`real MCP: a semantic source outside the project hash edited before the requested ${phase} is published from what was read (#821)`, async () => {
   const f = await fixture();
   try {
     f.setPlan(createPlan([])); assert.equal((await f.full()).outcome, 'written');
@@ -484,9 +486,7 @@ test(`real MCP: stale semantic source outside project hash fails requested ${pha
     f.engine.semanticRelated = async () => [{ id: f.source.node_id, title: 'Source', types: ['note'], score: 1, status: null }];
     const initial = await f.engine.projectEvidence(f.project.node_id);
     assert.equal(initial.notes.some(node => node.id === f.source.node_id), false);
-    const homeBefore = await f.engine.getNode(initial.existing_wiki.home_id!);
     f.setPlan(createPlan(['Decisions']));
-    const callsBefore = f.sent.length;
     let previews = 0;
     let commits = 0;
     f.setBefore((name, args) => {
@@ -494,34 +494,21 @@ test(`real MCP: stale semantic source outside project hash fails requested ${pha
       if (args.dry_run === true) previews++;
       else commits++;
       if (args.dry_run === (phase === 'preview')) {
-        // Mutate after capture, immediately before the selected real Engine boundary.
-        f.db.prepare('UPDATE nodes SET version=version+1 WHERE id=?').run(f.source.node_id);
+        // Edit after capture, immediately before the selected real Engine boundary.
+        f.db.prepare("UPDATE nodes SET version=version+1, body='edited after capture' WHERE id=?").run(f.source.node_id);
       }
     });
     const response = await f.request();
-    assert.equal(response.ok, false, JSON.stringify(response));
-    assert.equal(response.status, 'failed', JSON.stringify(response));
-    const after = await f.engine.projectEvidence(f.project.node_id);
-    assert.equal(after.evidence_hash, initial.evidence_hash);
-    assert.deepEqual(after.existing_wiki, initial.existing_wiki);
-    assert.deepEqual(await f.engine.getNode(initial.existing_wiki.home_id!), homeBefore);
-    const terminal = readRequestExecution(f.deps.db!, response.request_id)!;
-    assert.equal(terminal.phase, 'failed'); assert.equal('snapshot' in terminal, false);
-    assert.equal('calls' in terminal, false); assert.equal('captures' in terminal, false);
-    assert.equal(f.sent.length - callsBefore, 4); assert.equal(previews, 1);
-    assert.equal(commits, phase === 'preview' ? 0 : 1);
-    assert.equal(f.results.length, 1); assert.equal(f.writes.length, phase === 'preview' ? 1 : 2);
-    assert.deepEqual(f.db.prepare("SELECT state,reserved_remaining_bytes FROM provenance_derivations WHERE state != 'committed'").all(),
-      [{ state: 'abandoned', reserved_remaining_bytes: 0 }, { state: 'abandoned', reserved_remaining_bytes: 0 }]);
-    f.setBefore((name, args) => {
-      if (name === 'project-evidence') throw Error('End unrelated full curation');
-      if (name === 'wiki-reconcile' && args.dry_run === true) previews++;
-      if (name === 'wiki-reconcile' && args.dry_run === false) commits++;
-    });
-    await curateOne(f.deps, 'Project', { dryRun: false, force: false, trigger: 'on-demand' });
-    assert.equal(getPageRequest(f.deps.db!, response.request_id)?.status, 'failed');
-    assert.equal(f.sent.length - callsBefore, 4); assert.equal(f.results.length, 1); assert.equal(previews, 1);
-    assert.equal(commits, phase === 'preview' ? 0 : 1);
+    // Before #821 this request failed and erased its recovery; the page is now published from what it read.
+    assert.equal(response.ok, true, JSON.stringify(response));
+    assert.equal(response.status, 'fulfilled', JSON.stringify(response));
+    assert.equal(previews, 1); assert.equal(commits, 1);
+    assert.equal(f.results.length, 2);
+    assert.deepEqual(f.results[1]!.inputs_changed_since_read?.items.map(item => [item.label, item.comparison]), [['Source', 'changed']]);
+    const recorded = f.db.prepare(`SELECT DISTINCT o.native_version AS version FROM provenance_observations o
+      JOIN provenance_sources s ON s.id=o.source_id JOIN provenance_outputs p ON p.derivation_id=o.derivation_id
+      WHERE s.kind='node' AND s.native_id=? AND p.committed_at=(SELECT MAX(committed_at) FROM provenance_outputs)`).all(f.source.node_id);
+    assert.deepEqual(recorded, [{ version: 1 }]);
   } finally { await f.close(); }
 });
 }

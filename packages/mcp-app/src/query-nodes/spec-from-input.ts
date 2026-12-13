@@ -3,7 +3,7 @@
  *
  * Structural mirror of @vault/viz-ui's VizSpec (same established pattern as
  * @vault/chat-core src/viz-emit.ts) — deliberately dependency-free so it
- * typechecks under the engine's node-side tsconfig via the test import chain.
+ * is tested in this package (test/spec-from-input.test.ts).
  *
  * Unlike chat-core's synthesizeVizSpec (which allowlists keys because its
  * input is LLM free text), this forwards ALL args verbatim except the two

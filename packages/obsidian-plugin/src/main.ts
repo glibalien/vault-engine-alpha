@@ -29,6 +29,8 @@ import { CreateWikiModal } from './wiki/create-wiki-modal.js';
 import { DossierModal, dossierKindOf, offersDossier } from './wiki/dossier-modal.js';
 import type { NoteKind } from '@vault/viz-ui';
 import { CreateTopicWikiModal, engineNoteByPath } from './wiki/create-topic-wiki-modal.js';
+import { ObsidianTaskChips } from './chips/task-chips.js';
+import { chipReadingView, noteChipsExtension, type NoteChipDeps } from './chips/note-chips.js';
 
 export default class VaultEnginePlugin extends Plugin {
   private readonly inspectionTarget = new LastMarkdownTarget();
@@ -43,7 +45,16 @@ export default class VaultEnginePlugin extends Plugin {
   readonly vaultMap = new VaultMapIndex(() => readVaultMapOver(this.settings));
   /** The frontmatter key Engine keeps a note's types in (#445). Reading views shown before
    *  it was read used `types`, so they are rendered again when it turns out to be another. */
-  readonly typeKey = new EngineTypeKey(() => readEngineTypeKey(this.settings), Date.now, () => this.rerenderReadingViews());
+  readonly typeKey = new EngineTypeKey(() => readEngineTypeKey(this.settings), Date.now, () => {
+    this.rerenderReadingViews();
+    this.taskChips.changed();
+  });
+  /** Links to tasks drawn as task chips in chat, Boards and notes (#564): one source, so a tick
+   *  anywhere moves every chip for that task. Reads and writes the frontmatter Obsidian has. */
+  readonly taskChips = new ObsidianTaskChips(this.app, {
+    vault: () => { const map = this.vaultMap.current(); return { vocabulary: map.vault, timeZone: map.timeZone }; },
+    typeKey: () => this.typeKey.current(),
+  });
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -51,6 +62,7 @@ export default class VaultEnginePlugin extends Plugin {
       this.vaultMap.refresh();
       presentWikiReadingView(el, ctx, this.vaultMap.current().vault.wikiType, this.typeKey.current());
     });
+    this.registerTaskChips();
     // A read of the vault map that changes the wiki kind re-renders open reading views, so a note
     // rendered before the read gains or loses its wiki presentation.
     let wikiType = this.vaultMap.current().vault.wikiType;
@@ -200,6 +212,44 @@ export default class VaultEnginePlugin extends Plugin {
   }
 
   /** Run the post-processors again on every open Reading view. */
+  /** Task chips (#564): they follow the notes Obsidian reads and the vault map's names, and are
+   *  drawn in notes (Reading view and Live Preview) when the setting is on. */
+  private registerTaskChips(): void {
+    // A Reading view draws its chips once, for the links that were tasks then. Draw open ones again
+    // when that could have changed for many links at once: Obsidian's first full read of the vault
+    // (notes restored at startup can render before it), and a new task kind in the vault map.
+    const redrawReading = () => { if (this.settings.taskChipsInNotes) this.rerenderReadingViews(); };
+    let indexed = false;
+    this.registerEvent(this.app.metadataCache.on('changed', file => this.taskChips.fileChanged(file.path)));
+    this.registerEvent(this.app.metadataCache.on('resolved', () => {
+      this.taskChips.changed();
+      if (!indexed) { indexed = true; redrawReading(); }
+    }));
+    this.registerEvent(this.app.vault.on('rename', () => this.taskChips.changed()));
+    this.registerEvent(this.app.vault.on('delete', () => this.taskChips.changed()));
+    let taskType = this.vaultMap.current().vault.taskType;
+    this.register(this.vaultMap.subscribe(() => {
+      this.taskChips.changed();
+      const next = this.vaultMap.current().vault.taskType;
+      if (next === taskType) return;
+      taskType = next;
+      redrawReading();
+    }));
+    const noteChips: NoteChipDeps = {
+      chips: this.taskChips,
+      enabled: () => this.settings.taskChipsInNotes,
+      open: (link, sourcePath) => { void this.app.workspace.openLinkText(link, sourcePath, false); },
+    };
+    this.registerMarkdownPostProcessor((el, ctx) => chipReadingView(el, ctx, noteChips));
+    this.registerEditorExtension(noteChipsExtension(noteChips));
+  }
+
+  /** The "Task chips in notes" setting changed: draw open notes again, with or without chips. */
+  redrawNoteChips(): void {
+    this.rerenderReadingViews();
+    this.taskChips.changed();
+  }
+
   private rerenderReadingViews(): void {
     for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
       if (leaf.view instanceof MarkdownView) leaf.view.previewMode.rerender(true);

@@ -72,6 +72,8 @@ export class PlanningPhaseError extends Error {
   override readonly name = 'PlanningPhaseError';
   readonly issueCodes: readonly string[];
   readonly invalidResult: boolean;
+  /** The model's answer ran into its output-token limit: the call completed, but left nothing usable. */
+  readonly cutOff: boolean;
 
   constructor(
     readonly phase: string,
@@ -83,6 +85,7 @@ export class PlanningPhaseError extends Error {
     super(`${phase}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.issueCodes = cause instanceof ValidationIssuesError ? cause.codes : [];
     this.invalidResult = cause instanceof ValidationIssuesError || cause instanceof TopologyPlanError || cause instanceof AdjudicationResultError;
+    this.cutOff = cause instanceof StructuredCallFailure && cause.reason === 'truncated';
   }
 }
 
@@ -168,8 +171,11 @@ export async function planReconciliation(input: PlanningInput): Promise<Planning
     } catch (error) {
       // Unusable repair output falls back to the reviewed plan without its
       // ambiguous creates, as a create still ambiguous after the repair does.
-      // Budget refusals and failed repair-planner calls still fail the run.
-      if (fallback === undefined || !(error instanceof PlanningPhaseError) || !error.invalidResult) throw error;
+      // A repair answer cut off at its token limit is unusable output too: a
+      // model reasoning in circles uses any limit up, so failing the run gains
+      // nothing. Budget refusals and failed repair-planner calls (transport,
+      // provider errors) still fail the run.
+      if (fallback === undefined || !(error instanceof PlanningPhaseError) || !(error.invalidResult || error.cutOff)) throw error;
       // The error already carries every attempt and all usage up to the failure.
       plannerUsage = error.plannerUsage;
       adjudicatorUsage = error.adjudicatorUsage;

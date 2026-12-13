@@ -2249,10 +2249,10 @@ button.ref-list-chip-x:disabled {
   border: none;
   background-color: transparent;
   cursor: pointer;
-  opacity: 0.7;
+  color: var(--text-dim);
 }
 .vz-card-refresh:hover {
-  opacity: 1;
+  color: var(--text);
 }
 .vz-card-error {
   color: var(--danger, #e5534b);
@@ -2292,6 +2292,7 @@ button.ref-list-chip-x:disabled {
   background-color: transparent;
   padding: 0;
   font: inherit;
+  color: inherit;
   text-align: left;
 }
 .vz-nodecard-title:hover {
@@ -2301,43 +2302,180 @@ button.ref-list-chip-x:disabled {
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
-  margin-top: 4px;
-}
-.vz-nodecard-chip {
-  font-size: 0.72em;
-  padding: 1px 6px;
-  border-radius: 8px;
-  background-color: var(--panel-2, rgba(128,128,128,0.12));
+  margin-top: 6px;
 }
 .vz-nodecard-fields {
-  margin-top: 6px;
-  font-size: 0.85em;
+  display: grid;
+  grid-template-columns: minmax(72px, max-content) minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 8px 0 0;
+  font-size: 12.5px;
 }
-.vz-nodecard-field span {
-  opacity: 0.65;
-  margin-right: 4px;
+.vz-nodecard-field {
+  display: contents;
+}
+.vz-nodecard-field dt {
+  color: var(--text-dim);
+}
+.vz-nodecard-field dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 .vz-nodecard-body {
-  margin-top: 6px;
-  border-top: 1px solid var(--border, rgba(128,128,128,0.25));
-  padding-top: 6px;
-  font-size: 0.88em;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
 }
 .vz-nodecard-body.expanded {
   max-height: 320px;
   overflow-y: auto;
 }
-.vz-nodecard-body p {
-  margin: 0 0 2px;
-}
 .vz-nodecard-expand {
-  border: none;
-  background-color: transparent;
-  cursor: pointer;
-  opacity: 0.7;
-  font-size: 0.8em;
-  display: block;
   margin: 4px auto 0;
+}
+.vz-nodecard-expand[aria-expanded=true] svg {
+  transform: rotate(180deg);
+}
+.vz-md {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.vz-md > :first-child {
+  margin-top: 0;
+}
+.vz-md > :last-child {
+  margin-bottom: 0;
+}
+.vz-md p,
+.vz-md ul,
+.vz-md ol,
+.vz-md pre,
+.vz-md table,
+.vz-md blockquote,
+.vz-md .vm-callout {
+  margin: 0 0 8px;
+}
+.vz-md h1,
+.vz-md h2,
+.vz-md h3,
+.vz-md h4,
+.vz-md h5,
+.vz-md h6 {
+  margin: 12px 0 4px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--text);
+}
+.vz-md h1 {
+  font-size: 1.3em;
+}
+.vz-md h2 {
+  font-size: 1.18em;
+}
+.vz-md h3 {
+  font-size: 1.06em;
+}
+.vz-md h4,
+.vz-md h5,
+.vz-md h6 {
+  font-size: 1em;
+}
+.vz-md h6 {
+  color: var(--text-dim);
+}
+.vz-md ul,
+.vz-md ol {
+  padding-left: 20px;
+}
+.vz-md li > ul,
+.vz-md li > ol,
+.vz-md li > p {
+  margin: 2px 0 0;
+}
+.vz-md .contains-task-list {
+  padding-left: 4px;
+}
+.vz-md .task-list-item {
+  list-style: none;
+}
+.vz-md .task-list-item input {
+  margin: 0 6px 0 0;
+  vertical-align: middle;
+}
+.vz-md .task-list-item > ul,
+.vz-md .task-list-item > ol {
+  padding-left: 40px;
+}
+.vz-md code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 0 4px;
+}
+.vz-md pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 8px 10px;
+  overflow-x: auto;
+}
+.vz-md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.vz-md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.vz-md th,
+.vz-md td {
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.vz-md th {
+  font-weight: 400;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.vz-md blockquote {
+  padding: 0 12px;
+  border-left: 2px solid var(--border-2);
+  color: var(--text-dim);
+}
+.vz-md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 12px 0;
+}
+.vz-md a {
+  color: var(--link);
+}
+.vz-md .wl-ref {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.vz-md del {
+  color: var(--text-dim);
 }
 .vz-spend-range {
   margin-left: auto;
@@ -3374,6 +3512,75 @@ button.ref-list-chip-x:disabled {
 .vp-topic-alternatives li {
   margin: 4px 0;
 }
+.vz-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 7px 0 5px;
+  border-radius: 999px;
+  vertical-align: baseline;
+  line-height: 1.55;
+  background: var(--panel-2, var(--background-secondary));
+  border: 1px solid var(--border-2, var(--background-modifier-border));
+  font-size: 0.92em;
+  white-space: nowrap;
+}
+.vz-chip-check {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  cursor: pointer;
+  accent-color: var(--accent, var(--interactive-accent));
+}
+.vz-chip-title {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  color: var(--link, var(--text-accent));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vz-chip-title:hover {
+  text-decoration: underline;
+}
+.vz-chip.done .vz-chip-title {
+  color: var(--text-dim, var(--text-muted));
+  text-decoration: line-through;
+}
+.vz-chip-priority {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-faint, #9aa0aa);
+}
+.vz-chip-priority-low {
+  background: var(--color-base-50, #8a90a0);
+}
+.vz-chip-priority-normal {
+  background: var(--color-blue, #4a8fdb);
+}
+.vz-chip-priority-high {
+  background: var(--color-orange, #d9822b);
+}
+.vz-chip-priority-urgent {
+  background: var(--color-red, #e5534b);
+}
+.vz-chip-due {
+  font-size: 0.88em;
+  color: var(--text-dim, var(--text-muted));
+}
+.vz-chip-due.overdue {
+  color: var(--danger, var(--text-error, #e5534b));
+  font-weight: 600;
+}
 
 /* ../chat-ui/styles.css */
 .thread {
@@ -3493,6 +3700,45 @@ button.ref-list-chip-x:disabled {
   padding: 0;
   cursor: pointer;
   text-decoration: underline;
+}
+.vm-callout {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 2px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+}
+.vm-callout-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.vm-callout > :last-child {
+  margin-bottom: 0;
+}
+.vm-tag {
+  color: var(--accent);
+}
+mark.vm-mark {
+  background: var(--accent-dim);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+section.footnotes {
+  font-size: 0.9em;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+section.footnotes > h2.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .toolcall {
   border: 1px solid var(--border);
@@ -4157,7 +4403,8 @@ button.ref-list-chip-x:disabled {
 }
 
 /* src/styles.css */
-button.viz-ref {
+button.viz-ref,
+button.vz-chip-title {
   box-shadow: none !important;
   background: transparent !important;
   border: none !important;
@@ -4646,6 +4893,7 @@ button.viz-ref {
   box-shadow: none;
   background: var(--background-primary);
   padding: 0 0 var(--size-4-3);
+  flex-shrink: 0;
 }
 .vb-view .vz-card-head {
   min-height: 40px;
@@ -4708,6 +4956,57 @@ button.viz-ref {
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
   opacity: 1;
+}
+.vb-view .vz-nodecard-body.expanded {
+  max-height: none;
+  overflow: visible;
+}
+.vb-view .vz-nodecard-chips {
+  margin-top: 0;
+}
+.vb-view .vz-nodecard-fields {
+  font-size: var(--font-ui-small);
+  gap: var(--size-2-1) var(--size-4-3);
+  margin-top: var(--size-4-2);
+}
+.vb-view .vz-nodecard-body {
+  margin-top: var(--size-4-3);
+  padding-top: var(--size-4-3);
+  border-top-color: var(--background-modifier-border);
+}
+.vb-view .vz-md {
+  font-size: var(--font-ui-small);
+}
+.vb-view .vz-md p,
+.vb-view .vz-md ul,
+.vb-view .vz-md ol,
+.vb-view .vz-md pre,
+.vb-view .vz-md table,
+.vb-view .vz-md blockquote,
+.vb-view .vz-md .vm-callout {
+  margin-bottom: var(--size-4-2);
+}
+.vb-view .vz-md h1,
+.vb-view .vz-md h2,
+.vb-view .vz-md h3,
+.vb-view .vz-md h4,
+.vb-view .vz-md h5,
+.vb-view .vz-md h6 {
+  margin: var(--size-4-3) 0 var(--size-4-1);
+}
+.vb-view .vz-md .vm-tag {
+  color: var(--tag-color, var(--text-accent));
+}
+.vb-view .vz-md mark.vm-mark {
+  background: var(--text-highlight-bg);
+}
+.vz-md button.wl-ref {
+  box-shadow: none !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  height: auto !important;
 }
 .vb-empty {
   display: flex;

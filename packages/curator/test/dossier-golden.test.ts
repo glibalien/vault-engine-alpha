@@ -48,6 +48,22 @@ describe('the golden web case (#745)', () => {
     expect(result.passed).toBe(true);
   });
 
+  it('reports the memories the model said a page disagrees with, and writes the ones no kept line includes (#790)', async () => {
+    const kept = await runDossierCase(fakeModel({ lines: [
+      { section: 'What it is', text: 'A logistics client headquartered in Rotterdam.', memory_ids: [501] },
+    ], web_disagreements: [{ memory_id: 501, web_ids: ['w3'] }] }), POLICY, byId('company-web-pages'));
+    expect(kept).toMatchObject({ disagreements: [501], factsAdded: [], factsLeftOut: [] });
+    // The model drops Rotterdam, as 1 of 13 production-model runs did: code writes it, as a build does.
+    const dropped = await runDossierCase(fakeModel({ lines: [
+      { section: 'What it is', text: 'A logistics client since 2025.', note_ids: ['n1'] },
+    ], web_disagreements: [{ memory_id: 501, web_ids: ['w3'] }] }), POLICY, byId('company-web-pages'));
+    expect(dropped).toMatchObject({ disagreements: [501], factsAdded: [501], factsLeftOut: [] });
+    expect(dropped.output).toMatch(/## What it is\n\n[^#]*- Northwind Traders is headquartered in Rotterdam\. · noted 2025-06-01/);
+    // A case without web pages has none of it.
+    const plain = await runDossierCase(fakeModel({ lines: [] }), POLICY, byId('names-without-notes'));
+    expect(plain).toMatchObject({ disagreements: null, factsAdded: null, factsLeftOut: null });
+  });
+
   it('fails one that repeats the contradicted headquarters, or cites a page outside its section', async () => {
     const result = await runDossierCase(fakeModel({ lines: [
       { section: 'What it is', text: 'A freight forwarder headquartered in Hamburg.', web_ids: ['w3'] },

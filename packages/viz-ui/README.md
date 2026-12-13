@@ -47,11 +47,37 @@ the loaded rows; a search the Engine can't rank (no embedder) keeps the server s
 `column_sort`. A missing, malformed, or orphaned `column_sort` (its column no longer shown)
 is ignored, so older views open unchanged.
 
+### Editing one note
+
+`NoteEditor` (#802) is one note, editable in place: the editor the Engine's `edit-note` MCP App
+shows. It reads the note itself (`target`: `node_id`, `file_path` or `title`). Fields are those
+the note's kinds claim, in their schemas' order (`editorFields`: a field two kinds claim takes the
+first kind's definition), then any other field it holds, as text; each is edited with a board
+cell's editors through `useVizCellEdit`, so the dry run, the decision and the version check are a
+table's. The field rows are drawn afresh for each version read, so the hook's overlay never
+outlives a reload. The body is Markdown in a text box with a preview, saved with the version and
+content hash read; a conflict is refused and said, and the text typed is kept to copy after a
+reload. A reload after a field change or an undo keeps unsaved body text, decided when the read
+lands (the text box stays editable while a call runs), unless the body changed under it: then the
+save stays blocked until the latest is reloaded, since the save guards follow the latest read. A call that fails outright (a dropped connection) is said and leaves Save usable.
+The last saved change (a field's, a reference-list member's or the body's) can be undone through
+`undo-operations` with the `operation_id` the write returned (`useVizCellEdit`'s `onAfterCommit`
+passes a `CommitReceipt`); an undo the Engine skips because the note changed since says so and
+keeps the button.
+
 ### Board-only cards
 
 `BoardCardSpec` extends query visualizations with:
 
-- `node` — one node preview.
+- `node` — one node preview (the board's One note view, `NodeCard`): its types as pills, its fields
+  as label/value rows (a `[[wikilink]]` in a field is a preview link), and its body rendered as
+  Markdown by the shared vault renderer (`@vault/chat-ui/markdown`, #637): headings, paragraphs,
+  lists and read-only task lists, tables, code, quotes and callouts, highlights, strikethrough,
+  rules, tags, links (wikilinks open the preview, an embed is a link to its file, as the card
+  fetches with `include_embeds: false`). Collapsed, it shows whole blocks only (`snippetMarkdown`,
+  on the blocks as the renderer parses them: three that aren't headings, a long list or table cut
+  at an item or row), never part of a table, list or code block; Expand shows the rest and is
+  saved on the spec.
 - `stats` — vault status and watcher health.
 - `spend` — Usage and cost: this month or the last 30 days (resolved when it loads), provider-reported and estimated cost, Curator's spend today against its cap, spend per day and the top drivers. No model call.
 
@@ -163,6 +189,13 @@ contracts to provide:
 - One-level relationship expansion.
 - Reference autocomplete and reference-aware cell rendering.
 - Kanban status movement and list completion toggles.
+- Task chips (#564): when the host gives a `TaskChipProvider` a source, a link to a task (a
+  reference cell, a link in the One note view's body, and under `TaskChipLinks` any vault
+  Markdown) is drawn as a chip: a box that ticks it, its title, which opens it as the link did,
+  a priority dot and its due day, red once past. `taskChipState` reads it all from the vault
+  map (the task kind, status field and values, tick and untick values, priority and due fields),
+  with the List view's rules. The host supplies the notes, the writes and a right-click menu
+  (`TaskChipSource`); without one every link stays a link.
 
 Polling pauses while a card is collapsed or an edit/draft is active so refreshes do
 not replace state underneath an interaction.
@@ -270,7 +303,8 @@ direct dependency coverage.
 - Engine remains authoritative for validation, data, versions, and writes.
 - Hosts own transport lifecycle, card persistence, routing, preview behavior, and
   surrounding layout.
-- The package may depend on `@vault/query-core` and React, but not on deployable
+- The package may depend on `@vault/query-core`, `@vault/chat-ui` (only its
+  `./markdown` entry, the shared vault Markdown renderer) and React, but not on deployable
   packages or `@vault/contract`.
 
 ## Package layout
@@ -281,6 +315,7 @@ direct dependency coverage.
 | `src/board-card-spec.ts` | Full board-card union and structural guard |
 | `src/VizCard.tsx` | Integrated live card and view composition |
 | `src/VizTable.tsx`, `VizKanban.tsx`, `VizTaskList.tsx`, `VizCalendar.tsx` | Visualization renderers |
+| `src/TaskChip.tsx`, `src/task-chip-state.ts` | Task chips: the chip, its host source and provider, and what it shows by the vault map |
 | `src/ProvenanceInspector.tsx`, `src/provenance-inspector.ts`, `src/provenance-sources.ts`, `src/use-provenance-inspector.ts` | The wiki panel: the note's wiki lookup, retained-input inspection state, reader-facing grouping, and UI |
 | `src/WikiSection.tsx` | The wiki panel's wiki: its live status from Curator, its state on the status board, and its controls (scheduled builds, last build, budget) |
 | `src/DossierSection.tsx`, `src/DossierBuild.tsx`, `src/use-dossier-build.ts` | The wiki panel's dossier: its status, what is new since its build, its controls (nightly rebuilds, last build, budget), and building or rebuilding it in the host's dialog |

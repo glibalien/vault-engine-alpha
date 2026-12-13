@@ -372,6 +372,14 @@ describe('runOrgSweep — move pass', () => {
     expect(r2.moves.scanned).toBe(0);
   });
 
+  it('leaves the move pass off with orgMoveEnabled false, whatever orgMovePaths holds (#756)', async () => {
+    const f = moveFakes([misfiledNote]);
+    const r = await runOrgSweep({ ...deps(f as never, orgDb(), orgConfig({ orgMovePaths: ['/'], orgMoveEnabled: false })) }, { dryRun: false, trigger: 'scheduled' });
+    expect(f.dirsQueried).toEqual([]);
+    expect(f.moved).toEqual([]);
+    expect(r.moves.scanned).toBe(0);
+  });
+
   it('caps moves and defers the rest; conflicts and untyped are counted/ignored', async () => {
     const rows: FakeFiled[] = [
       { id: 'u', title: 'Untyped', file_path: 'U.md', types: [] },                    // typing-pass territory

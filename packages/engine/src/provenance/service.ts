@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { canonicalJson, digestJson } from './canonical.js';
 import { DEFAULT_PROVENANCE_LIMITS, ProvenanceError, type ProvenanceLimits } from './limits.js';
-import { validateObservations } from './observations.js';
+import { stillAsObserved, validateObservationIdentity } from './observations.js';
 import { textHashOf } from '../notes/text-hash.js';
 import { normalizeContribution } from './output-binding.js';
 import { ProvenanceStore, type DerivationRow } from './store.js';
@@ -66,7 +66,8 @@ export class ProvenanceService {
         return receipt(existing);
       }
       const limits = this.limits(); const validated = validateBundle(request.bundle, limits, flow);
-      validateObservations(this.db, request.bundle.items.flatMap(item => item.observation ? [item.observation] : []));
+      // Identity only (#821): an input that changed after the build read it is still what the build read.
+      validateObservationIdentity(this.db, request.bundle.items.flatMap(item => item.observation ? [item.observation] : []));
       if (!this.db.prepare('SELECT id FROM nodes WHERE id=?').get(request.project_id)) throw new ProvenanceError('PROVENANCE_OBSERVATION_CHANGED');
       if (this.store.usedBytes() + limits.totalBytes > limits.capacityBytes) throw new ProvenanceError('PROVENANCE_CAPACITY');
       if (request.dry_run) return { dry_run: true, bundle_digest: checked.digest, payload_bytes: validated.payloadBytes, reserved_bytes: limits.totalBytes, item_count: request.bundle.items.length };
@@ -81,9 +82,10 @@ export class ProvenanceService {
         if (item.observation) {
           const o = item.observation; observationId = this.store.newId();
           const sourceId = this.store.ensureSource(o.source);
-          // The observations were checked against the vault above, so the note's text hash now is its
-          // text hash as observed (#332).
-          const textHash = o.source.kind === 'node' && o.authority === 'engine' ? textHashOf(this.db, o.source.native_id) : null;
+          // The note's text hash now is its text hash as observed only while the note is still as
+          // observed (#332). A note changed since the build read it gets none, and compares by version.
+          const textHash = o.source.kind === 'node' && o.authority === 'engine' && stillAsObserved(this.db, o)
+            ? textHashOf(this.db, o.source.native_id) : null;
           this.db.prepare(`INSERT INTO provenance_observations(id,source_id,derivation_id,native_version,content_hash,
             hash_semantics,projection,observation_digest,observed_at,authority,label,path,text_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
             observationId, sourceId, row.id, o.native_version, o.content_hash, o.hash_semantics,

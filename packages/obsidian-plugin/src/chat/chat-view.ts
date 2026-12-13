@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { UIMessage } from 'ai';
 import { SYSTEM_PROMPT, TIERING_SYSTEM_NOTE, createToolTiering, CORE_TOOL_NAMES, usageEventArgs, runTitleFlow, providerAvailability } from '@vault/chat-core';
 import { makeClient } from '@vault/query-core';
-import type { PreviewRef } from '@vault/viz-ui';
+import { TaskChipLinks, TaskChipProvider, type PreviewRef } from '@vault/viz-ui';
 import { VaultVizProvider } from '../view/vault-viz-provider.js';
 import { connectEngine, type EngineConnection } from '../engine/transport.js';
 import { buildToolSet, engineCallFor } from './tools.js';
@@ -189,9 +189,13 @@ export class ChatView extends ItemView {
 
       const conversationClient = makeConversationClient(conn.call);
       const docScope = makeDocScope(this.plugin.app, conn.call);
+      // Links to tasks, in replies and in views, are task chips (#564), from the plugin's one source.
       this.root.render(
-        createElement(VaultVizProvider, { call: conn.call, vaultMap,
-          children: createElement(ChatPane, { client: conversationClient, transport, docScope, boardClient, boardSync: this.plugin.boardSync, contextHolder, newBoardName, onOpenPreview, searchNodes, resolveNodes, settingsClient, keys, onModelRefChange, generateTitle }) }),
+        createElement(TaskChipProvider, { source: this.plugin.taskChips ?? null,
+          children: createElement(TaskChipLinks, {
+            children: createElement(VaultVizProvider, { call: conn.call, vaultMap,
+              children: createElement(ChatPane, { client: conversationClient, transport, docScope, boardClient, boardSync: this.plugin.boardSync, contextHolder, newBoardName, onOpenPreview, searchNodes, resolveNodes, settingsClient, keys, onModelRefChange, generateTitle }) }),
+          }) }),
       );
     } catch (e) {
       this.root?.render(

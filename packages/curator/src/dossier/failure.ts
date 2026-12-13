@@ -3,7 +3,7 @@
 // and one line for the server log with what the provider sent back. Before, the detail was
 // "The model call failed (truncated); nothing was written." and the log said nothing at all.
 import { SPEND_LIMIT_TEXT, safeDiagnostics, type DiagnosticResponse } from '../llm/diagnostics.js';
-import { cutOffSampleOf } from '../llm/cut-off-sample.js';
+import { cutOffSampleOf, cutOffSamplePhrase } from '../llm/cut-off-sample.js';
 import { StructuredCallFailure } from '../llm/types.js';
 
 /** Which of the build's calls failed: the page, or the check of its lines against the subject's rules. */
@@ -135,14 +135,7 @@ export function modelFailureLog(title: string, error: unknown, info: DossierCall
     failure ? field('provider_failure', [failure.kind, failure.status, failure.code, failure.upstream].filter(v => v !== undefined).join(' ')) : null,
     info.durationMs !== undefined ? field('after_s', Math.round(info.durationMs / 1000)) : null,
   ].filter((part): part is string => part !== null);
-  let line = `[curator] dossier "${title}": the ${info.call} call failed (${parts.join(', ')})`;
+  const line = `[curator] dossier "${title}": the ${info.call} call failed (${parts.join(', ')})`;
   const sample = cutOffSampleOf(error);
-  if (sample) {
-    line += sample.reasoningChars === 0
-      ? '; no reasoning text came back'
-      : `; its reasoning (${tokens(sample.reasoningChars)} characters) began ${JSON.stringify(sample.reasoningStart)}`
-        + (sample.reasoningEnd ? ` and ended ${JSON.stringify(sample.reasoningEnd)}` : '');
-    line += sample.answerChars === 0 ? '; no answer text' : `; its answer (${tokens(sample.answerChars)} characters) began ${JSON.stringify(sample.answerStart)}`;
-  }
-  return line;
+  return sample ? line + cutOffSamplePhrase(sample) : line;
 }

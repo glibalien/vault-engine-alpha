@@ -7,9 +7,9 @@
   ],
   "scripts": {
     "audit:wiki-reconciliation": "node scripts/audit-wiki-reconciliation.mjs",
-    "build": "npm run build -w @vault/pricing && npm run build -w @vault/settings-registry && npm run build -w @vault/llm && npm run build -w @vault/contract && npm run build -w @vault/chat-core && npm run build -w @vault/query-core && npm run build -w @vault/viz-ui && npm run build -w @vault/board-core && npm run build -w @vault/conversation-core && npm run build -w @vault/chat-ui && npm run build -w vault-engine && npm run build -w vault-curator && npm run build -w vault-installer",
+    "build": "npm run build -w @vault/pricing && npm run build -w @vault/settings-registry && npm run build -w @vault/llm && npm run build -w @vault/contract && npm run build -w @vault/chat-core && npm run build -w @vault/query-core && npm run build -w @vault/chat-ui && npm run build -w @vault/viz-ui && npm run build -w @vault/mcp-app && npm run build -w @vault/board-core && npm run build -w @vault/conversation-core && npm run build -w vault-engine && npm run build -w vault-curator && npm run build -w vault-installer",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run build:ui -w vault-engine && npm run lint:lockfile && npm run lint:repo-safety && npm run test:repo-safety && npm run lint:deps && npm run typecheck:classification-wire && npm run typecheck:summary-wire && npm run typecheck:rollup-wire && npm run typecheck:traversal-wire && npm run typecheck:provenance-wire && npm run test:provenance && npm run typecheck:eval-models && npm run test:eval-models && npm run test --workspaces --if-present",
+    "test": "npm run build -w @vault/mcp-app && npm run lint:lockfile && npm run lint:repo-safety && npm run test:repo-safety && npm run lint:deps && npm run typecheck:classification-wire && npm run typecheck:summary-wire && npm run typecheck:rollup-wire && npm run typecheck:traversal-wire && npm run typecheck:provenance-wire && npm run test:provenance && npm run typecheck:eval-models && npm run test:eval-models && npm run test --workspaces --if-present",
     "test:model": "npm run test:model -w vault-engine",
     "lint:deps": "node scripts/check-dependency-boundaries.mjs && depcruise --config .dependency-cruiser.cjs packages",
     "lint:lockfile": "node scripts/check-lockfile-platforms.mjs",

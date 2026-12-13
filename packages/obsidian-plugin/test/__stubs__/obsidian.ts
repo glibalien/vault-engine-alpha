@@ -4,6 +4,8 @@
 // esbuild externalizes the real `obsidian` for the plugin build — this alias is
 // vitest-only.
 
+import { StateField } from '@codemirror/state';
+
 export const requestUrl = async (): Promise<{ status: number; headers: Record<string, string>; text: string }> => {
   throw new Error('obsidian.requestUrl stub called — inject a `post` in tests');
 };
@@ -62,3 +64,38 @@ export class ItemView {
  getState():Record<string,unknown>{return {};}
  async setState(_state:unknown,_result:unknown):Promise<void>{}
 }
+
+/** Obsidian's link text to path: the part before `#heading` or `^block`. */
+export const getLinkpath = (linktext: string): string => linktext.replace(/#.*$/, '');
+
+export class Component {
+  onload(): void {}
+  onunload(): void {}
+}
+export class MarkdownRenderChild extends Component {
+  constructor(public containerEl: HTMLElement) { super(); }
+}
+
+/** A menu that records what it would show: `Menu.last` is the last one shown. */
+export class MenuItem {
+  title = ''; checked: boolean | null = null; isLabel = false; icon = ''; click: (() => void) | null = null;
+  setTitle(title: string): this { this.title = title; return this; }
+  setChecked(checked: boolean | null): this { this.checked = checked; return this; }
+  setIsLabel(isLabel: boolean): this { this.isLabel = isLabel; return this; }
+  setIcon(icon: string): this { this.icon = icon; return this; }
+  onClick(click: () => void): this { this.click = click; return this; }
+}
+export class Menu {
+  static last: Menu | null = null;
+  readonly items: Array<MenuItem | 'separator'> = [];
+  at: { x: number; y: number } | null = null;
+  addItem(build: (item: MenuItem) => void): this { const item = new MenuItem(); build(item); this.items.push(item); return this; }
+  addSeparator(): this { this.items.push('separator'); return this; }
+  showAtPosition(at: { x: number; y: number }): this { this.at = at; Menu.last = this; return this; }
+}
+
+/** Obsidian's editor fields, as real fields so an editor in a test can carry them. */
+export const editorLivePreviewField = StateField.define<boolean>({ create: () => true, update: value => value });
+export const editorInfoField = StateField.define<{ file: { path: string } | null }>({
+  create: () => ({ file: { path: 'Notes/Today.md' } }), update: value => value,
+});

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { specFromToolInput } from "../../../src/mcp/ui/query-nodes/spec-from-input.js";
+import { specFromToolInput } from "../src/query-nodes/spec-from-input.js";
 
 describe("specFromToolInput", () => {
   it("returns null for non-object input", () => {

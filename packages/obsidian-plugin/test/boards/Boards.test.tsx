@@ -1768,6 +1768,53 @@ describe('board composer — new views', () => {
     expect(screen.getByPlaceholderText('which note?…')).toBeTruthy();
   });
 
+  it('an empty pane\'s chooser offers what the + menu does, One note… included, only when the host can interpret', async () => {
+    const chooserItems = (): string[] => Array.from(document.querySelectorAll('.vb-chooser-btn')).map((b) => (b.textContent ?? '').trim());
+    const empty = (): BoardClient => setup({ get: vi.fn(async (id: string) => boardWith([], id, 'Empty')) });
+    const { unmount } = await act(async () => renderBoards(empty(), { interpret: vi.fn() }));
+    await waitFor(() => expect(screen.getByText(/“Empty” has no views yet/)).toBeTruthy());
+    expect(chooserItems()).toEqual([
+      'Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Usage and cost',
+      'One note…', 'Describe a view…',
+    ]);
+    unmount();
+
+    await act(async () => { renderBoards(empty()); });
+    await waitFor(() => expect(screen.getByText(/“Empty” has no views yet/)).toBeTruthy());
+    expect(chooserItems()).toEqual(['Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Usage and cost']);
+  });
+
+  it('One note… on a note with no board opens the composer on the note tool; the view it makes creates the note\'s board', async () => {
+    const NOTE_SPEC = { kind: 'node' as const, title: 'Charter', node_id: 'n1' };
+    let linked: BoardSummary[] = [];
+    let stored: Board | null = null;
+    const client = makeClient({
+      listForDoc: vi.fn(async () => linked),
+      save: vi.fn(async ({ name, cards }: SaveBoardInput) => { stored = boardWith(cards, 'b-new', name); return { id: 'b-new' }; }),
+      linkToDoc: vi.fn(async (boardId: string) => {
+        linked = [{ id: boardId, name: stored?.name ?? '', created_at: 1, updated_at: 1, card_count: 1 }];
+        return true;
+      }),
+      get: vi.fn(async (id: string) => (stored?.id === id ? stored : null)),
+    });
+    const interpret = vi.fn(async () => ({ ok: true as const, spec: NOTE_SPEC }));
+    const docScope = makeDocScope('node-1', () => 'Projects/Alpha.md');
+    await act(async () => { renderBoards(client, { interpret, docScope }); });
+    await waitFor(() => expect(screen.getByText(/No board linked to this note yet/)).toBeTruthy());
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'One note…' })); });
+    expect((screen.getByLabelText('composer tool') as HTMLSelectElement).value).toBe('get-node');
+    const input = screen.getByPlaceholderText('which note?…');
+    fireEvent.change(input, { target: { value: 'the charter' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(interpret).toHaveBeenCalledWith('get-node', 'the charter', undefined, []));
+    await waitFor(() => expect(client.save).toHaveBeenCalledWith({ name: 'Alpha', cards: [{ card_id: expect.any(String), spec: NOTE_SPEC, layout: { order: 0 } }] }));
+    expect(client.linkToDoc).toHaveBeenCalledWith('b-new', 'node-1');
+    await waitFor(() => expect(selectedBoard()).toBe('b-new'));
+    await waitFor(() => expect(tabLabels()).toEqual(['Charter']));
+  });
+
   it('a create resolving after a board switch is dropped', async () => {
     const client = setup({
       list: vi.fn(async () => [

@@ -24,7 +24,7 @@ async function loaded() {
     app: { workspace: { activeLeaf: null, on: vi.fn(() => ({})), getLeavesOfType: vi.fn(() => [{ view: reading }]) } },
     settings: { engineUrl: 'http://synthetic.invalid/mcp', token: '' },
     inspectionTarget: new LastMarkdownTarget(),
-    loadSettings: vi.fn(async () => {}),
+    loadSettings: vi.fn(async () => {}), registerTaskChips: vi.fn(),
     registerEvent: vi.fn(), register: vi.fn(), registerView: vi.fn(), registerMarkdownPostProcessor: vi.fn(),
     addCommand: vi.fn(), addRibbonIcon: vi.fn(), addSettingTab: vi.fn(),
   });

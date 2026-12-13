@@ -23,6 +23,45 @@ export const inspectSchema = z.discriminatedUnion('select', [
   z.object({ select: z.literal('purge_receipts'), ...page }).strict(),
 ]);
 
+/** Each select's parameters, read from `inspectSchema`: those it needs, then those it may take. */
+const SELECT_PARAMS = new Map(inspectSchema.options.map(option => {
+  const names = Object.keys(option.shape).filter(name => name !== 'select');
+  const shape = option.shape as Record<string, z.ZodType>;
+  const needs = names.filter(name => !shape[name]!.safeParse(undefined).success);
+  return [option.shape.select.value as string, { needs, takes: names.filter(name => !needs.includes(name)) }];
+}));
+
+const listed = (names: readonly string[]): string => names.length < 2 ? names.join('')
+  : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/**
+ * Why a call failed `inspectSchema`, in the tool's own parameter names (#824): the parameters its
+ * select needs and lacks, those it doesn't take, and what it does take. The refusal used to say
+ * only PROVENANCE_LIMIT, which reads as a size limit: a caller that gave `output` a node_id gave up.
+ */
+export function inspectParamsHint(request: Record<string, unknown>): string {
+  const params = SELECT_PARAMS.get(String(request.select));
+  if (!params) return `select must be one of ${listed([...SELECT_PARAMS.keys()])}.`;
+  const given = Object.keys(request).filter(name => name !== 'select');
+  const missing = params.needs.filter(name => request[name] === undefined);
+  const refused = given.filter(name => !params.needs.includes(name) && !params.takes.includes(name));
+  const problems = [
+    ...(missing.length ? [`needs ${listed(missing)}`] : []),
+    ...(refused.length ? [`does not take ${listed(refused)}`] : []),
+  ];
+  if (!problems.length) {
+    // Every name is right, so a value is not: the advertised schema checks most, not all.
+    const fields = [...new Set((inspectSchema.safeParse(request).error?.issues ?? []).map(issue => issue.path.join('.')).filter(Boolean))];
+    problems.push(fields.length ? `has an invalid ${listed(fields)}` : 'was refused');
+  }
+  const takes = params.needs.length || params.takes.length
+    ? `It takes ${[...params.needs, ...params.takes.map(name => `${name} (optional)`)].join(', ')}.`
+    : 'It takes no other parameters.';
+  const lookup = missing.includes('output_revision_id') && given.includes('node_id')
+    ? ' To find a page\'s output_revision_id, call select node with its node_id: each build receipt it lists has one.' : '';
+  return `select ${request.select} ${problems.join(' and ')}. ${takes}${lookup}`;
+}
+
 export function encodeCursor(scope: string, position: string[]): string {
   return Buffer.from(JSON.stringify({ scope, position }), 'utf8').toString('base64url');
 }
@@ -73,7 +112,9 @@ export function inputPosition(spans: string | null): { field: string; start: num
 }
 
 export function inspectProvenance(db: Database.Database, request: InspectRequest, limits: ProvenanceLimits = DEFAULT_PROVENANCE_LIMITS): InspectData {
-  if (!inspectSchema.safeParse(request).success) throw new ProvenanceError('PROVENANCE_LIMIT');
+  if (!inspectSchema.safeParse(request).success) {
+    throw new ProvenanceError('PROVENANCE_LIMIT', inspectParamsHint(request as unknown as Record<string, unknown>));
+  }
   return db.transaction((): InspectData => {
     const store = new ProvenanceStore(db);
     switch (request.select) {

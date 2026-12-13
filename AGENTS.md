@@ -42,6 +42,10 @@ Vault Engine is one product with three deployable surfaces and shared libraries:
   `packages/conversation-core`, `packages/chat-core`, `packages/chat-ui`,
   `packages/settings-registry`, and `packages/pricing` — internal `@vault/*` libraries
   composed by the surfaces.
+- `packages/mcp-app` (`@vault/mcp-app`) — the MCP App UIs the Engine serves with a tool
+  result (query-nodes today), each built into one self-contained HTML file from
+  `@vault/viz-ui` and `@vault/query-core`; the Engine reads the built file, and an app
+  talks to the Engine only over MCP.
 - `packages/llm` (`@vault/llm`) — the shared model-provider clients for Engine and
   Curator: one lazily built SDK client per catalog provider, token-usage normalization,
   and a provider-neutral single-turn `complete()` call. The provider table it reads
@@ -67,7 +71,10 @@ shared library when it is genuinely shared. Do not introduce a new package for o
   belongs in Curator. The Engine may perform bounded structured classification or
   extraction where its package guidance explicitly permits it.
 - Curator and other clients mutate vault state only through Engine MCP tools, never by
-  editing vault Markdown or the Engine SQLite database directly.
+  editing vault Markdown or the Engine SQLite database directly. One exception, the owner's
+  (2026-12-12, #564): the Obsidian plugin runs inside Obsidian, and its task chips edit a task
+  note's frontmatter there (as task plugins do) so ticking works when Engine can't be reached.
+  Engine indexes those as ordinary note edits. Nothing else in the plugin writes Markdown.
 - Preserve public MCP contracts across Engine, Contract, Curator, Obsidian, and shared UI.
   When changing a wire type or tool envelope, trace and test every consumer.
 - Do not use the deprecated standalone `<owner-home>/projects/vault-curator` or

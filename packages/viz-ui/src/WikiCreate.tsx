@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { WikiRebuildStatus } from '@vault/query-core';
 import { useWikiCreate, type WikiCreateEnd, type WikiCreateProps } from './use-wiki-create.js';
 import { WikiRebuild } from './WikiRebuild.js';
-import { budgetLine, plainWikiDetail, usd, waitingInLane } from './wiki-build-text.js';
+import { budgetLine, BUILD_TIME, plainWikiDetail, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
 
 const budgetSpent = (status: WikiRebuildStatus): boolean =>
   status.daily_budget.remaining_usd !== null && status.daily_budget.remaining_usd <= 0;
@@ -43,8 +43,8 @@ function outcome(ended: WikiCreateEnd | null, project: string, canBuild: boolean
 
 function progress(status: WikiRebuildStatus | null, project: string): string {
   if (waitingInLane(status, project)) return 'Queued: it starts when the curation ahead of it finishes.';
-  if (status?.in_progress) return 'Building the wiki. This usually takes a few minutes.';
-  return 'Queued. The first build usually takes a few minutes.';
+  if (status?.in_progress) return `Building the wiki. ${BUILD_TIME.wiki}`;
+  return `Queued. ${BUILD_TIME.wiki}`;
 }
 
 /** The create panel. Build it now swaps it for the whole-wiki rebuild panel, the same forced build
@@ -95,7 +95,7 @@ function CreatePanel(props: WikiCreateProps & { onBuildNow: (() => void) | undef
       {built && props.onOpenWiki && <div className="vp-actions"><button onClick={props.onOpenWiki}>Open the wiki</button></div>}
       {pausedFirstBuild(ended) && props.onBuildNow && <div className="vp-actions"><button onClick={props.onBuildNow}>Build it now…</button></div>}
     </div>}
-    <p>Closing this doesn't stop a build that has already started.</p>
+    {phase === 'running' && <p className="vp-hint">{whileItRuns('first wiki')}</p>}
     <button onClick={props.onClose}>Close</button>
   </section>;
 }

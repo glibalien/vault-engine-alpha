@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { whileItRuns } from '../src/wiki-build-text.js';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WikiCreateApi, WikiCreateCheck, WikiCreateStart, WikiRebuildApi, WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
@@ -58,7 +59,8 @@ it('creates once on confirm, follows queued then building, and shows the cost', 
   a.status.mockResolvedValue(status({ latest_run: run(1, { cost_usd: 0.5 }), last_written: run(1) }));
   show(a, { onRegistered, onOpenWiki });
   fireEvent.click(await screen.findByRole('button', { name: CREATE }));
-  await screen.findByText(/^Queued\. The first build/);
+  await screen.findByText('Queued. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  expect(document.body.textContent).toContain(whileItRuns('first wiki'));
   expect(onRegistered).toHaveBeenCalled();
   await tick();
   await screen.findByText(/ahead of it finishes/);

@@ -131,7 +131,7 @@ async function fixture(options: { optionalBody?: string; sourceBody?: string; ga
     sent.length = 0; commits = 0;
   }
   const result = await curateProject(engine, llm, config, { id: project.node_id, title: 'Project', file_path: 'Project.md', status: null }, options.dryRun ?? false, true,
-    undefined, undefined, undefined, undefined, { preview: options.preview ?? false, waitBeforeRebuild: async () => {} });
+    undefined, undefined, undefined, undefined, { preview: options.preview ?? false });
   return { db, engine, result, sent, commits, source, optionalId, bundles,
     client: () => clients[clients.length - 1]!,
     async close() { await engine.close(); await Promise.all(servers.map(server => server.close())); db.close(); vault.cleanup(); } };
@@ -221,17 +221,19 @@ for (const failCapture of ['prepare', 'stage'] as const) {
   });
 }
 for (const phase of ['before', 'after'] as const) {
-  test(`real MCP: source change ${phase} prepare has explicit capture semantics`, async () => {
+  test(`real MCP: a source changed ${phase} prepare is published from what the build read (#821)`, async () => {
     const f = await fixture(phase === 'before' ? { changeBeforePrepare: true } : { changeAfterPrepare: true });
     try {
-      assert.equal(f.result.outcome, 'error', JSON.stringify(f.result));
-      assert.match(f.result.detail ?? '', /PROVENANCE_OBSERVATION_CHANGED/);
-      assert.equal((f.db.prepare('SELECT COUNT(*) AS n FROM provenance_outputs').get() as { n: number }).n, 0);
-      assert.equal((f.db.prepare("SELECT COUNT(*) AS n FROM node_types WHERE schema_type='wiki'").get() as { n: number }).n, 0);
-      assert.equal((await f.engine.getNode(f.source.node_id)).body, 'ORIGINAL CAPTURE é😀 — the source used for generation.');
-      // The source changes at every capture, so the build is refused, built again, and refused again.
-      assert.match(f.result.detail ?? '', /changed again while it built a second time a minute later, so nothing was written/);
-      assert.equal(f.sent.length, phase === 'before' ? 2 : 4);
+      // One build, written: an edit to an input no longer refuses the capture or the write.
+      assert.equal(f.result.outcome, 'written', JSON.stringify(f.result));
+      assert.equal(f.sent.length, 2);
+      assert.ok((f.db.prepare('SELECT COUNT(*) AS n FROM provenance_outputs').get() as { n: number }).n > 0);
+      // The capture records the version the build read, and keeps its text hash only while the note
+      // was still as read when captured: changed before, none; changed after, the one read.
+      const recorded = f.db.prepare(`SELECT DISTINCT o.native_version AS version, o.text_hash IS NOT NULL AS hashed FROM provenance_observations o
+        JOIN provenance_sources s ON s.id=o.source_id WHERE s.kind='node' AND s.native_id=?`).all(f.source.node_id) as Array<{ version: number; hashed: number }>;
+      assert.deepEqual(recorded.map(row => row.version), [1]);
+      assert.deepEqual(recorded.map(row => row.hashed), [phase === 'before' ? 0 : 1]);
     } finally { await f.close(); }
   });
 }

@@ -39,9 +39,11 @@ import { finishDossierBuild, leftDossierBuilds, markDossierCalling, markDossierP
 import { processAlive } from '../on-demand/run.js';
 import { fieldValue } from '../evidence.js';
 import { DOSSIER_FIELD, rebuildOf, scheduledRebuildWanted, type DossierRebuild } from './freshness.js';
-import { droppedPhrase, renderDossierPage, unknownLinkNames } from './page.js';
+import { droppedPhrase, renderDossierLines, renderDossierPage, unknownLinkNames } from './page.js';
+import { addedPhrase, addMissingVaultFacts, leftOutPhrase, parseDossierDisagreements, vaultFactsLeftOut, writtenVaultFacts } from './disagreements.js';
 import { dossierSectionsFor, type DossierSections } from './sections.js';
 import { applyDossierRuleCheck, buildDossierRuleCheckRequest } from './rules.js';
+import { BUILD_TIME } from '../build-time.js';
 
 /**
  * Dossiers (#554, slice 3): one wiki home per person or company note, built on request. Owner's
@@ -429,8 +431,9 @@ export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts
     if (!('dry_run' in result) || !result.dry_run) throw new Error('PROVENANCE_PREVIEW_INVALID');
     capture = { item_count: result.item_count, payload_bytes: result.payload_bytes };
   } catch (error) {
+    // An edit to a note or memory no longer refuses a capture (#821): what's left is storage, size or identity.
     throw new DossierError('CAPTURE_REFUSED', `The Engine would not record this build's inputs (${closedCaptureReason(error)}). Try the dry run again; `
-      + 'a note or memory may have changed while it was read.');
+      + "if it keeps refusing, the Engine's provenance storage or limits need a look.");
   }
   const answer = await recentAnswer(deps, prepared.request.model);
   const rules = prepared.gathered.memories.rules;
@@ -501,6 +504,10 @@ export type DossierOutcome = {
   readonly web_lines?: number;
   /** Links to notes the vault doesn't have, written as plain text (#772). */
   readonly unlinked?: number;
+  /** Memories the model said a web page disagrees with that no line of its own included, which code
+   *  wrote itself (#790), and any still on no line after that; when the build searched. */
+  readonly vault_facts_added?: number;
+  readonly vault_facts_left_out?: number;
   readonly cost_usd?: number | null;
 };
 
@@ -520,7 +527,8 @@ function failureDetail(error: unknown, capture: HomeCapture | undefined, call?: 
   if (isBudgetRefusal(error)) return `${budgetRefusalDetail(error)}. Nothing was written; build it again once there is budget.`;
   const captureReason = capture?.failureReason
     ?? (error instanceof Error && /^PROVENANCE_[A-Z_]+$/.test(error.message) ? error.message : null);
-  if (captureReason) return `The Engine refused to record this build's inputs (${captureReason}); nothing was written. A note or memory may have changed while it was read: build it again.`;
+  if (captureReason) return `The Engine refused to record this build's inputs (${captureReason}); nothing was written. `
+    + "Build it again; if it keeps refusing, the Engine's provenance storage or limits need a look.";
   // A failure while a model call was out is the call's: its own plain sentence.
   if (call) return modelFailureDetail(error, call);
   if (error instanceof StructuredCallFailure) return `The model call failed (${error.reason ?? 'unknown reason'}); nothing was written.`;
@@ -605,15 +613,20 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
     const result = deps.usage ? await deps.usage.withContext({ project: title, runRef, purpose: 'entity-dossier' }, pageCall) : await pageCall();
     call = undefined;
     usage = result.usage;
-    const lines = parseDossierLines(result.output);
-    if (lines === null) throw new DossierError('MODEL_OUTPUT_INVALID', 'The model returned no lines; nothing was written.');
+    const modelLines = parseDossierLines(result.output);
+    if (modelLines === null) throw new DossierError('MODEL_OUTPUT_INVALID', 'The model returned no lines; nothing was written.');
     const webSection = p.webPrompt?.section ?? null;
+    const baseInput = { kind: p.subject.kind, sections: p.shape.sections.map(section => section.name), memories: p.gathered.memoryById, refs: p.gathered.refs,
+      sourceTitles: p.gathered.sourceTitles, day: memoryDay(deps.config.curatorTz), today: localDate(generatedAt, deps.config.curatorTz),
+      web: p.gathered.webRefs, webSection, noteTitles: p.gathered.noteTitles };
+    // A vault fact a web page disagrees with must stay on the page (#790): the model names them, and
+    // code writes one no line kept, before the rule check, which reads it with the model's lines.
+    const disagreements = p.webPrompt ? parseDossierDisagreements(result.output) : [];
+    const { lines, added } = addMissingVaultFacts({ disagreements, lines: modelLines, lineInput: baseInput });
     // A vault section may link a note the build never read, when the vault has it (#772); the rule
     // check reads the lines with their links as the page will write them.
     const vaultTitles = await vaultLinkTitles(deps.engine, unknownLinkNames(lines, p.gathered.noteTitles, webSection), title);
-    const lineInput = { kind: p.subject.kind, sections: p.shape.sections.map(section => section.name), memories: p.gathered.memoryById, refs: p.gathered.refs,
-      sourceTitles: p.gathered.sourceTitles, day: memoryDay(deps.config.curatorTz), today: localDate(generatedAt, deps.config.curatorTz),
-      web: p.gathered.webRefs, webSection, noteTitles: p.gathered.noteTitles, vaultTitles };
+    const lineInput = { ...baseInput, vaultTitles };
     // The rule check (#721): the model lines behind breaking lines are left out, and a breaking
     // "Last contact" withheld (`applyDossierRuleCheck`, shared with eval:dossier).
     const rules = p.gathered.memories.rules;
@@ -637,20 +650,26 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
         + JSON.stringify(page.droppedExamples.map(line => ({ why: line.reason, section: line.section, text: line.text.slice(0, 120),
           memory_ids: line.memory_ids, note_ids: line.note_ids }))));
     }
-    if (page.kept === 0) {
+    // A page needs a line of the model's own: one held up only by a fact code added (#790) is not written.
+    const modelSet = new Set(modelLines);
+    const modelKept = added.length === 0 ? page.kept : renderDossierLines({ ...lineInput, lines: shown.filter(line => modelSet.has(line)) }).length;
+    if (modelKept === 0) {
       // The model's answer, as it came back, for the server log: nothing else keeps it.
       console.warn(`[curator] dossier "${title}": no line kept; the model's answer (first 4,000 characters): ${JSON.stringify(result.output).slice(0, 4000)}`);
       const first = page.droppedExamples[0];
       const example = first ? ` First: "${first.text.slice(0, 80)}" in "${first.section}", citing ${[...first.memory_ids.map(id => `m${id}`), ...first.note_ids].join(', ') || 'nothing'}.` : '';
       throw new DossierError('NOTHING_CITED', ruleDropped > 0
-        ? `Of the model's ${lines.length} lines, ${ruleDropped} broke a rule on what may be said and the rest were left out (${droppedPhrase(page.droppedWhy)}), so nothing was written.${example}`
-        : `None of the model's ${lines.length} lines could be kept (${droppedPhrase(page.droppedWhy)}), so nothing was written.${example}`);
+        ? `Of the model's ${modelLines.length} lines, ${ruleDropped} broke a rule on what may be said and the rest were left out (${droppedPhrase(page.droppedWhy)}), so nothing was written.${example}`
+        : `None of the model's ${modelLines.length} lines could be kept (${droppedPhrase(page.droppedWhy)}), so nothing was written.${example}`);
     }
+    const written = writtenVaultFacts(added, shown, lineInput);
+    const leftOut = vaultFactsLeftOut({ disagreements, lines, shown, lineInput });
     const ruleNote = `${ruleDropped > 0 ? `; ${ruleDropped} left out for breaking a rule on what to say` : ''}`
       + `${contactWithheld ? '; the last contact left out for breaking a rule on what to say' : ''}`
       + `${rulesUnchecked ? '; rules not checked (the check gave no ruling)' : ''}`
       + unlinkedPhrase(page.unlinked)
-      + webPhrase(p.webPlan, p.gathered.web, page.webLines);
+      + webPhrase(p.webPlan, p.gathered.web, page.webLines)
+      + addedPhrase(written) + leftOutPhrase(leftOut);
     const log = stampLog(`Dossier built from ${sources}: ${page.kept} lines`
       + `${page.dropped > 0 ? `; ${page.dropped} left out (${droppedPhrase(page.droppedWhy)})` : ''}${ruleNote}.`, generatedAt, deps.config.curatorTz);
     const contribution: Contribution = [
@@ -658,7 +677,8 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
       // Keeps equal same-day entries apart without visible noise, as a home refresh's log does.
       { name: 'Log', mode: 'append', content: `${log}\n<!-- dossier-run:${runRef} -->` },
     ];
-    const binding = await capture.stageContribution(contribution, { lines: JSON.stringify(lines) });
+    // The model's lines as it gave them; a line code added (#790) is on the page like its other lines.
+    const binding = await capture.stageContribution(contribution, { lines: JSON.stringify(modelLines) });
     if (!binding) throw new Error('PROVENANCE_UNAVAILABLE');
     const publication: WikiReconcileInput = { project: p.subject.title, project_id: p.subject.id,
       reconcile_key: `wiki-reconcile:provenance-v1:${binding.derivation_id}`, pages: [],
@@ -694,13 +714,16 @@ async function runDossier(deps: CoreDeps, target: DossierTarget, pageTitle: stri
       unlinked: page.unlinked, rule_dropped: ruleDropped, contact_withheld: contactWithheld, rules_checked: checked.ruled === true,
       memories: p.gathered.memories.rules.length + p.gathered.memories.facts.length, memories_left_out: p.gathered.memories.omitted,
       ...(p.webPlan.wanted ? { web: { searched: search !== null, found: search?.found ?? 0, kept: search?.results.length ?? 0,
-        left_out: search?.leftOut ?? 0, trimmed: search?.trimmed ?? 0, lines: page.webLines, ...(search?.failed ? { failed: search.failed } : {}),
+        left_out: search?.leftOut ?? 0, trimmed: search?.trimmed ?? 0, lines: page.webLines,
+        disagreements: disagreements.length, vault_facts_added: written.length, vault_facts_left_out: leftOut.length,
+        ...(search?.failed ? { failed: search.failed } : {}),
         ...(search?.provider ? { provider: search.provider } : {}),
         ...(p.webPlan.reason ? { reason: p.webPlan.reason } : {}) } } : {}),
       output_revision_id: receipt.output_revision_id }, false);
     await status?.finish({ outcome: 'written' });
     return { outcome: 'written', page_title: title, detail, node_id: receipt.output_node_id, output_revision_id: receipt.output_revision_id,
-      lines: page.kept, dropped: page.dropped, rule_dropped: ruleDropped, unlinked: page.unlinked, ...(p.webPlan.wanted ? { web_lines: page.webLines } : {}),
+      lines: page.kept, dropped: page.dropped, rule_dropped: ruleDropped, unlinked: page.unlinked,
+      ...(p.webPlan.wanted ? { web_lines: page.webLines, vault_facts_added: written.length, vault_facts_left_out: leftOut.length } : {}),
       cost_usd: costUsd() };
   } catch (error) {
     // Release what the capture reserved; an Engine that can't answer leaves it to the lease.
@@ -842,7 +865,7 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
     detail: queued.started
       ? `Queued "${title}": ${prepared.webPlan.on ? 'one web search, then ' : ''}${rules.length > 0 ? 'two paid calls (the page and its rule check)' : 'one paid call'} on ${prepared.policy.model}, paid from today's cap. `
         + `${firstBuild ? 'Its page appears in the vault, saying it is being built, as soon as the build starts. ' : ''}`
-        + `${prepared.webPlan.wanted && !prepared.webPlan.on ? `No web search: ${prepared.webPlan.reason} ` : ''}It usually finishes within a few minutes. `
+        + `${prepared.webPlan.wanted && !prepared.webPlan.on ? `No web search: ${prepared.webPlan.reason} ` : ''}It ${BUILD_TIME.dossier}. `
         + `Follow it with curator-status and project "${title}"; do not call again to check.`
       : 'A build of this dossier is already queued or running, so nothing was started. Follow it with curator-status.',
     follow: follow(title) };

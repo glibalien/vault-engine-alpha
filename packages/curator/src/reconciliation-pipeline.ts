@@ -11,7 +11,7 @@ import type { DeferredCreates } from './db/deferred-creates.js';
 import type { Config } from './config.js';
 import type { Engine } from './engine.js';
 import { StructuredCallFailure, type LlmClient } from './llm/types.js';
-import { OBSERVATION_CHANGED, PageSynthesisError, accountTopologySynthesis, synthesizeAcceptedPages, synthesizeHomeOverview, type PageNoteBaseline } from './page-synthesis.js';
+import { PageSynthesisError, accountTopologySynthesis, synthesizeAcceptedPages, synthesizeHomeOverview, type PageNoteBaseline } from './page-synthesis.js';
 import { executeReconciliation, ReconciliationExecutionError } from './reconcile-write.js';
 import { planReconciliation, PlanningPhaseError, type LongBrief, type PlanningAttemptAudit, type PlanningResult } from './reconciliation-planning.js';
 import { checkpointStoreFor, reusablePages, reusedPlanning, stageFingerprint, targetKey, type StageCheckpointStore } from './stage-checkpoints.js';
@@ -20,6 +20,7 @@ import type { MemoryConflict } from './wiki-memories.js';
 import { pageEvidenceIds, pageRuleIds, plannerMemories, plannerSources, withHeldPages, writtenPageReads } from './page-sources.js';
 import { catalogPricing, ZERO_USAGE } from './pricing.js';
 import { budgetRefusalDetail, isBudgetRefusal } from './budget.js';
+import { changedSinceReadPhrase } from './changed-since-read.js';
 import type { PageLimits } from './page-templates.js';
 import { SYNTHESIS_BRIEF_TARGET_CHARS } from './prompts/topology.js';
 import type {
@@ -95,12 +96,7 @@ export type ReconciliationPipelineInput = {
   readonly deferred?: DeferredCreates | null;
   /** Paid stage results a failed project run left for these inputs; reused, and cleared once a run writes. */
   readonly checkpoints?: StageCheckpointStore;
-  /** `fresh`: read the project's evidence again instead of reusing what the run's gate read. The
-   *  home's one retry asks for it after an edit changed its evidence during the build. */
-  readonly prepareEvidence: (policy: ResolvedWikiOutputPolicy, options?: { readonly fresh?: boolean }) => Promise<ReconciliationEvidence>;
-  /** Waits before the home's retry, for the edits that changed its evidence to settle
-   *  (default {@link HOME_RETRY_WAIT_MS}). Tests pass one that returns at once. */
-  readonly waitBeforeHomeRetry?: () => Promise<void>;
+  readonly prepareEvidence: (policy: ResolvedWikiOutputPolicy) => Promise<ReconciliationEvidence>;
   readonly topologySystem?: string;
   readonly adjudicationSystem?: string;
   readonly pageSystem?: string;
@@ -119,15 +115,6 @@ export type BuildStatusHooks = {
   /** The status the build's home write stamps: `paused` for a paused wiki's build. */
   readonly homeStatus: 'current' | 'paused';
 };
-
-/**
- * How long the home's retry waits after an edit changed its evidence mid-build. Edits come in
- * bursts (a note linked in a dozen places at once), and the retry's own capture is checked only
- * seconds after it reads, so waiting out the burst is what lets the retry succeed.
- */
-export const HOME_RETRY_WAIT_MS = 60_000;
-
-const waitForEditsToSettle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, HOME_RETRY_WAIT_MS));
 
 export type ReconciliationPipelineResult = {
   readonly result: CurateResult;
@@ -206,13 +193,14 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
     .sort(([a], [b]) => a.localeCompare(b)).map(([code, count]) => `${code}=${count}`).join(',') : '';
   const budgetWarning = budgetDetail ? `provenance omissions: ${budgetDetail}` : '';
   let reuseNote = '';
-  let homeRetryNote = '';
+  // What changed after the build read it (#821): it was written from what it read all the same.
+  let changedNote = '';
   const finish = (result: ReconciliationPipelineResult): ReconciliationPipelineResult => {
     result.result.outputPolicyHash = wikiOutputPolicyHash(policy);
-    const notes = [reuseNote, homeRetryNote, budgetWarning].filter(note => note !== '');
+    const notes = [reuseNote, changedNote, budgetWarning].filter(note => note !== '');
     if (notes.length === 0) return result;
     result.result.detail = `${result.result.detail ?? ''}; ${notes.join('; ')}`;
-    const auditNotes = [homeRetryNote, budgetWarning].filter(note => note !== '');
+    const auditNotes = [changedNote, budgetWarning].filter(note => note !== '');
     if (auditNotes.length > 0 && result.result.topologyAudit) result.result.topologyAudit = { ...result.result.topologyAudit,
       warnings: [...(result.result.topologyAudit.warnings ?? []), ...auditNotes] };
     return result;
@@ -287,15 +275,15 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
     ? new HomeCapture(input.engine, input.wikiRootId, input.provenanceRunRef, input.dryRun, prepared.provenance,
       homeBudget?.generatedAt, homeBudget ? HOME_BUDGET_ASSEMBLY : undefined, undefined, homeBudget ? homeBudget.timeZone : input.config.curatorTz) : null;
   // The home's capture is bound to the exact request checked here, so a changed page index is checked again.
-  const preflightHome = async (budget: HomeBudgetContext, homeCapture = capture, evidence = prepared): Promise<void> => {
-    if (!homeCapture || !evidence.provenance || !homeLlm.previewStructuredCall) throw new Error('PROVENANCE_CAPTURE_UNSUPPORTED');
+  const preflightHome = async (budget: HomeBudgetContext): Promise<void> => {
+    if (!capture || !prepared.provenance || !homeLlm.previewStructuredCall) throw new Error('PROVENANCE_CAPTURE_UNSUPPORTED');
     const preview = await homeLlm.previewStructuredCall({
-      ...buildHomeRequest({ ...budget, evidence: evidence.text, pageIndex }),
+      ...buildHomeRequest({ ...budget, evidence: prepared.text, pageIndex }),
       malformedOutputPolicy: 'fail-closed-redacted',
     });
-    const issue = measureBundle(capturedBundle(preview, evidence.provenance, HOME_BUDGET_ASSEMBLY), budget.limits);
+    const issue = measureBundle(capturedBundle(preview, prepared.provenance, HOME_BUDGET_ASSEMBLY), budget.limits);
     if (issue) throw new EvidenceBudgetError('preflight', issue);
-    await homeCapture.preflight(preview);
+    await capture.preflight(preview);
   };
   if (homeBudget) {
     try {
@@ -313,13 +301,10 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
   // Pages whose staged derivations stay for the next attempt instead of being failed with this run.
   const checkpointed = new Set(reusable.keys());
   const pageCaptures = new Map<string, PageCapture>();
-  // The home's capture and evidence: the run's own, or the retry's after an edit changed them mid-build.
-  let homeCapture = capture;
-  let homeEvidence = prepared;
   const failCaptures = async (keepCheckpointed = true): Promise<void> => {
     await Promise.all([...pageCaptures].filter(([key]) => !(keepCheckpointed && checkpointed.has(key)))
       .map(([, pageCapture]) => pageCapture.fail()));
-    await homeCapture?.fail();
+    await capture?.fail();
   };
   let reusedPages = 0;
   let pages;
@@ -389,79 +374,39 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
     }
   }
 
-  // An edit changed the home's evidence while the build ran (a note it read was saved again), so the
-  // Engine won't record a home built from versions that are gone. Its capture is refused before the
-  // home's call is sent, so nothing was paid for it. Wait for the edits to settle, read the evidence
-  // again and build a fresh capture for one more try. The pages keep what they were built from, and
-  // the run keeps its evidence hash, so a wiki whose notes moved shows as behind.
-  const prepareHomeRetry = async (): Promise<{ capture: HomeCapture; evidence: ReconciliationEvidence } | { error: unknown }> => {
-    await (input.waitBeforeHomeRetry ?? waitForEditsToSettle)();
-    let evidence: ReconciliationEvidence;
-    try {
-      evidence = await input.prepareEvidence(policy, { fresh: true });
-    } catch (error) {
-      return { error };
-    }
-    if (!evidence.provenance || !input.provenanceRunRef) return { error: new Error('PROVENANCE_CAPTURE_UNSUPPORTED') };
-    const retryCapture = new HomeCapture(input.engine, input.wikiRootId, input.provenanceRunRef, input.dryRun, evidence.provenance,
-      evidence.homeBudget?.generatedAt, evidence.homeBudget ? HOME_BUDGET_ASSEMBLY : undefined, undefined,
-      evidence.homeBudget ? evidence.homeBudget.timeZone : input.config.curatorTz);
-    if (evidence.homeBudget) {
-      try {
-        await preflightHome(evidence.homeBudget, retryCapture, evidence);
-      } catch (error) {
-        return { error: error instanceof EvidenceBudgetError ? error : new Error(closedCaptureReason(error)) };
-      }
-    }
-    return { capture: retryCapture, evidence };
-  };
-
+  // The home is built from what the run read when it started, like the pages (#821): an edit made
+  // since is listed when the build is written, and the next build picks it up.
   let home;
   let provenance: ProvenanceBinding | null = null;
-  for (let attempt = 0; ; attempt++) {
-    const budget = homeEvidence.homeBudget;
-    const topic = homeEvidence.topicEvidence;
-    try {
-      home = await synthesizeHomeOverview(homeLlm, {
-        ...(topic ? { requestBudget: { context: topic, query: topic.query,
-          maxBytes: topic.topicRequestMaxBytes, stage: 'home' as const } } : {}),
-        ...(homeCapture ? { onPrepared: homeCapture.onPrepared, generatedAt: homeCapture.generatedAt } : {}),
-        timeZone: input.config.curatorTz,
-        model: policy.home.model,
-        evidence: homeEvidence.text,
-        pageIndex,
-        maxTokens: policy.home.maxTokens,
-        wikiContext: wikiStageContext(policy.home),
-        ...(input.homeSystem === undefined ? {} : { system: input.homeSystem }),
-        ...(input.homeFocusTasks === undefined ? {} : { focusTasks: input.homeFocusTasks }),
-        ...(budget ? { model: budget.model, maxTokens: budget.maxTokens, system: budget.system, generatedAt: budget.generatedAt,
-          timeZone: budget.timeZone } : {}),
-      });
-      if (homeCapture) provenance = await homeCapture.stage(home.sections, home.validatedSections);
-      break;
-    } catch (error) {
-      let failure: unknown = homeCapture?.failureReason ? new Error(homeCapture.failureReason) : error;
-      if (attempt === 0 && homeCapture?.failureReason === OBSERVATION_CHANGED) {
-        homeRetryNote = "the home's notes changed during the build; read them again and retried the home once";
-        await homeCapture.fail();
-        const retry = await prepareHomeRetry();
-        if ('capture' in retry) {
-          homeCapture = retry.capture;
-          homeEvidence = retry.evidence;
-          continue;
-        }
-        homeRetryNote = "the home's notes changed during the build; reading them again for a retry failed";
-        failure = retry.error;
-      }
-      await failCaptures();
-      const accounting = accountStages({
-        planner: planning.plannerUsage,
-        adjudicator: planning.adjudicatorUsage,
-        page: pages.usage,
-        home: home?.usage ?? (error instanceof PageSynthesisError || error instanceof StructuredCallFailure ? error.usage ?? ZERO_USAGE : ZERO_USAGE),
-      });
-      return finish(failed(input, 'home synthesis', failure, planning.validationIssueCodes, planning.attempts, accounting));
-    }
+  const budget = prepared.homeBudget;
+  const topic = prepared.topicEvidence;
+  try {
+    home = await synthesizeHomeOverview(homeLlm, {
+      ...(topic ? { requestBudget: { context: topic, query: topic.query,
+        maxBytes: topic.topicRequestMaxBytes, stage: 'home' as const } } : {}),
+      ...(capture ? { onPrepared: capture.onPrepared, generatedAt: capture.generatedAt } : {}),
+      timeZone: input.config.curatorTz,
+      model: policy.home.model,
+      evidence: prepared.text,
+      pageIndex,
+      maxTokens: policy.home.maxTokens,
+      wikiContext: wikiStageContext(policy.home),
+      ...(input.homeSystem === undefined ? {} : { system: input.homeSystem }),
+      ...(input.homeFocusTasks === undefined ? {} : { focusTasks: input.homeFocusTasks }),
+      ...(budget ? { model: budget.model, maxTokens: budget.maxTokens, system: budget.system, generatedAt: budget.generatedAt,
+        timeZone: budget.timeZone } : {}),
+    });
+    if (capture) provenance = await capture.stage(home.sections, home.validatedSections);
+  } catch (error) {
+    const failure: unknown = capture?.failureReason ? new Error(capture.failureReason) : error;
+    await failCaptures();
+    const accounting = accountStages({
+      planner: planning.plannerUsage,
+      adjudicator: planning.adjudicatorUsage,
+      page: pages.usage,
+      home: home?.usage ?? (error instanceof PageSynthesisError || error instanceof StructuredCallFailure ? error.usage ?? ZERO_USAGE : ZERO_USAGE),
+    });
+    return finish(failed(input, 'home synthesis', failure, planning.validationIssueCodes, planning.attempts, accounting));
   }
 
   const curatedAt = (capture?.generatedAt ?? new Date()).toISOString();
@@ -487,6 +432,8 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
       ...(input.buildStatus ? { homeStatus: input.buildStatus.homeStatus } : {}),
     });
     store?.clear();
+    const changedSinceRead = reconciled.data.inputs_changed_since_read;
+    changedNote = changedSinceReadPhrase(changedSinceRead) ?? '';
     const topology = [...planning.adjudication.results, ...reconciled.topology];
     const limitWarnings = planning.droppedCreates.map(drop => `page not created (${drop.reason} limit): ${drop.title} [${drop.kind}]`);
     const keptWarnings = [...keptByDefaultWarnings(planning.keptByDefault, input.existingWiki),
@@ -528,6 +475,7 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
         themed: topologyToThemed(topology),
         wikiCuratedAt: input.dryRun ? priorCuratedAt : curatedAt,
         evidenceHash: input.evidenceHash,
+        ...(changedSinceRead && changedSinceRead.total > 0 ? { changedSinceRead } : {}),
         ...(deferredCreates > 0 ? { deferredCreates } : {}),
         ...(input.pageNoteStates && !input.dryRun && !prepared.topicEvidence
           ? { pageNoteStates: pageNoteStatesOf(reconciled.topology, reconciled.homeOutcome.node_id, pages.pages, prepared.nodes, input.existingWiki,
@@ -685,17 +633,6 @@ function skipped(input: ReconciliationPipelineInput, priorCuratedAt: string | nu
   };
 }
 
-/**
- * The Engine refused the build because a note or memory it read was saved again while it ran:
- * a page's capture, the home's (its own retry included) or the write's last check. The error is
- * the refusal itself (an Engine error carrying the reason, or the capture's closed reason), or a
- * page's failure, which keeps only that reason.
- */
-function changedMidBuild(error: unknown): boolean {
-  if (error instanceof PageSynthesisError) return error.detail === OBSERVATION_CHANGED;
-  return closedCaptureReason(error) === OBSERVATION_CHANGED;
-}
-
 function failed(
   input: ReconciliationPipelineInput,
   phase: string,
@@ -711,7 +648,6 @@ function failed(
   return {
     result: {
       project: input.project, outcome: budgetRefused ? 'skipped_budget' : 'error', detail: `${phase}: ${detail}`, dryRun: input.dryRun,
-      ...(!budgetRefused && changedMidBuild(error) ? { notesChangedMidBuild: true as const } : {}),
       evidenceHash: input.evidenceHash, topologyHash: input.existingWiki.topology_hash,
       wikiCuratedAt: input.existingWiki.home?.wiki_curated_at ?? null,
       topology: [{ action: 'error', detail: `${phase}: ${detail}` }],

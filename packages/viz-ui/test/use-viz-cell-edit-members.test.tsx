@@ -90,6 +90,15 @@ describe("editReferenceMember (INV-8)", () => {
     expect(onAfterCommit).toHaveBeenCalledTimes(1);
   });
 
+  it("hands the edit's undo operation to the after-commit hook (#823)", async () => {
+    const data = commitData(["Company A", "Company B", "Company C"]);
+    data.reference_edit.operation_id = "op-member";
+    const client = makeClient({ editReferenceMember: vi.fn().mockResolvedValue(ok(data)) });
+    const onAfterCommit = vi.fn();
+    await run(client, { action: "add", nodeId: "c3" }, onAfterCommit);
+    expect(onAfterCommit).toHaveBeenCalledWith({ operation_id: "op-member" });
+  });
+
   it("removes one link by its stored text with both guards, keeping the other", async () => {
     const getNode = vi.fn().mockResolvedValue(ok({ id: "p1", file_path: "Projects/Project.md", title: "Project", types: ["project"], fields: {}, body: "", version: 7, metadata: { content_hash: "hash-before" } }));
     const editReferenceMember = vi.fn().mockResolvedValue(ok(commitData(["Company A"])));

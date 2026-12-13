@@ -90,10 +90,10 @@ const CURATOR_GROUPS: readonly SettingsGroup[] = [
     summary: 'Typing and filing notes, adding links between them, and filling empty fields.',
     keys: [
       'orgSweepEnabled', 'orgTypePaths', 'orgTypeExcludePaths', 'orgTypeExclude', 'orgTypeCap',
-      'orgMovePaths', 'orgMovePin', 'orgMoveCap',
+      'orgMoveEnabled', 'orgMovePaths', 'orgMovePin', 'orgMoveCap',
       'linkSweepEnabled', 'linkSweepMode', 'linkSweepSchedule', 'linkSweepQuietMinutes',
       'linkSweepBacklog', 'linkSweepTargetTypes', 'linkSweepNoteCap',
-      'fieldGuessCap',
+      'fieldGuessEnabled', 'fieldGuessCap',
     ],
   },
   {
@@ -112,8 +112,8 @@ const CURATOR_GROUPS: readonly SettingsGroup[] = [
 const ENGINE_GROUPS: readonly SettingsGroup[] = [
   {
     name: 'General',
-    summary: 'Folders left out of the vault, the nightly normalizer, and link repair at start.',
-    keys: ['excludeDirs', 'normalizeCron', 'normalizeQuiescenceMinutes', 'linkRepair'],
+    summary: 'Folders left out of the vault, the nightly normalizer, link repair at start, and the Features notes.',
+    keys: ['excludeDirs', 'normalizeCron', 'normalizeQuiescenceMinutes', 'linkRepair', 'featureNotes'],
   },
   {
     name: 'Models',

@@ -1,7 +1,7 @@
 // tests/mcp/query-nodes-ui.test.ts
 import { describe, it, expect, beforeAll } from "vitest";
 import { existsSync } from "node:fs";
-import path from "node:path";
+import { createRequire } from "node:module";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -10,12 +10,12 @@ import { registerQueryNodes } from "../../src/mcp/tools/query-nodes.js";
 import { createServer } from "../../src/mcp/server.js";
 import { createTestDb } from "../helpers/db.js";
 
-const BUNDLE_PATH = path.resolve("dist/mcp/ui/query-nodes/index.html");
+const BUNDLE_PATH = createRequire(import.meta.url).resolve("@vault/mcp-app/query-nodes.html");
 
 beforeAll(() => {
   if (!existsSync(BUNDLE_PATH)) {
     throw new Error(
-      `query-nodes UI bundle missing at ${BUNDLE_PATH}. Run \`npm run build:ui\` (or \`npm run build\`) before this test.`,
+      `query-nodes UI bundle missing at ${BUNDLE_PATH}. Run \`npm run build -w @vault/mcp-app\` (or the root \`npm run build\`) before this test.`,
     );
   }
 });

@@ -27,9 +27,13 @@ export type ProvenanceReason = 'PROVENANCE_LIMIT' | 'PROVENANCE_CAPACITY'
   | 'PROVENANCE_REVOKED' | 'PROVENANCE_LEASE_EXPIRED' | 'PROVENANCE_CAPTURE_UNSUPPORTED'
   | 'PURGE_SCOPE_CHANGED';
 
-/** Deliberately contains no input, source label, SDK error or provider response. */
+/**
+ * Deliberately contains no input, source label, SDK error or provider response. A hint, when
+ * there is one, tells a caller how to correct its call in the tool's own parameter names, and
+ * MCP shows it as the error message in place of the reason (#824).
+ */
 export class ProvenanceError extends Error {
-  constructor(readonly reason: ProvenanceReason) { super(reason); }
+  constructor(readonly reason: ProvenanceReason, readonly hint?: string) { super(reason); }
 }
 
 export function validateLimits(limits: ProvenanceLimits): void {

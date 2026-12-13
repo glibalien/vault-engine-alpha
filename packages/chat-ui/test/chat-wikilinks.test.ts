@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { wikilinksToMarkdownLinks, parseVaultHref } from '../src/index.js';
+import { wikilinkParts, wikilinksToMarkdownLinks, parseVaultHref } from '../src/index.js';
 
 describe('wikilinksToMarkdownLinks', () => {
   it('converts a wikilink to a vault:// markdown link', () => {
@@ -29,6 +29,46 @@ describe('wikilinksToMarkdownLinks', () => {
     expect(wikilinksToMarkdownLinks(input)).toBe(
       '[Before](vault://node/Before)\n```\n[[Inside]]\n```\n[After](vault://node/After)'
     );
+  });
+});
+
+describe('wikilinks as Obsidian reads them (#637)', () => {
+  it('shows an alias, and opens the note it names', () => {
+    expect(wikilinksToMarkdownLinks('Call [[Acme Contact|the buyer]]')).toBe('Call [the buyer](vault://node/Acme%20Contact)');
+  });
+  it('opens the note of a heading or block link, and shows the note without the heading', () => {
+    expect(wikilinksToMarkdownLinks('see [[Other Note#Section]]')).toBe('see [Other Note](vault://node/Other%20Note)');
+    expect(wikilinksToMarkdownLinks('[[Other Note#^abc123]]')).toBe('[Other Note](vault://node/Other%20Note)');
+    expect(wikilinksToMarkdownLinks('[[Other Note#Section|there]]')).toBe('[there](vault://node/Other%20Note)');
+  });
+  it('writes a link to a heading of the same note as its text, opening nothing', () => {
+    expect(wikilinksToMarkdownLinks('see [[#Next steps]]')).toBe('see Next steps');
+  });
+  it('makes an embed a link to its file, never an image', () => {
+    expect(wikilinksToMarkdownLinks('![[Attachments/diagram.png]]')).toBe('[diagram.png](vault://node/Attachments%2Fdiagram.png)');
+    expect(wikilinksToMarkdownLinks('![[diagram.png|300]]')).toBe('[diagram.png](vault://node/diagram.png)');
+  });
+  it('escapes a bracket in the shown text so the link holds', () => {
+    expect(wikilinksToMarkdownLinks('[[Plan|a [b c]]')).toBe('[a \\[b c](vault://node/Plan)');
+  });
+  it('leaves a code span over two lines alone, but not one that a blank line ends', () => {
+    expect(wikilinksToMarkdownLinks('see `code\n[[Example Note]]` here')).toBe('see `code\n[[Example Note]]` here');
+    // A blank line ends a paragraph, and so a code span: the backticks are literal and the links convert.
+    expect(wikilinksToMarkdownLinks('a ` b\n\n[[Note]] `')).toBe('a ` b\n\n[Note](vault://node/Note) `');
+  });
+
+  it('leaves wikilinks in ~~~ fences alone too', () => {
+    const input = '~~~\n[[Inside]]\n~~~';
+    expect(wikilinksToMarkdownLinks(input)).toBe(input);
+  });
+});
+
+describe('wikilinkParts', () => {
+  it('splits target, heading and alias', () => {
+    expect(wikilinkParts('Note')).toEqual({ target: 'Note', text: 'Note' });
+    expect(wikilinkParts('Note|alias')).toEqual({ target: 'Note', text: 'alias' });
+    expect(wikilinkParts(' Note#Head | shown ')).toEqual({ target: 'Note', text: 'shown' });
+    expect(wikilinkParts('#Head')).toEqual({ target: '', text: 'Head' });
   });
 });
 

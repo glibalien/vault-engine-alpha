@@ -39,9 +39,16 @@ export interface Client {
   updateNode(args: {
     node_id: string;
     set_fields?: Record<string, unknown>;
+    /** Replace the note's body (Markdown). */
+    set_body?: string;
     expected_version?: number;
+    /** Refuse the write when the note's content, in the database or on disk, is not this hash. */
+    expected_content_hash?: string;
     dry_run?: boolean;
   }): Promise<Envelope<UpdateDryRunData | UpdateCommitData>>;
+  /** undo-operations: put back what the given operations changed (an update's `operation_id`).
+   *  `createClient` always has it; optional so a hand-built test client needn't stub it. */
+  undoOperations?(args: { operation_ids: string[]; dry_run?: boolean }): Promise<Envelope<unknown>>;
   renameNode(args: {
     node_id: string;
     new_title: string;
@@ -62,7 +69,7 @@ export interface Client {
     expected_version: number;
   }): Promise<Envelope<ReferenceEditPreviewData>>;
   /** get-node. `include_wiki_changes` on a project wiki's home adds `wiki_changes` (#781). */
-  getNode(args: ({ node_id: string; file_path?: never } | { file_path: string; node_id?: never }) & { include_embeds?: boolean; include_wiki_changes?: boolean }): Promise<Envelope<CurrentNode>>;
+  getNode(args: ({ node_id: string; file_path?: never; title?: never } | { file_path: string; node_id?: never; title?: never } | { title: string; node_id?: never; file_path?: never }) & { include_embeds?: boolean; include_wiki_changes?: boolean }): Promise<Envelope<CurrentNode>>;
   /** list-memories, newest first by when each became true. `subject_of` is a note's id: the memories about it. */
   listMemories(args: { subject_of?: string; limit?: number; offset?: number }): Promise<Envelope<MemoryList>>;
   createNode(args: {
@@ -132,6 +139,7 @@ export function makeClient(callServerTool: CallFn): Client {
     editReferenceMember: (args) => call<ReferenceEditCommitData>("update-node", { ...args, dry_run: false }),
     previewReferenceMember: (args) => call<ReferenceEditPreviewData>("update-node", { ...args, dry_run: true }),
     getNode: (args) => call<CurrentNode>("get-node", args as Record<string, unknown>),
+    undoOperations: ({ operation_ids, dry_run = false }) => call<unknown>("undo-operations", { operation_ids, dry_run }),
     listMemories: (args) => call<MemoryList>("list-memories", args as Record<string, unknown>),
     createNode: (args) => call<CreateDryRunData | CreateCommitData>("create-node", args as Record<string, unknown>),
     deleteNode: (args) => call<unknown>("delete-node", args as Record<string, unknown>),

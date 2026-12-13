@@ -37,7 +37,7 @@ describe('provenance attempt lifecycle', () => {
     expect(() => service.prepare({ ...request, bundle: bundleFixture('different') })).toThrow('PROVENANCE_KEY_CONFLICT');
     expect(service.lookupAttempt(request.attempt_key)?.derivation_id).toBe(first.derivation_id);
   });
-  it('previews without IDs, writes or reservations and revalidates a later prepare', () => {
+  it('previews without IDs, writes or reservations, and a later prepare takes an input changed since it was read (#821)', () => {
     const { db, service, request } = fixture();
     request.bundle.items[0]!.observation = observeNode(db, 'project');
     request.bundle.items[0]!.origin = 'identified';
@@ -45,7 +45,28 @@ describe('provenance attempt lifecycle', () => {
     expect(preview).not.toHaveProperty('derivation_id');
     expect(db.prepare('SELECT COUNT(*) AS n FROM provenance_derivations').get()).toEqual({ n: 0 });
     db.prepare("UPDATE nodes SET version=2 WHERE id='project'").run();
-    expect(() => service.prepare(request)).toThrow('PROVENANCE_OBSERVATION_CHANGED');
+    const receipt = service.prepare(request) as PreparedReceipt;
+    // The build read version 1: the note's text hash now isn't the one it read, so none is kept.
+    expect(db.prepare('SELECT native_version,text_hash FROM provenance_observations WHERE derivation_id=?').get(receipt.derivation_id))
+      .toEqual({ native_version: 1, text_hash: null });
+  });
+  it('keeps the text hash of an input still as it was read (#332, #821)', () => {
+    const { db, service, request } = fixture();
+    request.bundle.items[0]!.observation = observeNode(db, 'project');
+    request.bundle.items[0]!.origin = 'identified';
+    const receipt = service.prepare(request) as PreparedReceipt;
+    expect((db.prepare('SELECT text_hash FROM provenance_observations WHERE derivation_id=?').get(receipt.derivation_id) as { text_hash: string | null }).text_hash)
+      .toEqual(expect.any(String));
+  });
+  it('takes an input deleted since it was read, and still refuses one of another vault (#821)', () => {
+    const { db, service, request } = fixture();
+    const observation = observeNode(db, 'project');
+    request.bundle.items[0]!.observation = { ...observation, source: { ...observation.source, native_id: 'gone' } };
+    request.bundle.items[0]!.origin = 'identified';
+    expect(service.prepare(request)).toHaveProperty('derivation_id');
+    const other = { ...request, attempt_key: randomUUID(), bundle: structuredClone(request.bundle) };
+    other.bundle.items[0]!.observation = { ...observation, source: { ...observation.source, namespace: 'another-vault' } };
+    expect(() => service.prepare(other)).toThrow('PROVENANCE_OBSERVATION_CHANGED');
   });
   it('stages once, rejects changed output, and never commits through client transitions', () => {
     const { db, service, request } = fixture();

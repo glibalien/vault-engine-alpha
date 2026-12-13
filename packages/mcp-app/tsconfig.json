@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src/mcp/ui"]
+  "include": ["src", "test", "build.mjs"]
 }

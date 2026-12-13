@@ -71,6 +71,13 @@ module.exports = {
       to: { path: '^packages/(engine|curator)/' },
     },
     {
+      name: 'mcp-app-is-client',
+      comment: '@vault/mcp-app builds the UIs the Engine serves to MCP hosts; an app talks to the Engine over MCP (callServerTool) and never imports a deployable surface.',
+      severity: 'error',
+      from: { path: '^packages/mcp-app/' },
+      to: { path: '^packages/(engine|curator|obsidian-plugin)/' },
+    },
+    {
       name: 'chat-core-is-shared-leaf',
       comment: '@vault/chat-core is a shared, host-agnostic package. It must not depend on any other workspace package (engine, curator, or the plugin).',
       severity: 'error',
@@ -86,7 +93,7 @@ module.exports = {
     },
     {
       name: 'viz-ui-is-shared',
-      comment: '@vault/viz-ui is a shared, host-agnostic UI package. It may depend on @vault/query-core + react, but not on the engine, curator, the plugin, or contract.',
+      comment: '@vault/viz-ui is a shared, host-agnostic UI package. It may depend on @vault/query-core, @vault/chat-ui (the shared vault Markdown renderer, `@vault/chat-ui/markdown`, #637) + react, but not on the engine, curator, the plugin, or contract.',
       severity: 'error',
       from: { path: '^packages/viz-ui/' },
       to: { path: '^packages/(engine|curator|obsidian-plugin|contract)/' },

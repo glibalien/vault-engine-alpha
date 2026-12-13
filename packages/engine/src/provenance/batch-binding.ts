@@ -5,19 +5,34 @@ import type { WikiReconcileResult } from '../wiki/reconcile.js';
 import { canonicalJson, digestJson } from './canonical.js';
 import { producerForFlow } from './flow.js';
 import { ProvenanceError } from './limits.js';
-import { observeNode, validateObservations } from './observations.js';
+import { compareInput, statusOnlySince } from './compare.js';
+import { observeNode, stillAsObserved, validateObservationIdentity } from './observations.js';
 import { assertHomeBinding, bindCommittedHome, normalizeContribution, outputCurrentness } from './output-binding.js';
 import { requireActive } from './service.js';
 import { ProvenanceStore } from './store.js';
-import type { BundleV1, CaptureTarget, Json, OutputReceipt, StageRequest } from './types.js';
+import type { BundleV1, CaptureTarget, Json, OutputReceipt, SourceObservation, StageRequest } from './types.js';
 
 export type CapturedBatch = {
   /** Null for a page refresh, which publishes one page and no home. */
   home: StageRequest | null;
   pages: Array<{ operationIndex: number; target: CaptureTarget; staged: StageRequest }>;
+  /** Observed nodes that were not as observed before this publication's writes, status writes aside
+   *  (#821). Empty when observations are not read. */
+  staleBefore: ReadonlySet<string>;
 };
 
-/** Validate the complete frozen batch against the state before publication writes. */
+/** A node that only status writes (#547) have moved on since it was observed reads as observed. */
+function movedByStatusOnly(db: Database.Database, observation: SourceObservation): boolean {
+  if (observation.source.kind !== 'node' || !db.prepare('SELECT 1 FROM nodes WHERE id=?').get(observation.source.native_id)) return false;
+  return statusOnlySince(db, observation.source.native_id, observation.native_version, observeNode(db, observation.source.native_id));
+}
+
+/**
+ * Validate the complete frozen batch against the state before publication writes. A build works from
+ * what it read (#821): an input that changed or went away since is no reason to refuse, and the
+ * publication goes ahead. Only an input this publication itself rewrites must still be as read, which
+ * `recordBatchTransitions` checks against `staleBefore`.
+ */
 export function assertBatchBindings(db: Database.Database, plan: ResolvedWikiReconcilePlan): CapturedBatch | null {
   return readBatch(db, plan, true);
 }
@@ -32,11 +47,20 @@ function readBatch(db: Database.Database, plan: ResolvedWikiReconcilePlan, check
   const store = new ProvenanceStore(db);
   const seenDerivations = new Set(home ? [home.derivation_id] : []);
   const seenTargets = new Set<string>();
+  const staleBefore = new Set<string>();
   const readCapture = (id: string): Omit<BundleV1, 'provider_payload'> => {
     const text = store.payload(id, 'attribution');
     if (!text || !store.payload(id, 'request')) throw new ProvenanceError('PROVENANCE_UNAVAILABLE');
     const capture = JSON.parse(text) as Omit<BundleV1, 'provider_payload'>;
-    if (checkObservations && (plan.provenance_mode || hasPages)) validateObservations(db, capture.items.flatMap(item => item.observation ? [item.observation] : []));
+    if (checkObservations && (plan.provenance_mode || hasPages)) {
+      const observations = capture.items.flatMap(item => item.observation ? [item.observation] : []);
+      validateObservationIdentity(db, observations);
+      for (const observation of observations) {
+        if (observation.source.kind === 'node' && !stillAsObserved(db, observation) && !movedByStatusOnly(db, observation)) {
+          staleBefore.add(observation.source.native_id);
+        }
+      }
+    }
     return capture;
   };
   if (home) readCapture(home.derivation_id);
@@ -74,7 +98,37 @@ function readBatch(db: Database.Database, plan: ResolvedWikiReconcilePlan, check
     }
     pages.push({ operationIndex, target, staged });
   });
-  return { home, pages };
+  return { home, pages, staleBefore };
+}
+
+export type ChangedInput = { kind: 'node' | 'memory'; id: string; label: string | null; comparison: 'changed' | 'missing' };
+export const CHANGED_INPUTS_LISTED = 20;
+
+/**
+ * The observed inputs of these captures that changed or went away since they were read, as the
+ * inspector compares them (a status write or a link-only edit is no change), counted once each. Read
+ * before the publication's own writes, so a build that rewrites its own pages doesn't list them (#821).
+ */
+export function inputsChangedSinceRead(db: Database.Database, derivationIds: readonly string[]): { total: number; items: ChangedInput[] } {
+  const ids = [...new Set(derivationIds)];
+  if (ids.length === 0) return { total: 0, items: [] };
+  const rows = db.prepare(`SELECT s.kind,s.namespace,s.native_id,o.observation_digest,o.projection,o.authority,o.text_hash,
+    o.native_version AS observed_version,o.label,o.path FROM provenance_observations o JOIN provenance_sources s ON s.id=o.source_id
+    WHERE o.derivation_id IN (${ids.map(() => '?').join(',')}) AND o.authority='engine' AND s.kind IN ('node','memory')
+    ORDER BY o.observed_at,o.id`).all(...ids) as Array<{ kind: 'node' | 'memory'; namespace: string; native_id: string;
+    observation_digest: string | null; projection: string | null; authority: string; text_hash: string | null;
+    observed_version: number | null; label: string | null; path: string | null }>;
+  const changed = new Map<string, ChangedInput>();
+  for (const row of rows) {
+    const key = `${row.kind}:${row.native_id}`;
+    if (changed.has(key)) continue;
+    const comparison = compareInput(db, { ...row, post_commit_observation: null, expected_post_commit_observation: null, output_node_id: '' });
+    if (comparison === 'changed' || comparison === 'missing') {
+      changed.set(key, { kind: row.kind, id: row.native_id, label: row.label, comparison });
+    }
+  }
+  const items = [...changed.values()];
+  return { total: items.length, items: items.slice(0, CHANGED_INPUTS_LISTED) };
 }
 
 /** Bind all final targets inside the existing publication transaction and rollback seam. */
@@ -136,7 +190,8 @@ export function bindCommittedBatch(db: Database.Database, plan: ResolvedWikiReco
 }
 
 /** Record only prevalidated Engine inputs changed by this publication, before releasing reservations. */
-export function recordBatchTransitions(db: Database.Database, derivationIds: readonly string[], changedNodeIds: readonly string[], at: string): void {
+export function recordBatchTransitions(db: Database.Database, derivationIds: readonly string[], changedNodeIds: readonly string[], at: string,
+  staleBefore: ReadonlySet<string> = new Set()): void {
   const store = new ProvenanceStore(db); store.requireTransaction();
   const changed = new Set(changedNodeIds);
   for (const id of new Set(derivationIds)) {
@@ -146,7 +201,11 @@ export function recordBatchTransitions(db: Database.Database, derivationIds: rea
       WHERE o.derivation_id=? AND o.authority='engine' AND s.namespace=? AND s.kind='node'
         AND o.projection='node-token-v2' AND o.observation_digest IS NOT NULL`).all(id, store.namespace()) as
       Array<{ id: string; native_id: string; expected_post_commit_observation: string | null }>;
-    const pending = observations.filter(row => changed.has(row.native_id)).map(row => ({
+    const rewritten = observations.filter(row => changed.has(row.native_id));
+    // An input this publication rewrites must have been as read before its writes: otherwise another
+    // edit would be recorded as the build's own transition (subpage provenance design, step 2; #821).
+    if (rewritten.some(row => staleBefore.has(row.native_id))) throw new ProvenanceError('PROVENANCE_OBSERVATION_CHANGED');
+    const pending = rewritten.map(row => ({
       ...row, token: canonicalJson(observeNode(db, row.native_id, at) as unknown as Json),
     }));
     let bytes = 0;

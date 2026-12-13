@@ -363,9 +363,15 @@ function extractCurrentNode(
 // useVizCellEdit hook
 // ============================================================================
 
+/** What a commit tells `onAfterCommit`: the undo operation it was recorded under, when the write
+ *  returned one (a field commit and a reference-list member edit do). */
+export interface CommitReceipt {
+  operation_id?: string;
+}
+
 export function useVizCellEdit(
   client: Client,
-  onAfterCommit?: () => void,
+  onAfterCommit?: (receipt?: CommitReceipt) => void,
 ): VizCellEditAPI {
   const [overlay, dispatch] = useReducer(overlayReducer, undefined, initialOverlay);
 
@@ -450,7 +456,7 @@ export function useVizCellEdit(
     }, 900);
     flashTimers.current.add(tid);
 
-    onAfterCommitRef.current?.();
+    onAfterCommitRef.current?.({ operation_id: data.operation_id });
   }, [client]);
 
   // ---- Internal: commit a title rename (used by confirmPending) ----
@@ -715,7 +721,7 @@ export function useVizCellEdit(
       }, 900);
       flashTimers.current.add(tid);
 
-      onAfterCommitRef.current?.();
+      onAfterCommitRef.current?.({ operation_id: env.data.reference_edit.operation_id });
     } finally {
       dispatch({ type: "SET_BUSY", busy: false });
     }

@@ -5,7 +5,7 @@
    viz-ref name/reference links render as raised "extruded" buttons. The base
    .viz-ref zeroes border/padding but not box-shadow/background, so reset them
    here so those names read as plain links (kanban/list card titles, table refs). */
-button.viz-ref {
+button.viz-ref, button.vz-chip-title {
   box-shadow: none !important;
   background: transparent !important;
   border: none !important;
@@ -203,9 +203,11 @@ button.viz-ref {
 .vb-view > .viz--pane { flex: 1 1 auto; min-height: 0; }
 .vb-view > .viz--pane > .viz-toolbar { border-top: 0; }
 /* Non-query views (overview, usage, one note) go flush, their head
-   restyled as the same 40px toolbar row the query views use. */
+   restyled as the same 40px toolbar row the query views use. They keep their full height and the view
+   scrolls: a card's overflow: hidden would otherwise let the column shrink it and clip the rest (#637). */
 .vb-view > .vz-statscard, .vb-view > .vz-nodecard, .vb-view > .vz-spendcard {
   border: 0; border-radius: 0; box-shadow: none; background: var(--background-primary); padding: 0 0 var(--size-4-3);
+  flex-shrink: 0;
 }
 .vb-view .vz-card-head {
   min-height: 40px; padding: 0 var(--size-4-3); margin-bottom: var(--size-4-3); box-sizing: border-box;
@@ -229,6 +231,28 @@ button.viz-ref {
 }
 .vb-view .vz-stat b { order: 2; font-size: 1.5em; font-weight: var(--font-medium, 500); }
 .vb-view .vz-stat span { order: 1; font-size: var(--font-ui-smaller); color: var(--text-muted); opacity: 1; }
+/* The One note view (#637): its body fills the pane with the view, so the small card's scroll cap goes;
+   Obsidian's sizes and spacing for the fields and the note's Markdown. */
+.vb-view .vz-nodecard-body.expanded { max-height: none; overflow: visible; }
+.vb-view .vz-nodecard-chips { margin-top: 0; }
+.vb-view .vz-nodecard-fields { font-size: var(--font-ui-small); gap: var(--size-2-1) var(--size-4-3); margin-top: var(--size-4-2); }
+.vb-view .vz-nodecard-body { margin-top: var(--size-4-3); padding-top: var(--size-4-3); border-top-color: var(--background-modifier-border); }
+.vb-view .vz-md { font-size: var(--font-ui-small); }
+.vb-view .vz-md p, .vb-view .vz-md ul, .vb-view .vz-md ol, .vb-view .vz-md pre, .vb-view .vz-md table,
+.vb-view .vz-md blockquote, .vb-view .vz-md .vm-callout { margin-bottom: var(--size-4-2); }
+.vb-view .vz-md h1, .vb-view .vz-md h2, .vb-view .vz-md h3, .vb-view .vz-md h4, .vb-view .vz-md h5,
+.vb-view .vz-md h6 { margin: var(--size-4-3) 0 var(--size-4-1); }
+.vb-view .vz-md .vm-tag { color: var(--tag-color, var(--text-accent)); }
+.vb-view .vz-md mark.vm-mark { background: var(--text-highlight-bg); }
+/* Obsidian's <button> chrome on the note's preview links, as on .viz-ref above. */
+.vz-md button.wl-ref {
+  box-shadow: none !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  height: auto !important;
+}
 
 
 /* Empty states: a layout chooser in the Bases toolbar idiom. */

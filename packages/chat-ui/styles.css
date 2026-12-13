@@ -36,6 +36,21 @@
 /* ---- wikilink reference button ---- */
 .wl-ref { border:0; background:transparent; color:var(--link); font:inherit; padding:0; cursor:pointer; text-decoration:underline; }
 
+/* ---- Obsidian syntax in the shared vault renderer (#637): callouts, highlights, tags ---- */
+.vm-callout { margin: 8px 0; padding: 6px 12px; border-left: 2px solid var(--accent-line); border-radius: var(--r-sm); background: var(--panel-2); }
+.vm-callout-title { font-weight: 600; margin-bottom: 2px; }
+.vm-callout > :last-child { margin-bottom: 0; }
+.vm-tag { color: var(--accent); }
+/* Scoped by class: the plugin's styles load everywhere in Obsidian, and a bare `mark` rule would restyle the app's own highlights. */
+mark.vm-mark { background: var(--accent-dim); color: inherit; border-radius: 2px; padding: 0 2px; }
+/* GFM footnotes: the list's "Footnotes" heading is for screen readers only, as its sr-only class says
+   (scoped to the footnotes section, for the same reason as above); the notes themselves go small. */
+section.footnotes { font-size: 0.9em; margin-top: 12px; border-top: 1px solid var(--border); }
+section.footnotes > h2.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
 /* ---- tool call ---- */
 .toolcall {
   border: 1px solid var(--border); border-radius: var(--r-md);

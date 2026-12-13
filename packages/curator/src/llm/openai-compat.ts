@@ -369,8 +369,9 @@ export class OpenAiCompatLlmClient implements LlmClient {
         const failure = failClosed
           ? redactedOutputFailure('truncated', choice.finish_reason, failureUsage)
           : new StructuredCallFailure(
-            `synthesis output truncated at ${req.maxTokens} tokens (model ${req.model}) — raise max_tokens`,
+            `synthesis output truncated at ${req.maxTokens} tokens (model ${req.model})`,
             failureUsage,
+            'truncated',
           );
         // Beside the failure, never on it: for a caller's server log only.
         keepCutOffSample(failure, choice.message);

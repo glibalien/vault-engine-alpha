@@ -46,10 +46,20 @@ export function selectDossierCases(ids: readonly string[]): DossierGoldenCase[] 
   return DOSSIER_GOLDEN_CASES.filter(c => ids.includes(c.id));
 }
 
+/** With web pages (#790): which memories the model said a page disagrees with, which of them no line
+ *  of its own kept (code wrote them, so they show the model's drops), and any still missing. */
+function disagreementNote(result: DossierGoldenResult): string {
+  if (result.disagreements === null) return '';
+  const ids = (list: readonly number[]): string => list.length === 0 ? 'none' : list.map(id => `m${id}`).join(' ');
+  return `, disagreements listed: ${ids(result.disagreements)}, written by code: ${ids(result.factsAdded ?? [])}`
+    + `, still left out: ${ids(result.factsLeftOut ?? [])}`;
+}
+
 function report(result: DossierGoldenResult): void {
   log(`${result.passed ? 'PASS' : 'FAIL'}  ${result.id}  ${result.kept} lines, ${result.undated} undated`
     + `${result.ruleDropped > 0 ? `, ${result.ruleDropped} left out by the rule check` : ''}`
-    + `${result.unlinked > 0 ? `, ${result.unlinked} ${result.unlinked === 1 ? 'link' : 'links'} to no note written as text` : ''}; ${result.calls} call(s)`
+    + `${result.unlinked > 0 ? `, ${result.unlinked} ${result.unlinked === 1 ? 'link' : 'links'} to no note written as text` : ''}`
+    + disagreementNote(result) + `; ${result.calls} call(s)`
     + `${result.costUsd === null ? '' : `  $${result.costUsd.toFixed(4)}`}`);
   if (result.error) log(`  error: ${result.error}`);
   for (const check of result.checks) if (!check.passed) log(`  failed: ${check.why}`);

@@ -13,8 +13,8 @@ import { createRoot } from "react-dom/client";
 import { VizCard, VizClientProvider } from "@vault/viz-ui";
 import type { VizSpec } from "@vault/viz-ui";
 import "@vault/viz-ui/styles.css";
-import "./tokens.css";
-import { createHostApp, connectHost } from "./host.js";
+import "../shared/tokens.css";
+import { createHostApp, connectHost } from "../shared/host.js";
 import { specFromToolInput } from "./spec-from-input.js";
 
 // UI surface v2 (v1 = the vanilla-TS app deleted in e20fe80c); independent of the engine version.

@@ -8,9 +8,10 @@ import type { CoreDeps } from '../core.js';
 import { forgetDossierPlaceholder, isDossierPlaceholder, listDossierPlaceholders, getDossier, recordDossierPlaceholder } from '../db/dossiers.js';
 import { hasDossierBuild } from '../db/dossier-builds.js';
 import { wikiRootFor } from '../db/wiki-roots.js';
+import { BUILD_TIME } from '../build-time.js';
 
 export const PLACEHOLDER_BUILDING_TEXT =
-  '_Curator is building this dossier. It fills in when the build finishes, usually within a few minutes._';
+  `_Curator is building this dossier. It fills in when the build is done: it ${BUILD_TIME.dossier}._`;
 
 /** The placeholder's text once its first build ended without writing the page. */
 export function placeholderFailedText(why: string): string {

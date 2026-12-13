@@ -340,6 +340,7 @@ export function buildRuntimeConfig(
     model: home.model,
     fieldGuessModel: fieldGuess.model,
     fieldGuessModelError: fieldGuess.error,
+    fieldGuessEnabled: s.fieldGuessEnabled,
     fieldGuessCap: s.fieldGuessCap,
     fieldGuessMaxTokens: s.fieldGuessMaxTokens,
     modelProviders,
@@ -437,6 +438,7 @@ export function buildRuntimeConfig(
         .map(normalizeVaultPathPrefix)
         .filter((prefix): prefix is string => prefix !== null),
     )],
+    orgMoveEnabled: s.orgMoveEnabled,
     orgMovePaths: s.orgMovePaths,
     orgMovePin: s.orgMovePin,
     orgTypeExclude: s.orgTypeExclude,

@@ -2,13 +2,13 @@ import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import {
   validateDomainPatch, effectiveSettings, descriptorsFor, defaultsFor, deviationsOnly, normalizeModelRef,
-  modelJobs, MODEL_JOB_DOMAINS,
+  modelJobs, MODEL_JOB_DOMAINS, settingsFeatures, FEATURE_DOMAINS,
   vaultAliasFor, vaultAliasesOf, vaultAliasValues, settingsNotesOf, settingsNotesForKeys, settingsNoteForIssue,
   settingsNoteOfKey, settingsNotePath,
 } from '@vault/settings-registry';
 import type {
   SettingsDomain, SettingIssue, EngineSettings, WikiSettings, ModelCatalogEntry, VaultAlias, VaultSettings,
-  SettingsNote, ModelJobDomain, ModelJobRow,
+  SettingsNote, ModelJobDomain, ModelJobRow, FeatureDomain, FeatureRow, FeatureInput,
 } from '@vault/settings-registry';
 import {
   getStoredSettings, setStoredSettings, getSettingsVersion, isDomainSeeded,
@@ -31,7 +31,11 @@ export interface ApplyResult {
 }
 export interface PromptDefaultsResult { changed: boolean; applied: string[]; issues: SettingIssue[]; }
 /** {@link SettingsService.previewPatch}: what a patch would apply, its issues, and the domain's stored settings after it. */
-export interface PatchPreview { applied: string[]; issues: SettingIssue[]; stored: Record<string, unknown>; }
+export interface PatchPreview {
+  applied: string[]; issues: SettingIssue[]; stored: Record<string, unknown>;
+  /** The vault map's stored settings after the patch, when it writes vault keys through their old names. */
+  vaultStored?: Record<string, unknown>;
+}
 export interface ApplyPatchOptions {
   /** Persist applied-field ownership for a later Markdown projection retry. */
   journalProjection?: boolean;
@@ -305,7 +309,7 @@ export class SettingsService {
       [alias.vaultKey, value === null ? vaultDefaults[alias.vaultKey] : value])));
     const merged = mergeAliasResult({ applied: mine.applied, issues: mine.issues, changed: false },
       aliased.map(([alias]) => alias), { applied: vault.applied, issues: vault.issues, changed: false }, []);
-    return { applied: merged.applied, issues: merged.issues, stored: mine.next };
+    return { applied: merged.applied, issues: merged.issues, stored: mine.next, vaultStored: vault.next };
   }
 
   /**
@@ -326,6 +330,36 @@ export class SettingsService {
       resolve,
       issues: Object.fromEntries(MODEL_JOB_DOMAINS.map(d => [d, this.issues(d)])),
     }, domains);
+  }
+
+  /**
+   * Settings as features (#756): what each feature does with the current curator, engine and
+   * vault settings, and notices for combinations that switch something on that does nothing.
+   * Computed from the keys and the model jobs table, never stored. `stored` stands in for a
+   * domain's stored settings, so a preview can ask what a patch would make of the table.
+   */
+  features(
+    domains: readonly FeatureDomain[] = FEATURE_DOMAINS,
+    stored: Partial<Record<'curator' | 'engine' | 'vault', Record<string, unknown>>> = {},
+  ): FeatureRow[] {
+    return settingsFeatures(this.featureInput(stored), domains);
+  }
+
+  /** The features table's input, with `stored` standing in for those domains' stored settings. */
+  featureInput(stored: Partial<Record<'curator' | 'engine' | 'vault', Record<string, unknown>>> = {}): FeatureInput {
+    const storedOf = (domain: 'curator' | 'engine' | 'vault') => stored[domain] ?? this.stored(domain);
+    const jobsStored: Partial<Record<ModelJobDomain, Record<string, unknown>>> = {};
+    if (stored.curator) jobsStored.curator = stored.curator;
+    if (stored.engine) jobsStored.engine = stored.engine;
+    return {
+      effective: {
+        curator: effectiveSettings<Record<string, unknown>>('curator', storedOf('curator')),
+        engine: effectiveSettings<Record<string, unknown>>('engine', storedOf('engine')),
+        vault: effectiveSettings<Record<string, unknown>>('vault', storedOf('vault')),
+      },
+      stored: { curator: storedOf('curator'), engine: storedOf('engine') },
+      jobs: this.modelJobs(MODEL_JOB_DOMAINS, jobsStored),
+    };
   }
 
   /**

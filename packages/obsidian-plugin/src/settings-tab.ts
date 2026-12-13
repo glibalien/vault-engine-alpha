@@ -129,6 +129,17 @@ export class VaultSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
+      .setName('Task chips in notes')
+      .setDesc('Draw links to tasks in your notes (Live Preview and Reading view) as task chips: a box to tick the task, a priority dot and its due day, and a right-click menu to set its status or priority. Chat and Boards always draw them. A tick edits the task note itself, so it works without Engine.')
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.taskChipsInNotes).onChange(async (v) => {
+          this.plugin.settings.taskChipsInNotes = v;
+          await this.plugin.saveSettings();
+          this.plugin.redrawNoteChips();
+        }),
+      );
+
+    new Setting(containerEl)
       .setName('Test connection')
       .setDesc('Calls vault-stats and reports the node count.')
       .addButton((b) =>

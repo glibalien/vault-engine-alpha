@@ -12,6 +12,8 @@ export interface VaultPluginSettings {
   openrouterApiKey: string;
   openaiApiKey: string;
   searchMode: SearchMode;
+  /** Draw links to tasks in notes as task chips (#564). Off until turned on. */
+  taskChipsInNotes: boolean;
 }
 export const DEFAULT_SETTINGS: VaultPluginSettings = {
   engineUrl: 'http://localhost:3334/mcp',
@@ -23,6 +25,7 @@ export const DEFAULT_SETTINGS: VaultPluginSettings = {
   openrouterApiKey: '',
   openaiApiKey: '',
   searchMode: 'hybrid',
+  taskChipsInNotes: false,
 };
 
 /**

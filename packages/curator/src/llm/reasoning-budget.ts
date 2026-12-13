@@ -30,8 +30,16 @@ export const DEFAULT_REASONING_BUDGET = {
 
 /** Model ids (OpenRouter's, by prefix) whose provider stops reasoning at the budget and then
  *  lets the model answer. Only what has been measured: Qwen 3.7 Plus on production (above).
- *  DeepSeek is left out on purpose: OpenRouter may turn a budget into an effort level for a
- *  model that has no budget of its own, which would change how much it reasons today. */
+ *
+ *  DeepSeek V4.1 Flash is measured and left out (#805, 2026-12-12): it does not stop at
+ *  `reasoning.max_tokens`. On a task that made it reason long, under a 32,000-token limit,
+ *  calls went past every budget tried (500, 4,000, 16,000, 24,000), and with 24,000 one call
+ *  in three still reasoned to the full limit and wrote no answer, as unbudgeted calls did in two
+ *  of four. Budgets of 4,000 and 8,000 finished all four of their calls, at 7,193 to 14,484
+ *  reasoning tokens, which may be luck. Effort levels did not hold it either (`low` ran to the
+ *  limit in two of three). Six upstream hosts served the calls, and budgets were exceeded on
+ *  Wafer, Relace and InferenceNet alike. So a budget there would change the request without
+ *  bounding the reasoning. */
 const BUDGET_STOPS_REASONING = ['qwen/'] as const;
 
 /** The budget a call carries when it sets none, or undefined to send it as before: another

@@ -186,8 +186,14 @@ function InlineNameInput({ value, className, label = 'board name', commitOnBlur 
   );
 }
 
-/** The layout chooser shown for a note with no board, or a board with no view yet. */
-function ViewChooser({ onPick, onDescribe }: { onPick: (spec: BoardCardSpec) => void; onDescribe?: () => void }) {
+/** The layout chooser shown for a note with no board, or a board with no view yet. It offers what
+ *  the + menu offers: the composer-backed views ("One note…") and "Describe a view…" only when
+ *  the host can interpret, since both open the composer. */
+function ViewChooser({ onPick, onCompose, onDescribe }: {
+  onPick: (spec: BoardCardSpec) => void;
+  onCompose?: (tool: ComposerTool) => void;
+  onDescribe?: () => void;
+}) {
   const vocabulary = useVizVocabulary();
   const presets = useMemo(() => queryViewPresets(vocabulary), [vocabulary]);
   return (
@@ -195,6 +201,11 @@ function ViewChooser({ onPick, onDescribe }: { onPick: (spec: BoardCardSpec) => 
       {[...presets, ...OTHER_VIEW_PRESETS].map((p) => (
         <button key={p.key} type="button" className="vb-chooser-btn" onClick={() => onPick(p.spec())}>
           <Icon name={p.icon} />{p.label}
+        </button>
+      ))}
+      {onCompose && COMPOSER_VIEW_PRESETS.map((p) => (
+        <button key={p.tool} type="button" className="vb-chooser-btn" onClick={() => onCompose(p.tool)}>
+          <Icon name={p.icon} />{p.label}…
         </button>
       ))}
       {onDescribe && (
@@ -1196,13 +1207,21 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
           view ? renderView() : (
             <div className="vb-empty">
               <div className="vb-empty-msg">&ldquo;{board.name}&rdquo; has no views yet — pick one:</div>
-              <ViewChooser onPick={(spec) => void addView(spec)} onDescribe={interpret ? () => openDescribe() : undefined} />
+              <ViewChooser
+                onPick={(spec) => void addView(spec)}
+                onCompose={interpret ? (tool) => openDescribe(tool) : undefined}
+                onDescribe={interpret ? () => openDescribe() : undefined}
+              />
             </div>
           )
         ) : (
           <div className="vb-empty">
             <div className="vb-empty-msg">{docScope && docNodeId ? 'No board linked to this note yet — start one with a view:' : 'No board selected'}</div>
-            <ViewChooser onPick={(spec) => void addView(spec)} onDescribe={interpret ? () => openDescribe() : undefined} />
+            <ViewChooser
+              onPick={(spec) => void addView(spec)}
+              onCompose={interpret ? (tool) => openDescribe(tool) : undefined}
+              onDescribe={interpret ? () => openDescribe() : undefined}
+            />
             <div className="vb-empty-actions">
               {chooseBoard && docNodeId && (
                 <button type="button" className="vb-empty-link" onClick={() => void linkExistingBoard()}>Link existing board…</button>

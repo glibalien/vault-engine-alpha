@@ -7,6 +7,7 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./markdown": { "types": "./dist/markdown.d.ts", "import": "./dist/markdown.js" },
     "./styles.css": "./styles.css"
   },
   "scripts": {
@@ -19,7 +20,9 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.0.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.0",

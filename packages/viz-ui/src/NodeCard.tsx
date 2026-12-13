@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { VaultMarkdown, wikilinkParts } from '@vault/chat-ui/markdown';
 import { useVizClient } from './viz-client-context.js';
 import type { NodeCardSpec } from './board-card-spec.js';
 import type { PreviewRef } from './preview-ref.js';
+import { Icon } from './icon.js';
+import { snippetMarkdown } from './note-snippet.js';
+import { TaskChipLinks } from './TaskChip.js';
 
-export const BODY_SNIPPET_LINES = 6;
+export { BODY_SNIPPET_BLOCKS, BODY_SNIPPET_ITEMS } from './note-snippet.js';
 
 interface NodePayload {
   id: string; title: string; types?: string[];
@@ -19,16 +23,27 @@ function fieldText(value: unknown): string | null {
   return null;
 }
 
-/** Light markdown strip for the snippet: heading markers, emphasis, wikilink brackets. */
-function stripMd(line: string): string {
-  return line
-    .replace(/^#{1,6}\s+/, '')
-    .replace(/\*\*([^*]*)\*\*/g, '$1').replace(/\*([^*]*)\*/g, '$1')
-    .replace(/\[\[([^\]|]*)(\|[^\]]*)?\]\]/g, '$1')
-    .replace(/`([^`]*)`/g, '$1');
+const FIELD_LINK = /\[\[([^\]\n]+)\]\]/g;
+
+/** A field's text with its [[wikilinks]] as preview links, as the body's are (#637: they showed raw). */
+function FieldValue({ text, onOpenPreview }: { text: string; onOpenPreview?: (ref: PreviewRef) => void }): React.ReactElement {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(FIELD_LINK)) {
+    const at = m.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    const { target, text: shown } = wikilinkParts(m[1] ?? '');
+    parts.push(target && onOpenPreview
+      ? <button key={at} type="button" className="viz-ref" onClick={() => onOpenPreview({ title: target })}>{shown}</button>
+      : shown);
+    last = at + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return <>{parts}</>;
 }
 
-/** Compact pinned-note card: header/chips/fields/snippet, expandable body. Read-only; mount fetch. */
+/** The One note view (a pinned note on a board): its types, fields and body as rendered Markdown, the
+ *  body collapsed to its first blocks until expanded (#637). Read-only; it fetches on mount. */
 export function NodeCard({ spec, onOpenPreview, onSpecChange, actions }: {
   /** Host buttons placed in the card head before refresh (e.g. the board composer's sparkles). */
   actions?: React.ReactNode;
@@ -57,18 +72,18 @@ export function NodeCard({ spec, onOpenPreview, onSpecChange, actions }: {
   useEffect(() => {
     setExpanded(spec.expanded === true);
   }, [spec.expanded]);
-  const bodyLines = (node?.body ?? '').split('\n').map(stripMd).filter((l) => l.trim() !== '');
-  const snippet = bodyLines.slice(0, BODY_SNIPPET_LINES);
-  const hasMore = bodyLines.length > BODY_SNIPPET_LINES;
+  const body = node?.body ?? '';
+  const snippet = snippetMarkdown(body);
+  const shown = expanded ? body : snippet.text;
 
   const fields = Object.entries(node?.fields ?? {})
     .map(([name, f]) => [name, fieldText(f.value)] as const)
     .filter((e): e is readonly [string, string] => e[1] !== null);
+  const toggle = (): void => { setExpanded(!expanded); onSpecChange?.({ ...spec, expanded: !expanded }); };
 
   return (
     <div className="vz-nodecard">
       <div className="vz-card-head">
-        <span className="vz-nodecard-pin" aria-hidden="true">📌</span>
         {onOpenPreview ? (
           <button type="button" className="vz-card-title vz-nodecard-title" onClick={() => onOpenPreview({ nodeId: spec.node_id })}>
             {node?.title ?? spec.title}
@@ -77,25 +92,33 @@ export function NodeCard({ spec, onOpenPreview, onSpecChange, actions }: {
           <span className="vz-card-title vz-nodecard-title">{node?.title ?? spec.title}</span>
         )}
         {actions}
-        <button type="button" aria-label="refresh" className="vz-card-refresh" onClick={() => void load()}>↻</button>
+        <button type="button" aria-label="Refresh" title="Refresh" className="vz-card-refresh viz-iconbtn" onClick={() => void load()}>
+          <Icon name="b-refresh" />
+        </button>
       </div>
       {error && <div className="vz-card-error" role="alert">{error}</div>}
       {!error && node && (
         <>
           {(node.types ?? []).length > 0 && (
-            <div className="vz-nodecard-chips">{(node.types ?? []).map((t) => <span key={t} className="vz-nodecard-chip">{t}</span>)}</div>
+            <div className="vz-nodecard-chips">{(node.types ?? []).map((t) => <span key={t} className="cell-enum vz-nodecard-chip">{t}</span>)}</div>
           )}
           {fields.length > 0 && (
-            <div className="vz-nodecard-fields">
-              {fields.map(([name, text]) => <div key={name} className="vz-nodecard-field"><span>{name}</span> {text}</div>)}
-            </div>
+            <dl className="vz-nodecard-fields">
+              {fields.map(([name, text]) => (
+                <div key={name} className="vz-nodecard-field">
+                  <dt>{name}</dt>
+                  <dd><FieldValue text={text} {...(onOpenPreview ? { onOpenPreview } : {})} /></dd>
+                </div>
+              ))}
+            </dl>
           )}
-          {bodyLines.length > 0 && (
+          {body.trim() !== '' && (
             <div className={`vz-nodecard-body${expanded ? ' expanded' : ''}`}>
-              {(expanded ? bodyLines : snippet).map((l, i) => <p key={i}>{l}</p>)}
-              {(hasMore || expanded) && (
-                <button type="button" className="vz-nodecard-expand" onClick={() => { setExpanded(!expanded); onSpecChange?.({ ...spec, expanded: !expanded }); }}>
-                  {expanded ? '▴ collapse' : '▾ expand'}
+              <TaskChipLinks><VaultMarkdown className="vz-md" text={shown} {...(onOpenPreview ? { onOpenPreview } : {})} /></TaskChipLinks>
+              {(snippet.cut || expanded) && (
+                <button type="button" className="vz-nodecard-expand viz-iconbtn" aria-expanded={expanded}
+                  aria-label={expanded ? 'Collapse' : 'Expand'} title={expanded ? 'Show less' : 'Show the whole note'} onClick={toggle}>
+                  <Icon name="b-chevron-down" />
                 </button>
               )}
             </div>

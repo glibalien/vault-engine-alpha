@@ -1,3 +1,4 @@
+import { changedSinceReadPhrase } from './changed-since-read.js';
 import { parseTopicSelection } from './topic-selection-state.js';
 import { readRequestExecution, writeRequestExecution, clearRequestExecution, RequestExecutionExpiredError } from './db/request-execution.js';
 import type { RequestExecutionStore } from './requested-page-recovery.js';
@@ -87,6 +88,7 @@ import type { StageCheckpointStore } from './stage-checkpoints.js';
 import { writeJournalEntry, type JournalScope } from './journal/writer.js';
 import { clearWikiField, type WikiFieldClear } from './wiki-field.js';
 import { jobModel } from './job-model.js';
+import { BUILD_TIME } from './build-time.js';
 
 export interface CoreDeps {
   /** Strict read-only settings reload for confirmed selective refreshes. */
@@ -229,7 +231,7 @@ async function writeJournalSafe(deps: CoreDeps, scope: JournalScope, label: stri
 }
 
 /** One human line for a project/topic curation's summary event. */
-function wikiSummaryLine(title: string, r: CurateResult): string {
+export function wikiSummaryLine(title: string, r: CurateResult): string {
   if (r.outcome === 'error') return `${title} — ERROR: ${r.detail ?? 'unknown'}`;
   if (r.outcome === 'would_curate' || r.outcome === 'refreshed_live') return `${title} — ${r.detail ?? r.outcome}`;
   if (r.outcome !== 'written') return `${title} — skipped (${r.detail ?? 'evidence unchanged'})`;
@@ -239,7 +241,8 @@ function wikiSummaryLine(title: string, r: CurateResult): string {
   const merged = topology.filter(item => item.action === 'merged-target').length;
   const retired = topology.filter(item => item.action === 'retired' || item.action === 'dormant').length;
   const counts = [created > 0 ? `${created} created` : '', refreshed > 0 ? `${refreshed} refreshed` : '', merged > 0 ? `${merged} merged` : '', retired > 0 ? `${retired} retired` : ''].filter(Boolean);
-  return `${title} — written${counts.length > 0 ? ` (${counts.join(', ')})` : ''}`;
+  const changed = changedSinceReadPhrase(r.changedSinceRead);
+  return `${title} — written${counts.length > 0 ? ` (${counts.join(', ')})` : ''}${changed ? `; ${changed}` : ''}`;
 }
 
 function recordTopologyActions(deps: CoreDeps, result: CurateResult): void {
@@ -1685,7 +1688,7 @@ function queueTopicBuild(deps: CoreDeps, builds: BackgroundBuilds, topic: string
 }
 
 /** Plain-language status for a topic build a call queued instead of running. */
-const TOPIC_QUEUED_NOTE = 'It usually finishes within a few minutes, longer with web research, but it does not run if today\'s '
+const TOPIC_QUEUED_NOTE = `It ${BUILD_TIME.wiki} (web research adds to it), and it does not run if today's `
   + 'spend cap is reached. Do not call again to check: curator-status with project shows the outcome.';
 
 /**
@@ -1899,7 +1902,7 @@ export type CreateProjectWikiResponse =
 
 /** Plain-language status for a build a tool call queued instead of running. It promises no sweep
  *  retry: scheduled sweeps build wikis only while wikiReconciliationMode is live (#544). */
-const QUEUED_OUTCOME_NOTE = 'It should finish within a few minutes, but not if today\'s spend cap is reached. '
+const QUEUED_OUTCOME_NOTE = `It ${BUILD_TIME.wiki}, and it does not run if today's spend cap is reached. `
   + 'curator-status shows the outcome.';
 
 /** A queued build that throws gets a run row, so curator-status shows the failure the caller

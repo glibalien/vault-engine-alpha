@@ -409,6 +409,7 @@ describe('runFieldGuessSweep admission, paging, and cap', () => {
   });
   it.each([
     ['disabled', { config: { fieldGuessCap: 0 } }, 'disabled'],
+    ['switched off', { config: { fieldGuessEnabled: false } }, 'disabled'],
     ['unresolved model', { config: { fieldGuessModel: null, fieldGuessModelError: 'SECRET-MODEL-ID' } }, 'model_unresolved'],
     ['database unavailable', { db: false }, 'database_unavailable'],
   ] as const)('persists exactly one bounded summary for a zero-success %s outcome', async (

@@ -7,6 +7,7 @@ export * from './providers.js';
 export * from './vault.js';
 export * from './notes.js';
 export * from './model-jobs.js';
+export * from './features.js';
 export { ENGINE_DESCRIPTORS } from './domains/engine.js';
 export type { EngineSettings } from './domains/engine.js';
 export { WIKI_DESCRIPTORS } from './domains/wiki.js';

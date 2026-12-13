@@ -22,6 +22,7 @@ import type { CoreDeps } from '../src/core.js';
 import type { PrepareRequest, SourceObservation, StageRequest } from '../src/provenance-types.js';
 import type { ExistingWiki, Memory, ProjectEvidence } from '../src/types.js';
 import { buildDossierRequest, builtInDossierShape, dossierSchema, dossierSystemPrompt, parseDossierLines } from '../src/prompts/dossier.js';
+import { addedPhrase, addMissingVaultFacts, leftOutPhrase, parseDossierDisagreements, vaultFactsLeftOut, writtenVaultFacts } from '../src/dossier/disagreements.js';
 import { BUILT_IN_DOSSIER_SECTIONS, builtInDossierSections, dossierSectionsFor, parseDossierSections } from '../src/dossier/sections.js';
 import { DOSSIER_LIMITS, DossierError, bodyReadOrder, lastContactOf, readDossierBodies, readDossierMemories, renderDossierEvidence, resolveDossierSubject, sourcesPhrase, type DossierRef, type DossierSubject } from '../src/dossier/evidence.js';
 import { pastFactStart } from '../src/dossier/past.js';
@@ -1803,6 +1804,7 @@ describe('dossier web prompt and schema (#745)', () => {
   it('leaves a build with no web pages as it was: no web_ids, no web rule', () => {
     const plain = request(false);
     expect(JSON.stringify(plain.schema)).not.toContain('web_ids');
+    expect(JSON.stringify(plain.schema)).not.toContain('web_disagreements');
     expect(plain.system).not.toContain('WEB RESULTS');
     expect(plain).toEqual(buildDossierRequest({ shape, owner: 'Avery Stone', evidence: 'E', model: 'm', maxTokens: 10,
       generatedAt: new Date('2026-11-21T12:00:00Z'), timeZone: 'UTC' }));
@@ -1815,8 +1817,13 @@ describe('dossier web prompt and schema (#745)', () => {
     expect(web.system).toContain(`14. The WEB RESULTS`);
     expect(web.system).toContain('clearly about Dana Whitfield at Northwind');
     expect(web.system).toContain(`only in ${WEB_SECTION}`);
-    // Where a page contradicts the vault, the vault's fact is still written (#790).
+    // Where a page contradicts the vault, the vault's fact is still written (#790), and the model names
+    // the memory so code can check the fact is on a line.
     expect(web.system).toContain("The vault is right where the two disagree: write the vault's fact in its own section as you would without the page, leave out the page's version");
+    expect(web.system).toContain('List each memory a page disagrees with in web_disagreements, with the pages that disagree; code checks that its fact is on a line.');
+    const schema = web.schema as { properties: Record<string, unknown>; required?: string[] };
+    expect(schema.properties.web_disagreements).toMatchObject({ type: 'array', items: { type: 'object', required: ['memory_id', 'web_ids'] } });
+    expect(schema.required ?? []).not.toContain('web_disagreements');
     // Pages that disagree, and pages with no day (#771).
     expect(web.system).toContain('Where pages disagree with each other (two headcounts, two prices), write that fact once');
     expect(web.system).toContain('else the day the pages were read');
@@ -1826,6 +1833,96 @@ describe('dossier web prompt and schema (#745)', () => {
   it('reads web refs leniently, also when given among the notes', () => {
     expect(parseDossierLines({ lines: [{ section: WEB_SECTION, text: 'x', web_ids: ['[w2]', 'W3'], note_ids: ['n1', 'w4'] }] }))
       .toEqual([{ section: WEB_SECTION, text: 'x', memory_ids: [], note_ids: ['n1'], web_ids: ['w2', 'w3', 'w4'] }]);
+  });
+});
+
+describe('vault facts a web page disagrees with stay on the page (#790)', () => {
+  const page = (ref: string): DossierWebResult => ({ ref, title: 'Northwind Traders — profile', url: `https://example.com/${ref}`,
+    published: null, text: 'Northwind Traders, headquartered in Hamburg.', truncated: false, originalChars: null });
+  const memories = new Map<number, Memory>([
+    [1, memory(1, 'Northwind Traders is headquartered in Rotterdam.')],
+    [2, memory(2, 'Northwind Traders renews on 2027-01-31.')],
+    [3, memory(3, 'Northwind Traders was based in Antwerp.', { expired_at: '2026-06-01T00:00:00.000Z', expire_reason: 'contradicted' })],
+  ]);
+  const lineInput = { kind: 'company' as const, sections: [...PERSON_SECTIONS, WEB_SECTION], memories, refs: refs(),
+    sourceTitles: new Map([['kickoff', 'Kickoff call']]), day, today: '2026-11-21', web: new Map([['w1', page('w1')], ['w2', page('w2')]]), webSection: WEB_SECTION };
+  const hq = { section: 'Who', text: 'Headquartered in Rotterdam.', memory_ids: [1], note_ids: [] };
+  const renewal = { section: 'Who', text: 'Renews on 2027-01-31.', memory_ids: [2], note_ids: [] };
+
+  it('reads the model\'s list leniently, one entry per memory', () => {
+    expect(parseDossierDisagreements({ lines: [], web_disagreements: [
+      { memory_id: 1, web_ids: ['[w1]'] }, { memory_id: '[m1]', web_ids: 'W2' }, { memory_id: 'm7', web_ids: [] },
+      { memory_id: 'not a ref', web_ids: ['w1'] }, null, 'x', { web_ids: ['w1'] },
+    ] })).toEqual([{ memory_id: 1, web_ids: ['w1', 'w2'] }, { memory_id: 7, web_ids: [] }]);
+    expect(parseDossierDisagreements({ lines: [] })).toEqual([]);
+    expect(parseDossierDisagreements({ lines: [], web_disagreements: 'm1' })).toEqual([]);
+    expect(parseDossierDisagreements(null)).toEqual([]);
+  });
+
+  it('names a listed memory no kept line cites, and nothing when a line keeps its fact', () => {
+    const disagreements = [{ memory_id: 1, web_ids: ['w1', 'w9'] }];
+    const left = vaultFactsLeftOut({ disagreements, lines: [renewal], shown: [renewal], lineInput });
+    expect(left.map(entry => ({ id: entry.memory.id, web: entry.web_ids }))).toEqual([{ id: 1, web: ['w1'] }]);
+    expect(vaultFactsLeftOut({ disagreements, lines: [hq, renewal], shown: [hq, renewal], lineInput })).toEqual([]);
+    expect(vaultFactsLeftOut({ disagreements: [], lines: [], shown: [], lineInput })).toEqual([]);
+  });
+
+  it('counts a line only when the page keeps it: one dropped for its section does not hold the fact', () => {
+    const misplaced = { ...hq, section: 'Nowhere' };
+    expect(vaultFactsLeftOut({ disagreements: [{ memory_id: 1, web_ids: ['w1'] }], lines: [misplaced], shown: [misplaced], lineInput })
+      .map(entry => entry.memory.id)).toEqual([1]);
+  });
+
+  it('leaves alone a memory the build did not show, a past fact, and one whose line the rule check left out', () => {
+    const disagreements = [{ memory_id: 99, web_ids: ['w1'] }, { memory_id: 3, web_ids: ['w1'] }, { memory_id: 1, web_ids: ['w1'] }];
+    // The rule check kept only the renewal line: the headquarters line broke a rule on what may be said.
+    expect(vaultFactsLeftOut({ disagreements, lines: [hq, renewal], shown: [renewal], lineInput })).toEqual([]);
+  });
+
+  it('words what the Log says, quoting at most three facts', () => {
+    expect(leftOutPhrase([])).toBe('');
+    const one = vaultFactsLeftOut({ disagreements: [{ memory_id: 1, web_ids: ['w1'] }], lines: [], shown: [], lineInput });
+    expect(leftOutPhrase(one)).toBe('; a web page disagrees with 1 vault fact that no line includes: memory 1 ("Northwind Traders is headquartered in Rotterdam.")');
+    const long = memory(8, `Northwind Traders ${'ships freight across Europe and beyond, '.repeat(4)}`);
+    const many = [1, 2, 8, 1].map(id => ({ memory: id === 8 ? long : memories.get(id)!, web_ids: [] }));
+    const phrase = leftOutPhrase(many);
+    expect(phrase).toMatch(/^; a web page disagrees with 4 vault facts that no line includes: memory 1 \(.*\), memory 2 \(.*\), memory 8 \("Northwind Traders ships freight[^"]{40,}…"\), and 1 more$/);
+  });
+
+  it('writes a listed fact no kept line cites as a line of code\'s, in the first section, citing only its memory', () => {
+    const disagreements = [{ memory_id: 1, web_ids: ['w1'] }, { memory_id: 2, web_ids: ['w2'] }, { memory_id: 3, web_ids: ['w1'] }, { memory_id: 99, web_ids: [] }];
+    const { lines, added } = addMissingVaultFacts({ disagreements, lines: [renewal], lineInput });
+    // The renewal is kept already; the past fact and the unknown memory are left alone.
+    expect(added.map(fact => fact.memory.id)).toEqual([1]);
+    expect(lines).toEqual([renewal, { section: PERSON_SECTIONS[0], text: 'Northwind Traders is headquartered in Rotterdam.', memory_ids: [1], note_ids: [] }]);
+    // The page writes it as it writes the model's lines: day, source and marker.
+    const page = renderDossierPage({ ...lineInput, lines, rules: [], lastContact: null, header: '_h_' });
+    expect(page.content).toContain(`## ${PERSON_SECTIONS[0]}\n\n`);
+    expect(page.content).toContain('- Northwind Traders is headquartered in Rotterdam. · noted 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->');
+    expect(writtenVaultFacts(added, lines, lineInput).map(fact => fact.memory.id)).toEqual([1]);
+    expect(vaultFactsLeftOut({ disagreements, lines, shown: lines, lineInput })).toEqual([]);
+  });
+
+  it('adds nothing when a kept line holds the fact, and counts a line the rule check left out as not written', () => {
+    const disagreements = [{ memory_id: 1, web_ids: ['w1'] }];
+    expect(addMissingVaultFacts({ disagreements, lines: [hq], lineInput })).toEqual({ lines: [hq], added: [] });
+    const { lines, added } = addMissingVaultFacts({ disagreements, lines: [renewal], lineInput });
+    const shown = [renewal]; // the rule check left out code's line
+    expect(writtenVaultFacts(added, shown, lineInput)).toEqual([]);
+    expect(vaultFactsLeftOut({ disagreements, lines, shown, lineInput })).toEqual([]);
+  });
+
+  it('adds nothing when the page has no section but the web one, and the fact is named as left out', () => {
+    const webOnly = { ...lineInput, sections: [WEB_SECTION] };
+    const disagreements = [{ memory_id: 1, web_ids: ['w1'] }];
+    expect(addMissingVaultFacts({ disagreements, lines: [], lineInput: webOnly })).toEqual({ lines: [], added: [] });
+    expect(vaultFactsLeftOut({ disagreements, lines: [], shown: [], lineInput: webOnly }).map(fact => fact.memory.id)).toEqual([1]);
+  });
+
+  it('words what code wrote', () => {
+    expect(addedPhrase([])).toBe('');
+    expect(addedPhrase([{ memory: memories.get(1)!, web_ids: ['w1'] }]))
+      .toBe('; code wrote 1 vault fact a web page disagrees with, which no line included: memory 1 ("Northwind Traders is headquartered in Rotterdam.")');
   });
 });
 
@@ -1897,6 +1994,47 @@ describe('build-dossier with web search (#745)', () => {
     const items = live.bundle.items.filter(item => item.selection === 'dossier-web:v1');
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ role: 'source_material', origin: 'opaque', observation: null });
+  });
+
+  it('writes a vault fact a page disagrees with that no line of the model\'s kept, and says so in the Log (#790)', async () => {
+    const webLine = webOutput.lines[1]!;
+    const dropped = setup({ webResults: results, pages, output: { lines: [webLine], web_disagreements: [{ memory_id: 1, web_ids: ['w1'] }] } });
+    const result = await dropped.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(result).toMatchObject({ status: 'written', lines: 2, web_lines: 1, vault_facts_added: 1, vault_facts_left_out: 0 });
+    expect(dropped.stages[0]!.contribution[0]!.content).toContain(`## Who\n\n- Dana Whitfield leads the Northwind account. · noted 2026-03-04 · [[Kickoff call]] <!-- memory:1 -->`);
+    const said = '; code wrote 1 vault fact a web page disagrees with, which no line included: memory 1 ("Dana Whitfield leads the Northwind account.")';
+    expect(dropped.stages[0]!.contribution[1]!.content).toContain(said);
+    expect(result.detail).toContain(said);
+    // The capture keeps the model's own lines; the rule check read code's line with them.
+    expect(JSON.parse(dropped.stages[0]!.validated_sections.lines!)).toEqual([{ ...webLine, memory_ids: [], note_ids: [] }]);
+    const check = dropped.requests[1] as { messages: Array<{ role: string; content: string }> };
+    expect(check.messages.find(m => m.role === 'user')!.content).toContain('Dana Whitfield leads the Northwind account.');
+    // The schema the model was sent offers the list.
+    expect((dropped.requests[0] as { messages: Array<{ content: string }> }).messages[0]!.content).toContain('"web_disagreements"');
+    const kept = setup({ webResults: results, pages, output: { ...webOutput, web_disagreements: [{ memory_id: 1, web_ids: ['w1'] }] } });
+    const ok = await kept.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(ok).toMatchObject({ status: 'written', lines: 2, vault_facts_added: 0, vault_facts_left_out: 0 });
+    expect(kept.stages[0]!.contribution[1]!.content).not.toContain('disagrees with');
+  });
+
+  it('leaves code\'s line out when it breaks a rule on what may be said, and does not claim it was written (#790)', async () => {
+    // The check numbers the written lines: the model's web line, then code's line (2), then the last contact.
+    const f = setup({ webResults: results, pages, ruleCheck: { broken: [{ line: 2, rule: 1 }] },
+      output: { lines: [webOutput.lines[1]!], web_disagreements: [{ memory_id: 1, web_ids: ['w1'] }] } });
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(result).toMatchObject({ status: 'written', lines: 1, rule_dropped: 1, vault_facts_added: 0, vault_facts_left_out: 0 });
+    expect(f.stages[0]!.contribution[0]!.content).not.toContain('leads the Northwind account');
+    expect(f.stages[0]!.contribution[1]!.content).toContain('1 left out for breaking a rule on what to say');
+    expect(f.stages[0]!.contribution[1]!.content).not.toContain('disagrees with');
+  });
+
+  it('writes nothing when no line of the model\'s own is kept, whatever code would add (#790)', async () => {
+    const f = setup({ webResults: results, pages, output: { lines: [{ section: 'Who', text: 'Uncited.', memory_ids: [404] }],
+      web_disagreements: [{ memory_id: 1, web_ids: ['w1'] }] } });
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true });
+    expect(result).toMatchObject({ status: 'error' });
+    expect(result.detail).toMatch(/^None of the model's 1 lines could be kept \(1 cited no memory or note it was shown\), so nothing was written\./);
+    expect(f.reconciles.some(r => !r.dry_run)).toBe(false);
   });
 
   it('writes a name only a web page gives as plain text, and keeps links to the subject\'s people and companies', async () => {
@@ -1998,7 +2136,8 @@ describe('a dossier page before its first build (#762)', () => {
     // Named on a dry run first (before any model call), then written, then stamped building.
     expect(placeholderAt).toBe(0);
     expect(f.placeholders.map(p => [p.root, p.dryRun])).toEqual([['dana', true], ['dana', false]]);
-    expect(f.placeholders[1]!.text).toMatch(/Curator is building this dossier/);
+    // The honest time (#764), as the plugin's build dialogs give it.
+    expect(f.placeholders[1]!.text).toBe('_Curator is building this dossier. It fills in when the build is done: it usually finishes within a minute or two, but can take 5–10 minutes or more._');
     expect(f.statusWrites[0]).toEqual(['dana', 'building']);
     // The build wrote the page; its record replaces the placeholder's.
     expect(f.db.prepare('SELECT COUNT(*) AS n FROM dossier_placeholders').get()).toEqual({ n: 0 });

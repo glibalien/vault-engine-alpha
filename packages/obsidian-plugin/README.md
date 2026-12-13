@@ -20,6 +20,7 @@ keys, and one search preference in Obsidian's `data.json`.
 | Search | Open a fast Engine-backed search modal with lexical, semantic, or hybrid ranking |
 | Models | Discover provider catalogs, add model notes, enable or disable catalog entries, and choose a model in chat |
 | Note integration | Preview node links, bind a chat or board to the active note, and carry explicit note/board/node context into a turn |
+| Task chips | Draw links to tasks as chips with a box, priority and due day: in chat replies and board views always, in notes (Live Preview and Reading view) when the setting is on |
 | Provenance | Inspect retained inputs and current-source comparisons for generated project-home and subpage contributions without copying captures into plugin state |
 
 ## Before you start
@@ -82,6 +83,7 @@ Open **Settings → Vault Engine** and set:
 | OpenRouter API key | Enables OpenRouter-backed catalog models |
 | OpenAI API key | Enables OpenAI-backed catalog models. Calls use the Responses API with `store: false`, so OpenAI does not store them as response state; its standard abuse-monitoring retention still applies unless your OpenAI organization has other data controls |
 | Default search mode | `hybrid`, `semantic`, or `fts` ranking for the search modal |
+| Task chips in notes | Off by default. When on, links to tasks in your notes are drawn as task chips too (see below) |
 
 Mint the Engine token from the monorepo checkout that points at your Engine database:
 
@@ -161,7 +163,11 @@ the streaming relay adapter.
   itself cannot expose a streaming response to the renderer.
 - Engine stores conversations, messages, document links, opaque client state, boards,
   and cards.
-- The plugin never writes Engine SQLite or vault Markdown directly.
+- The plugin never writes Engine SQLite directly, and writes vault Markdown in one place only: a
+  task chip's tick or menu choice sets the task note's frontmatter field inside Obsidian
+  (`processFrontMatter`, as task plugins do), so it works offline (#564, the owner's call). Engine
+  indexes it as any note edit; it is not in Engine's undo history. Every other change goes
+  through Engine's tools.
 - Read-only composer context is explicit: active-document identity, a selected board,
   and pinned nodes. The model fetches full document content through tools when needed.
 - Curator tools are merged only when a Curator token is configured; Engine tools win
@@ -418,6 +424,23 @@ bounded Engine reads but does not call a model, regenerate content, install capt
 definitions, mutate notes, or trigger automatic refresh. It stores no target,
 cursor, candidate, or retained text in plugin/workspace state.
 
+## Task chips
+
+A link to a task (a note whose types hold the vault map's task kind) is drawn as a chip: a
+box that ticks it, its title, which opens it as the link did, a priority dot and its due day,
+red once past. Right-click a chip to set its status or priority, or open the note. Chat replies
+and board views always draw chips; notes draw them in Live Preview and Reading view when
+**Task chips in notes** is on. A link the cursor is in shows its source, so it can be edited, and
+a link in code, frontmatter or a comment stays as written.
+
+The chips read what Obsidian has: the note a link opens and its frontmatter, with its types
+under Engine's type key. Ticking writes the vault map's tick or untick value, and the menu
+offers the map's statuses (then any other in use) and the priorities tasks hold. Every change
+edits the task note's frontmatter inside Obsidian (`processFrontMatter`), so it works without
+Engine, and Engine indexes it as any note edit. A field that changed elsewhere to a value the
+chip didn't show is left alone, with a notice. Every chip for a task, wherever it is, moves at
+once.
+
 ## Wiki reading presentation
 
 Reading view and rendered wiki previews (including embeds) show headings for known
@@ -445,6 +468,7 @@ callback/source-range behavior and theme compatibility still need a host check.
 | `src/provenance/` | Current-note resolution and Obsidian sidebar integration for retained provenance |
 | `src/wiki/` | Render-only presentation of existing wiki section markers and retained actions, and the Create project wiki, Create topic wiki from this note and Build dossier commands |
 | `src/search/` | Search modes, Engine adapter, and Obsidian modal |
+| `src/chips/` | Task chips: the source (Obsidian's frontmatter, edits with `processFrontMatter`), the right-click menu, and drawing them in notes (Reading view post-processor, Live Preview editor extension) |
 | `src/models/` | Model discovery, catalog management, and modals |
 | `src/llm/` | Catalog-to-provider resolution and Engine streaming-relay fetch |
 | `src/view/` | General Vault Engine query-card view |

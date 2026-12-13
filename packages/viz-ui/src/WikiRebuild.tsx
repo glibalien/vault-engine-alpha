@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { WikiRebuildRun } from '@vault/query-core';
 import { useWikiRebuild, type WikiRebuildProps } from './use-wiki-rebuild.js';
-import { aheadInLane, laneBusyWith, plainWikiDetail, shortDay, usd, waitingInLane } from './wiki-build-text.js';
+import { aheadInLane, BUILD_TIME, laneBusyWith, plainWikiDetail, shortDay, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
 import { Icon } from './icon.js';
 
 function outcome(run: WikiRebuildRun | null, project: string): string {
@@ -72,11 +72,11 @@ export function WikiRebuild(props: WikiRebuildProps) {
     {phase === 'starting' && <p role="status">Starting…</p>}
     {phase === 'running' && <p role="status">{ahead
       ? `Queued: it starts when ${ahead === 'the work ahead of it' ? ahead : `“${ahead}”`} finishes.`
-      : 'Rebuilding. This usually takes a few minutes.'}</p>}
+      : `Rebuilding. ${BUILD_TIME.wiki}`}</p>}
     {phase === 'finished' && <div role="status">
       <p>{outcome(run, props.project)}</p>
     </div>}
-    {started && phase !== 'finished' && <p className="vp-hint">It runs in Curator, so you can close this.</p>}
+    {phase === 'running' && <p className="vp-hint">{whileItRuns('wiki')}</p>}
     <div className="vp-dialog-buttons">
       {(phase === 'unconfirmed' || (phase === 'running' && error)) && <button onClick={() => void state.retryStatus()}>Check status now</button>}
       {rebuilt && <button className="mod-cta" onClick={props.onShowLatest}>Show the new build</button>}

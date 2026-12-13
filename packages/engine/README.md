@@ -42,7 +42,7 @@ npm run build
 
 The ordered root build prepares Engine's shared dependencies before compiling
 production TypeScript, verifying the embedded worker, typechecking tests, and building
-the query MCP-App UI.
+the MCP App UIs (`@vault/mcp-app`: the query-nodes table and the edit-note editor).
 
 ### 2. Configure a vault
 
@@ -417,6 +417,17 @@ The static schema and defaults live in
 [`@vault/settings-registry`](../settings-registry/README.md). The `get-settings` and
 `update-settings` MCP tools expose the same configuration to agents.
 
+**Editing a note in a conversation (#802).** `edit-note` opens one note (by `node_id`,
+`file_path` or `title`) for the user to edit in place. Hosts that render MCP Apps (claude.ai,
+Claude Desktop) show an editor for its fields and body (`ui://vault-engine/edit-note`, built by
+`@vault/mcp-app` from viz-ui's `NoteEditor`). Fields use a board cell's editors and rules (a dry
+run, then the commit with the version read). The body is Markdown, with a preview, and is saved
+with the version and content hash read, so a change made elsewhere is refused and shown, never
+overwritten; the text typed is kept to copy. The last saved change can be undone. Every host also
+gets the note as data (id, title, path, types, version, content hash, fields, body), so a host
+with no editor changes it with `update-node`. Both the service and the signed-in surfaces offer
+it.
+
 **Which model each job uses (#568).** `get-settings` returns `model_jobs`: for each job
 that calls a model (the Curator's wiki stages, sweeps and runs, the Engine's memory
 merging, image and scanned-PDF reading, audio and search embeddings, chat replies, titles
@@ -431,6 +442,41 @@ patch would move. `Settings/Curator/Models.md`, `Settings/Engine/Models.md` and
 its settings, or an Engine start); `get-settings` is the table as it is now. Environment
 variables marked as migrated in `.env.example` are first-boot seed inputs only;
 change the generated note after seeding.
+
+**Settings as features (#756).** `get-settings` also returns `features` (with no domain,
+or for curator or engine): the keys read together as the features a person would name
+(Memories from notes, Adding links, Wiki upkeep, Reading attachments, ...), each with its
+state, a sentence saying what it does with the current values, the keys it owns, the keys
+owned elsewhere that change it, its models, and notices for combinations that switch
+something on that does nothing (a memory sweep with no types or paths, early topic refresh
+while wiki upkeep is off), a reasoning level a model ignores, or a wiki stage setting that
+fails every build. Features are computed from the keys and never stored; a notice is not a
+settings issue.
+
+**Setting a feature (#756).** `update-settings` takes `feature: {id, state}` in place of
+`patch`, for a feature that has states (get-settings' `features` lists each one's id, domain
+and states; `domain` must be the feature's). It writes the keys that state needs whose values
+differ from today's, and nothing when the feature is already in that state; Inactive and "On,
+reading nothing" are states the settings put a feature in, not ones you can set. Every patch to
+the curator, engine or vault domain, a feature's included, returns `features_moved`: the
+features whose state or sentence it changes, with the state before and after and what each does
+after. That is how a caller sees side effects, such as typing notes off also stopping filing
+notes (they share the organization sweep's switch). With `dry_run: true` nothing is written.
+Filing notes and filling fields have their own switches, `orgMoveEnabled` and
+`fieldGuessEnabled` (both on by default), so a feature can turn them off without emptying
+`orgMovePaths` or zeroing `fieldGuessCap`.
+
+**Features notes (#756).** With the engine setting `featureNotes` on (it is off by
+default), the Engine writes `Settings/Curator/Features.md` and `Settings/Engine/Features.md`:
+one line per feature with its state, what it does and a link to the settings note that holds
+its keys, grouped by when it runs, with its notices beneath. It is written in the same call as
+any settings note of the curator, engine or vault domain (a patch, an edit read back from a
+settings note, the start-up projection), so it is never written in the background; a change
+that writes no settings note, such as a model catalog edit, shows at the next one, while
+`get-settings` is always current. Edits to it are overwritten. It carries
+`vault_engine_projection: settings-features`, so it is never evidence and never embedded.
+Turning the setting off removes the Engine's own note; a `Features.md` without that marker is
+someone's own and is never written over or removed, and an unread save is never overwritten.
 
 Deleting a domain settings note does not reset its effective settings. When the
 live watcher pairs an intact rename or move away from a canonical domain path,
@@ -1391,7 +1437,7 @@ retained inputs do not guarantee deterministic LLM replay.
 | `provenance-prepare` | Validate current source observations and retain the effective provider request before dispatch; `dry_run` validates without recording or reserving. |
 | `provenance-stage-result` | Retain validated sections and their final contribution against the prepared bundle. |
 | `provenance-transition` | Mark dispatch, renew, fail or abandon; cannot publish or resurrect a capture. |
-| `inspect-provenance` | Select `status`, `attempt`, `node`, `output`, `input_text`, `text`, `refresh_target` or `purge_receipts`. Metadata omits payload text; text is separately paginated. |
+| `inspect-provenance` | Select `status`, `attempt`, `node`, `output`, `input_text`, `text`, `refresh_target` or `purge_receipts`. Each takes only its own parameters: `node` a `node_id`, `output` and `refresh_target` an `output_revision_id`, `input_text` an `output_revision_id` and `input_id`, `text` a `payload_id`, `attempt` an `attempt_key`. A page's `output_revision_id` comes from `node`. A refused call names what its select needs and doesn't take. Metadata omits payload text; text is separately paginated. |
 | `find-affected-outputs` | Compare recorded direct dependencies with current Engine observations. Returns candidates and comparison reasons, not truth judgments. |
 | `purge-provenance` | Preview a source-ID or derivation-ID scope, then commit that reviewed scope token with `dry_run:false, confirm:true`. |
 
@@ -1853,7 +1899,7 @@ Focused suites:
 ```bash
 npm run test:perf -w vault-engine
 npm run test:model -w vault-engine
-npm run build:ui -w vault-engine
+npm run build -w @vault/mcp-app   # the MCP App UIs the Engine serves; tests read the built HTML
 ```
 
 The model and performance suites have extra runtime or credential requirements and

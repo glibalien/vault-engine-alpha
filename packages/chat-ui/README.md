@@ -73,10 +73,25 @@ search, preview routing, and context persistence.
 `ChatUIMessage` is deliberately structural: an AI SDK `UIMessage` with `id`, `role`,
 and `parts` satisfies it without this package depending on the SDK.
 
-Text parts render through `react-markdown` with GFM. Obsidian-style `[[wikilinks]]`
-are converted to an internal `vault://` form and become preview buttons when the host
-supplies `onOpenPreview`. All other URLs pass through `react-markdown`'s safe default
-URL transform; external links open in a new tab with `noreferrer`.
+Text parts render through `VaultMarkdown` (`src/vault-markdown.tsx`): `react-markdown`
+with GFM, so tables, task lists (with read-only boxes) and strikethrough render. Obsidian-style
+`[[wikilinks]]` are converted to an internal `vault://` form and become preview buttons when
+the host supplies `onOpenPreview`: `[[Note|alias]]` shows its alias and `[[Note#Heading]]`
+shows and opens Note, and an embed (`![[file]]`) is a link to its file, never an image. A
+small remark plugin adds what plain Markdown lacks: callouts (`> [!note] Title` as a titled
+`.vm-callout` block), `==highlights==` (`mark.vm-mark`) and `#tags` (`.vm-tag`), never inside
+code or a link. All other URLs pass through `react-markdown`'s safe default URL transform;
+external links open in a new tab with `noreferrer`, and raw HTML is not rendered.
+
+The same renderer is exported on its own as `@vault/chat-ui/markdown` (`VaultMarkdown`,
+`wikilinkParts`), so another package can render a note without the rest of chat: the board's
+One note view in `@vault/viz-ui` does (#637). A `className` wraps it for the host's own styling.
+`markdownBlocks(text)` (`src/markdown-blocks.ts`) gives a text's top-level blocks as the same
+parser reads them, with offsets, a list's items and a table's rows, so a host can cut a note
+between blocks (the One note view's collapsed card does). It builds its parser on first use.
+A host can draw the renderer's preview links its own way with `VaultLinkProvider` (#564): its
+render gets each link's note, label, open action and plain element. The Obsidian plugin draws a
+link to a task as a task chip from `@vault/viz-ui`; chat-ui itself knows nothing of tasks.
 
 Non-text parts are not guessed at. `Thread`/`Message` call the host's `renderPart`
 callback so the surface can render visualization cards or other application-specific
@@ -121,7 +136,8 @@ surfaces warning codes without converting them into failures.
 | `src/composer/` | Composer, autocomplete, insertion logic, trigger parsing, and model picker |
 | `src/context/` | Context chips and add-context picker |
 | `src/conversation/` | Conversation switcher |
-| `src/chat-wikilinks.ts` | Wikilink conversion and internal-link parsing |
+| `src/vault-markdown.tsx`, `src/markdown-blocks.ts`, `src/markdown.ts` | The shared vault Markdown renderer, its block splitter and its `./markdown` entry |
+| `src/chat-wikilinks.ts` | Wikilink conversion (aliases, headings, embeds) and internal-link parsing |
 | `src/envelope.ts` | Tool-envelope presentation helpers |
 | `styles.css` | Host-imported chat stylesheet |
 | `test/` | Component and pure-helper coverage |

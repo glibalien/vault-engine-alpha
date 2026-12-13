@@ -12,6 +12,7 @@ import { registerQueryNodes } from './query-nodes.js';
 import { registerSummarizeNodes } from './summarize-nodes.js';
 import { registerTraverseNodes } from './traverse-nodes.js';
 import { registerGetNode } from './get-node.js';
+import { registerEditNote } from './edit-note.js';
 import { registerCreateGlobalField } from './create-global-field.js';
 import { registerUpdateGlobalField } from './update-global-field.js';
 import { registerRenameGlobalField } from './rename-global-field.js';
@@ -109,6 +110,7 @@ export function registerAllTools(server: McpServer, db: Database.Database, ctx?:
   registerQuerySyncLog(server, db);
   registerQueryEditsLog(server, db);
   registerGetNode(server, db, ctx?.extractionCache, ctx?.vaultPath, ctx?.transcriptStore);
+  registerEditNote(server, db);
   registerCreateGlobalField(server, db, ctx);
   registerUpdateGlobalField(server, db, ctx);
   registerRenameGlobalField(server, db, ctx);

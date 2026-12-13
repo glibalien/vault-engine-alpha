@@ -33,22 +33,51 @@ export function observeMemory(db: Database.Database, memoryId: number, observedA
   };
 }
 
-/** Validates freshness and identity, not claim-level support or excerpt entailment. */
-export function validateObservations(db: Database.Database, observations: SourceObservation[]): void {
+const ENGINE_FORMS = {
+  node: { projection: 'node-token-v2', semantics: 'engine_content_hash' },
+  memory: { projection: 'memory-content-v1', semantics: 'selected_projection_v1' },
+} as const;
+
+/**
+ * What a source is and who observed it, never whether it is still as observed (#821). A build works
+ * from what it read: a note or memory that changed or went away after it was read is still the input
+ * the build used, and the comparisons report it as changed or missing.
+ */
+export function validateObservationIdentity(db: Database.Database, observations: SourceObservation[]): void {
+  const namespace = new ProvenanceStore(db).namespace();
   for (const observation of observations) {
     if (!observationSchema.safeParse(observation).success) changed();
     const { source } = observation;
     if (source.kind === 'node' || source.kind === 'memory') {
-      if (observation.authority !== 'engine' || source.namespace !== new ProvenanceStore(db).namespace()) changed();
+      const form = ENGINE_FORMS[source.kind];
+      if (observation.authority !== 'engine' || source.namespace !== namespace
+        || observation.observation_projection !== form.projection || observation.hash_semantics !== form.semantics) changed();
       if (source.kind === 'memory' && !/^[1-9][0-9]*$/.test(source.native_id)) changed();
-      const actual = source.kind === 'node' ? observeNode(db, source.native_id) : observeMemory(db, Number(source.native_id));
-      if (actual.observation_digest !== observation.observation_digest
-        || actual.observation_projection !== observation.observation_projection
-        || actual.hash_semantics !== observation.hash_semantics
-        || actual.content_hash !== observation.content_hash || actual.native_version !== observation.native_version) changed();
     } else if (observation.authority !== 'caller' || observation.observation_projection !== 'caller-content-v1'
       || observation.hash_semantics !== 'caller_content_v1') changed();
   }
+}
+
+/** Whether an Engine observation still matches its live row; false for one that went away. Callers
+ *  check identity first. */
+export function stillAsObserved(db: Database.Database, observation: SourceObservation): boolean {
+  const { source } = observation;
+  if (source.kind !== 'node' && source.kind !== 'memory') return true;
+  const exists = source.kind === 'node'
+    ? db.prepare('SELECT 1 FROM nodes WHERE id=?').get(source.native_id)
+    : db.prepare('SELECT 1 FROM memories WHERE id=?').get(Number(source.native_id));
+  if (!exists) return false;
+  const actual = source.kind === 'node' ? observeNode(db, source.native_id) : observeMemory(db, Number(source.native_id));
+  return actual.observation_digest === observation.observation_digest
+    && actual.observation_projection === observation.observation_projection
+    && actual.hash_semantics === observation.hash_semantics
+    && actual.content_hash === observation.content_hash && actual.native_version === observation.native_version;
+}
+
+/** Identity, and every Engine observation still as observed. No build path uses it since #821. */
+export function validateObservations(db: Database.Database, observations: SourceObservation[]): void {
+  validateObservationIdentity(db, observations);
+  for (const observation of observations) if (!stillAsObserved(db, observation)) changed();
 }
 
 /** Enumerates represented node IDs only. Aggregates remain explicitly opaque. */

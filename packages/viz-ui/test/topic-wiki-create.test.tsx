@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { whileItRuns } from '../src/wiki-build-text.js';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type {
@@ -72,6 +73,24 @@ it('shows the suggestion to edit: topic, brief, confidence and alternatives, and
   expect(a.start).not.toHaveBeenCalled();
 });
 
+it('says the dialog can close only once the build was sent: not while it reads the status first (Codex, #810)', async () => {
+  const a = api();
+  a.status.mockResolvedValueOnce(status()); // budget, at the check
+  let release: (value: ReturnType<typeof status>) => void = () => {};
+  a.status.mockImplementationOnce(() => new Promise(resolve => { release = resolve; })); // held: the runs before it starts
+  a.status.mockResolvedValue(status());
+  show(a);
+  fireEvent.click(await screen.findByRole('button', { name: SUGGEST }));
+  fireEvent.click(await screen.findByRole('button', { name: CREATE }));
+  await screen.findByText('Starting…');
+  expect(a.start).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain('You can close this');
+  await act(async () => { release(status()); });
+  await screen.findByText('Queued. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  expect(a.start).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).toContain(whileItRuns('first topic wiki'));
+});
+
 it('creates with the edited topic and brief, follows the build by its title, and shows the cost', async () => {
   const onOpenWiki = vi.fn();
   const a = api();
@@ -85,7 +104,8 @@ it('creates with the edited topic and brief, follows the build by its title, and
   fireEvent.change(await screen.findByLabelText('Topic'), { target: { value: '  Owls 2026 ' } });
   fireEvent.change(screen.getByLabelText('Brief'), { target: { value: 'The season, edited.' } });
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  await screen.findByText(/^Queued\. The build/);
+  await screen.findByText('Queued. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  expect(document.body.textContent).toContain(whileItRuns('first topic wiki'));
   expect(a.start).toHaveBeenCalledWith({ topic: 'Owls 2026', brief: 'The season, edited.', source: 'vault+web', source_node_ids: ['n1'], paused: true });
   await tick();
   await screen.findByText(/ahead of it finishes/);

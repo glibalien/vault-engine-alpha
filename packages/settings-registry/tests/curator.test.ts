@@ -58,14 +58,15 @@ const TOPIC_EARLY_REFRESH_KEYS = [
 ] as const;
 
 describe('curator domain', () => {
-  it('is registered with 116 keys and config.ts-equivalent defaults', () => {
+  it('is registered with 118 keys and config.ts-equivalent defaults', () => {
     expect(DOMAINS).toContain('curator');
-    expect(descriptorsFor('curator')).toHaveLength(116);
+    expect(descriptorsFor('curator')).toHaveLength(118);
     expect(defaultsFor('curator')).toEqual({
       topicRequestMaxBytes: 204800, topicPageRequestMaxBytes: 98304, topicSourceExcerptMaxBytes: 24576,
       projectHomeProvenanceEnabled: false,
       model: '[[Claude Sonnet 4.6]]',  // catalog reference; provider derives from the referenced entry
       fieldGuessModel: '[[GPT-OSS 120B]]',
+      fieldGuessEnabled: true,
       fieldGuessCap: 25,
       fieldGuessMaxTokens: 2000,
       homeMaxTokens: 4000,
@@ -133,6 +134,7 @@ describe('curator domain', () => {
       orgSweepEnabled: false,
       orgTypePaths: [],
       orgTypeExcludePaths: [],
+      orgMoveEnabled: true,
       orgMovePaths: ['/'],
       orgMovePin: ['CLAUDE.md'],
       orgTypeExclude: [],

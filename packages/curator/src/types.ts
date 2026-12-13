@@ -1,3 +1,4 @@
+import type { ChangedSinceRead } from './changed-since-read.js';
 import type { TopicEvidenceDiagnostics } from './topic-evidence-diagnostics.js';
 import type { TopicEvidenceSource } from './topic-evidence-selection.js';
 import type { SourceObservation, OutputReceipt, ProvenanceBinding } from './provenance-types.js';
@@ -688,10 +689,9 @@ export interface CurateResult {
   costUsd?: number | null;
   /** A forced dry run only: nothing has changed since the last build, so only force would run it. */
   evidenceUnchanged?: boolean;
-  /** The build failed because a note or memory it read was saved again while it ran: the Engine
-   *  refused a page's or the home's capture, or the write, as PROVENANCE_OBSERVATION_CHANGED.
-   *  `curateProject` then builds once more from the notes as they are. */
-  notesChangedMidBuild?: true;
+  /** A written captured build's inputs that changed or went away after it read them (#821): it
+   *  was written from what it read, and the next build picks these up. */
+  changedSinceRead?: ChangedSinceRead;
   /** The wiki output policy this run used, so the failure hold can tell when it changed. */
   outputPolicyHash?: string;
   // Themed-page create/update/retire outcomes (step 5).

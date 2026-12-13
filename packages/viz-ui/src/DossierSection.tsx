@@ -3,7 +3,7 @@ import type { DossierApi, MemoryRow, WikiRebuildStatus } from '@vault/query-core
 import type { PageDossier } from './use-provenance-inspector.js';
 import { useVizClient } from './viz-client-context.js';
 import { friendlyTime, plural } from './provenance-sources.js';
-import { aheadInLane, shortDay, usd, waitingInLane } from './wiki-build-text.js';
+import { aheadInLane, BUILD_TIME, shortDay, usd, waitingInLane } from './wiki-build-text.js';
 import { Setting, type RowState } from './WikiSection.js';
 
 /**
@@ -156,7 +156,7 @@ export type DossierChanges = {
  * one that ended without writing the page. Null for any other status, which only the Curator explains.
  */
 export function dossierPageState(dossier: PageDossier): RowState | null {
-  if (dossier.homeStatus === 'building') return { dot: 'busy', label: 'Building now', detail: 'Curator is building this dossier.' };
+  if (dossier.homeStatus === 'building') return { dot: 'busy', label: 'Building now', detail: `Curator is building this dossier. ${BUILD_TIME.dossier}` };
   if (dossier.homeStatus === 'failed')
     return { dot: 'error', label: 'Last build failed', detail: dossier.pageId ? 'Its last build did not finish; the page says what happened.' : null };
   return null;
@@ -175,7 +175,7 @@ export function dossierState(dossier: PageDossier, live: DossierLive, changes: D
     const ahead = aheadInLane(status, page);
     return waitingInLane(status, page)
       ? { dot: 'busy', label: 'Queued', detail: `Curator is finishing ${ahead ? `“${ahead}”` : 'other work'} first. This build starts after it.` }
-      : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. This usually takes a minute or two.` };
+      : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. ${BUILD_TIME.dossier}` };
   }
   if (dossier.homeStatus === 'building') return dossierPageState(dossier)!;
   const latest = status?.latest_run ?? null;

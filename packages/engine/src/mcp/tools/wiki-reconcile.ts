@@ -305,6 +305,12 @@ function boundResult(result: WikiReconcileResult): WikiReconcileResult {
         title: bound(item.title, TITLE_MAX_CHARS),
       })),
     },
+    ...(result.inputs_changed_since_read ? { inputs_changed_since_read: {
+      total: result.inputs_changed_since_read.total,
+      items: result.inputs_changed_since_read.items.map(item => ({
+        ...item, label: item.label === null ? null : bound(item.label, TITLE_MAX_CHARS),
+      })),
+    } } : {}),
   };
 }
 

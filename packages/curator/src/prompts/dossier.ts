@@ -46,7 +46,8 @@ export interface DossierWebPrompt {
 }
 
 /** The schema the model is shown. Kept compact: it runs on the wiki home model. A build with web
- *  pages (#745) also offers `web_ids`; one without is the schema it always was. */
+ *  pages (#745) also offers `web_ids` on a line and `web_disagreements` (#790); one without is the
+ *  schema it always was. */
 export function dossierSchema(sections: readonly DossierSectionSpec[], web: DossierWebPrompt | null = null): JsonSchema {
   const names = sections.map(section => section.name);
   if (names.length === 0) throw new Error('A dossier needs at least one section.');
@@ -57,10 +58,15 @@ export function dossierSchema(sections: readonly DossierSectionSpec[], web: Doss
     note_ids: z.array(z.string()).optional().describe('The notes the line rests on: their "n" refs, such as "n3".'),
   };
   const day = z.string().optional().describe('The day of this fact as a note you cite writes it out in full, YYYY-MM-DD. Leave it out when no cited note does.');
+  if (web === null) return z.toJSONSchema(z.strictObject({ lines: z.array(z.strictObject({ ...line, day })) })) satisfies JsonSchema;
   return z.toJSONSchema(z.strictObject({
-    lines: z.array(web === null ? z.strictObject({ ...line, day }) : z.strictObject({ ...line,
+    lines: z.array(z.strictObject({ ...line,
       web_ids: z.array(z.string()).optional().describe(`The web pages the line rests on: their "w" refs, such as "w2". Only in ${web.section}.`),
       day })),
+    web_disagreements: z.array(z.strictObject({
+      memory_id: z.number().int().describe('The memory a web page disagrees with: the number after "m".'),
+      web_ids: z.array(z.string()).describe('The pages that disagree with it: their "w" refs.'),
+    })).optional().describe('Each memory a web page disagrees with. Its fact still goes on a line in its own section.'),
   })) satisfies JsonSchema;
 }
 
@@ -97,7 +103,7 @@ Rules:
 11. Escape literal dollar signs as \\$ so amounts are not rendered as math.
 12. Leave a section with nothing to say empty. Never write placeholder text.
 ${pastRule}${web === null ? '' : `
-14. The WEB RESULTS ("[w<number>]") are public pages a web search found, not the vault. Use only a page that is clearly about ${web.who}; a page about anyone or anything else with the same name is no evidence. Write what the pages add only in ${web.section}, one fact per line, citing the pages in web_ids. A name only a web page gives has no note: write it as plain text, never as a [[link]]. Never cite a web page in another section, and never write a line in ${web.section} without one. The vault is right where the two disagree: write the vault's fact in its own section as you would without the page, leave out the page's version, and don't repeat in ${web.section} what the vault already says. Where pages disagree with each other (two headcounts, two prices), write that fact once: one line giving each value ("about 200 employees by one page, 450 by another"), citing every page it rests on. Code adds each web line's day: the newest page's published day, else the day the pages were read. A page that gives no day may be out of date, so write a role, a number or a status from it as what the page says, not as true now ("listed as chief executive", not "is the chief executive").`}`;
+14. The WEB RESULTS ("[w<number>]") are public pages a web search found, not the vault. Use only a page that is clearly about ${web.who}; a page about anyone or anything else with the same name is no evidence. Write what the pages add only in ${web.section}, one fact per line, citing the pages in web_ids. A name only a web page gives has no note: write it as plain text, never as a [[link]]. Never cite a web page in another section, and never write a line in ${web.section} without one. The vault is right where the two disagree: write the vault's fact in its own section as you would without the page, leave out the page's version, and don't repeat in ${web.section} what the vault already says. List each memory a page disagrees with in web_disagreements, with the pages that disagree; code checks that its fact is on a line. Where pages disagree with each other (two headcounts, two prices), write that fact once: one line giving each value ("about 200 employees by one page, 450 by another"), citing every page it rests on. Code adds each web line's day: the newest page's published day, else the day the pages were read. A page that gives no day may be out of date, so write a role, a number or a status from it as what the page says, not as true now ("listed as chief executive", not "is the chief executive").`}`;
 }
 
 export const DOSSIER_TOOL = {

@@ -2,7 +2,7 @@ import { ItemView, type WorkspaceLeaf } from 'obsidian';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { makeClient } from '@vault/query-core';
-import type { PreviewRef } from '@vault/viz-ui';
+import { TaskChipProvider, type PreviewRef } from '@vault/viz-ui';
 import { VaultVizProvider } from '../view/vault-viz-provider.js';
 import { connectEngine, type EngineConnection } from '../engine/transport.js';
 import { makeBoardClient } from '@vault/board-core';
@@ -88,19 +88,21 @@ export class BoardView extends ItemView {
         vault: () => vaultMap.current().vault,
       });
 
+      // Links to tasks in the views are task chips (#564), from the plugin's one source.
       this.root.render(
-        createElement(VaultVizProvider, {
-          call: conn.call,
-          vaultMap,
-          children: createElement(Boards, {
-            client: boardClient,
-            onOpenPreview,
-            docScope,
-            chooseBoard: makeChooseBoard(this.plugin.app),
-            interpret,
-            boardSync: this.plugin.boardSync,
-          }),
-        }),
+        createElement(TaskChipProvider, { source: this.plugin.taskChips ?? null,
+          children: createElement(VaultVizProvider, {
+            call: conn.call,
+            vaultMap,
+            children: createElement(Boards, {
+              client: boardClient,
+              onOpenPreview,
+              docScope,
+              chooseBoard: makeChooseBoard(this.plugin.app),
+              interpret,
+              boardSync: this.plugin.boardSync,
+            }),
+          }) }),
       );
     } catch (e) {
       this.root?.render(

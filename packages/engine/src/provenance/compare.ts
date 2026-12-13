@@ -76,7 +76,7 @@ export function compareInput(
  * reconcile's version check reads it (`sameButForStatus`). A database without that record, or a
  * version not known, says no.
  */
-function statusOnlySince(db: Database.Database, nodeId: string, version: number | null, current: SourceObservation): boolean {
+export function statusOnlySince(db: Database.Database, nodeId: string, version: number | null, current: SourceObservation): boolean {
   if (version === null || current.native_version === null || version === current.native_version) return false;
   try { return sameButForStatus(db, nodeId, version, current.native_version); }
   catch { return false; }

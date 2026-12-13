@@ -144,6 +144,8 @@ export interface Config extends BootstrapConfig {
   fieldGuessModel: string | null;
   /** Explicit strict-resolution failure; null whenever fieldGuessModel resolves. */
   fieldGuessModelError: string | null;
+  /** The nightly field-guess phase's switch (#756); absent reads as on, as before the switch. */
+  fieldGuessEnabled?: boolean;
   /** Maximum admitted field-guess call slots per full sweep; 0 disables the phase. */
   fieldGuessCap: number;
   /** max_tokens for one field-guess model call. */
@@ -269,6 +271,8 @@ export interface Config extends BootstrapConfig {
   /** Path prefixes excluded from LLM typing. Always includes the settings folder
    *  designated by the Engine; configured exclusions are additive. */
   orgTypeExcludePaths: string[];
+  /** The move pass's switch (#756); absent reads as on, as before the switch. */
+  orgMoveEnabled?: boolean;
   /** Exact directories eligible for moves (CSV env; '/' = vault root).
    *  Env unset → root only; set-to-empty → move pass disabled. */
   orgMovePaths: string[];

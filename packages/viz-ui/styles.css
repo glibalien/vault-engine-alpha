@@ -872,8 +872,8 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vz-statscard, .vz-nodecard, .vz-spendcard { border: 1px solid var(--border-2); border-radius: var(--r-lg); background-color: var(--panel); box-shadow: var(--shadow-card); overflow: hidden; padding: 8px; }
 .vz-card-head { display: flex; align-items: center; gap: 6px; }
 .vz-card-title { font-weight: 600; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vz-card-refresh { border: none; background-color: transparent; cursor: pointer; opacity: 0.7; }
-.vz-card-refresh:hover { opacity: 1; }
+.vz-card-refresh { border: none; background-color: transparent; cursor: pointer; color: var(--text-dim); }
+.vz-card-refresh:hover { color: var(--text); }
 .vz-card-error { color: var(--danger, #e5534b); font-size: 0.85em; margin-top: 4px; }
 .vz-stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-top: 8px; }
 .vz-stat { display: flex; flex-direction: column; align-items: flex-start; padding: 6px 8px; border-radius: 6px; background-color: var(--panel-2, rgba(128,128,128,0.08)); }
@@ -881,16 +881,51 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vz-stat span { font-size: 0.75em; opacity: 0.75; }
 .vz-stat-warn { background-color: color-mix(in srgb, var(--st-blocked) 12%, var(--panel-2)); color: var(--st-blocked); }
 .vz-nodecard-title { cursor: pointer; }
-.vz-nodecard-title:is(button) { border: none; background-color: transparent; padding: 0; font: inherit; text-align: left; }
+.vz-nodecard-title:is(button) { border: none; background-color: transparent; padding: 0; font: inherit; color: inherit; text-align: left; }
 .vz-nodecard-title:hover { text-decoration: underline; }
-.vz-nodecard-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
-.vz-nodecard-chip { font-size: 0.72em; padding: 1px 6px; border-radius: 8px; background-color: var(--panel-2, rgba(128,128,128,0.12)); }
-.vz-nodecard-fields { margin-top: 6px; font-size: 0.85em; }
-.vz-nodecard-field span { opacity: 0.65; margin-right: 4px; }
-.vz-nodecard-body { margin-top: 6px; border-top: 1px solid var(--border, rgba(128,128,128,0.25)); padding-top: 6px; font-size: 0.88em; }
+/* The One note view (#637): types as the enum pill (.cell-enum), fields as label/value rows, the body as
+   rendered Markdown in the board's tokens, dimmed by colour rather than opacity. */
+.vz-nodecard-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.vz-nodecard-fields { display: grid; grid-template-columns: minmax(72px, max-content) minmax(0, 1fr); gap: 3px 12px; margin: 8px 0 0; font-size: 12.5px; }
+.vz-nodecard-field { display: contents; }
+.vz-nodecard-field dt { color: var(--text-dim); }
+.vz-nodecard-field dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.vz-nodecard-body { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+/* The small card scrolls its expanded body; the board's view, which already fills its pane, lifts the cap. */
 .vz-nodecard-body.expanded { max-height: 320px; overflow-y: auto; }
-.vz-nodecard-body p { margin: 0 0 2px; }
-.vz-nodecard-expand { border: none; background-color: transparent; cursor: pointer; opacity: 0.7; font-size: 0.8em; display: block; margin: 4px auto 0; }
+.vz-nodecard-expand { margin: 4px auto 0; }
+.vz-nodecard-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+/* A note's Markdown, scaled to the view rather than at reading-view sizes. */
+.vz-md { font-size: 13px; line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
+.vz-md > :first-child { margin-top: 0; }
+.vz-md > :last-child { margin-bottom: 0; }
+.vz-md p, .vz-md ul, .vz-md ol, .vz-md pre, .vz-md table, .vz-md blockquote, .vz-md .vm-callout { margin: 0 0 8px; }
+.vz-md h1, .vz-md h2, .vz-md h3, .vz-md h4, .vz-md h5, .vz-md h6 { margin: 12px 0 4px; line-height: 1.3; font-weight: 600; color: var(--text); }
+.vz-md h1 { font-size: 1.3em; }
+.vz-md h2 { font-size: 1.18em; }
+.vz-md h3 { font-size: 1.06em; }
+.vz-md h4, .vz-md h5, .vz-md h6 { font-size: 1em; }
+.vz-md h6 { color: var(--text-dim); }
+.vz-md ul, .vz-md ol { padding-left: 20px; }
+.vz-md li > ul, .vz-md li > ol, .vz-md li > p { margin: 2px 0 0; }
+.vz-md .contains-task-list { padding-left: 4px; }
+.vz-md .task-list-item { list-style: none; }
+.vz-md .task-list-item input { margin: 0 6px 0 0; vertical-align: middle; }
+/* A list under a task sits under its text, past the box. */
+.vz-md .task-list-item > ul, .vz-md .task-list-item > ol { padding-left: 40px; }
+.vz-md code { font-family: var(--font-mono); font-size: 0.92em; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 4px; }
+.vz-md pre { font-family: var(--font-mono); font-size: 12px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 10px; overflow-x: auto; }
+.vz-md pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+/* Tables as the table view draws them, scrolling sideways when wide. */
+.vz-md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 13px; }
+.vz-md th, .vz-md td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; vertical-align: top; }
+.vz-md th { font-weight: 400; color: var(--text-dim); white-space: nowrap; }
+.vz-md blockquote { padding: 0 12px; border-left: 2px solid var(--border-2); color: var(--text-dim); }
+.vz-md hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+.vz-md a { color: var(--link); }
+.vz-md .wl-ref { border: 0; background: transparent; box-shadow: none; padding: 0; font: inherit; color: var(--link); cursor: pointer; text-decoration: underline; }
+.vz-md del { color: var(--text-dim); }
 .vz-spend-range { margin-left: auto; font-size: 0.8em; }
 .vz-spend-range-label { font-size: 0.8em; color: var(--text-muted, inherit); margin-top: 4px; }
 .vz-spend-cap { min-width: 140px; }
@@ -1149,3 +1184,53 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vp-topic-field input, .vp-topic-field textarea { width: 100%; }
 .vp-topic-alternatives { margin: 4px 0; padding-left: 18px; }
 .vp-topic-alternatives li { margin: 4px 0; }
+
+/* Task chips (#564): a link to a task, with a box, its title, a priority dot and a due day. Drawn in
+   the board's tokens with Obsidian's own as the fallback, so the same chip reads right inside a note,
+   where the board's tokens aren't set. */
+.vz-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; box-sizing: border-box;
+  padding: 0 7px 0 5px; border-radius: 999px; vertical-align: baseline; line-height: 1.55;
+  background: var(--panel-2, var(--background-secondary));
+  border: 1px solid var(--border-2, var(--background-modifier-border));
+  font-size: 0.92em; white-space: nowrap;
+}
+.vz-chip-check { margin: 0; width: 13px; height: 13px; flex-shrink: 0; cursor: pointer; accent-color: var(--accent, var(--interactive-accent)); }
+.vz-chip-title {
+  border: 0; background: transparent; padding: 0; font: inherit; cursor: pointer; text-align: left;
+  color: var(--link, var(--text-accent)); min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.vz-chip-title:hover { text-decoration: underline; }
+.vz-chip.done .vz-chip-title { color: var(--text-dim, var(--text-muted)); text-decoration: line-through; }
+.vz-chip-priority { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-faint, #9aa0aa); }
+.vz-chip-priority-low { background: var(--color-base-50, #8a90a0); }
+.vz-chip-priority-normal { background: var(--color-blue, #4a8fdb); }
+.vz-chip-priority-high { background: var(--color-orange, #d9822b); }
+.vz-chip-priority-urgent { background: var(--color-red, #e5534b); }
+.vz-chip-due { font-size: 0.88em; color: var(--text-dim, var(--text-muted)); }
+.vz-chip-due.overdue { color: var(--danger, var(--text-error, #e5534b)); font-weight: 600; }
+
+/* ---- NoteEditor (#802): one note, editable in place ---- */
+.vz-note-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px; color: var(--text); font-size: 13px; }
+.vz-note-editor-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.vz-note-editor-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.vz-note-editor-types { color: var(--text-muted); font-size: 12px; }
+.vz-note-editor-undo { margin-left: auto; }
+.vz-note-editor-muted { color: var(--text-muted); }
+.vz-note-editor-notice { color: var(--text-muted); font-size: 12px; }
+.vz-note-editor-error { color: var(--st-blocked); }
+.vz-note-editor-fields { display: grid; grid-template-columns: minmax(90px, max-content) 1fr; gap: 4px 12px; margin: 0; }
+.vz-note-editor-field { display: contents; }
+.vz-note-editor-field dt { color: var(--text-muted); padding: 4px 0; }
+.vz-note-editor-field dd { margin: 0; min-width: 0; }
+.vz-note-editor-field.is-saved dd { background: color-mix(in srgb, var(--accent) 12%, transparent); transition: background var(--fast); }
+.vz-note-editor-value { width: 100%; min-height: 26px; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: text; }
+.vz-note-editor-value:hover { border-color: var(--border); }
+.vz-note-editor-body { display: flex; flex-direction: column; gap: 6px; }
+.vz-note-editor-body-bar { display: flex; align-items: center; gap: 6px; }
+.vz-note-editor-body-bar button[aria-pressed="true"] { font-weight: 600; }
+.vz-note-editor-spacer { flex: 1; }
+.vz-note-editor-text { min-height: 220px; resize: vertical; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: inherit; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; }
+.vz-note-editor-preview { min-height: 220px; padding: 8px; border: 1px solid var(--border); border-radius: 4px; }
+.vz-note-editor-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--st-blocked); border-radius: 4px; }
+.vz-note-editor-kept pre { margin: 0; padding: 8px; max-height: 200px; overflow: auto; border: 1px dashed var(--border); border-radius: 4px; white-space: pre-wrap; font-size: 12px; }

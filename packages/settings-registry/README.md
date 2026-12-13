@@ -197,6 +197,37 @@ then `conversationCaptureModel`, then `model`), and the Curator reads every job'
 through that chain (`jobModel`), so the table and the code can't disagree. Add a model
 setting to a job here when you add one; a test fails on a model setting no job reads.
 
+## Settings as features
+
+`FEATURES` (`src/features.ts`, #756) reads the keys together, as the features a person would
+name: Memories from notes, Adding links, Wiki upkeep, Reading attachments, and so on (20 for
+the Curator, including the defaults its jobs inherit and the prompt overrides, and 6 for the
+Engine). `settingsFeatures(input)` takes the effective `curator`, `engine` and `vault`
+settings, the stored `curator` and `engine` settings and the `modelJobs` rows, and returns one
+row per feature: its section (`general`, `nightly`, `on-build`, `defaults`, `engine`), its
+state when it has states (Off, On, Report only, Preview, Live, Inactive, On reading nothing),
+a sentence saying what it does with the current values, the keys it owns, `also_reads` (keys
+owned elsewhere that change it, `vault.` for the vault map), its models, and `notices`.
+
+A notice names a combination that switches something on that does nothing, such as a memory
+sweep with no types and no paths, or early topic refresh while wiki upkeep is off. It also
+names a reasoning level a job's model ignores, a wiki stage setting the Curator refuses (which
+fails every build), and a job's model ref that names no model. A notice about something inert
+fires only for a value someone set, so a fresh install flags nothing; the state still says
+Inactive. Notices are not settings issues: each value is valid alone.
+
+Every `curator` and `engine` key is owned by exactly one feature or listed in
+`ADVANCED_SETTING_KEYS`; a test fails on a key that is neither, so a new key has to be placed.
+Chat and wiki have no features. The rows are computed, never stored.
+
+A feature with states says which keys each settable state writes (`sets`).
+`featureStateChange(feature, state, input)` returns that patch for the feature's domain, with
+only the keys whose values differ (empty when the feature is already in that state), or why it
+can't be set: no such feature, a feature with no states, or a state only the settings put it in
+(Inactive, On reading nothing). `featureChanges(before, after)` lists the features whose state,
+sentence or notices differ between two readings, which is what `update-settings` returns as
+`features_moved`. A test sets every settable state and reads the table back.
+
 ## Public API groups
 
 | Area | Main exports |
@@ -208,6 +239,7 @@ setting to a job here when you add one; a test fails on a model setting no job r
 | Model catalog | `ModelProvider`, `ModelCatalogEntry`, `PRICE_SOURCES`, `PriceSource`, `normalizeModelRef`, `resolveModelRef`, `SEED_MODELS`, `FALLBACK_MODELS`, `FALLBACK_ENTRY` |
 | Domain types | `EngineSettings`, `WikiSettings`, `ChatSettings`, `CuratorSettings`, `VaultSettings` and each descriptor array |
 | Model jobs | `MODEL_JOBS`, `MODEL_JOB_DOMAINS`, `modelJobs`, `modelJobChanges`, `modelKeyChain`, `ModelJobRow`, `ModelJobChange` |
+| Features | `FEATURES`, `FEATURE_DOMAINS`, `ADVANCED_SETTING_KEYS`, `settingsFeatures`, `featureStateChange`, `featureChanges`, `Feature`, `FeatureRow`, `FeatureInput`, `FeatureDomain`, `FeatureSection`, `FeatureStateChange`, `FeatureChange` |
 | Settings notes | `SETTINGS_GROUPS`, `SettingsNote`, `settingsNotesOf`, `settingsNoteOfKey`, `settingsNotePath`, `settingsNoteTitle`, `settingsNoteLabel`, `settingsNotesForKeys`, `settingsNoteForIssue`, `settingsDomainTitle` |
 | Vault map | `vaultSettingsFrom`, `VAULT_KIND_KEYS`, `VAULT_FIELD_KEYS`, `VAULT_SELF_CREATED_KEYS`, `VAULT_ALIASES`, `vaultAliasFor`, `vaultAliasesOf`, `vaultAliasValues` |
 

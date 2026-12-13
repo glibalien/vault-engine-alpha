@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { WikiRebuildApi, WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
 import { WikiRebuild } from '../src/WikiRebuild.js';
+import { whileItRuns } from '../src/wiki-build-text.js';
 
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -43,9 +44,12 @@ it('starts once on confirm, follows the build and shows its result', async () =>
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
   await screen.findByText(/Rebuilding/);
   await tick();
-  await screen.findByText(/Rebuilding/);
+  await screen.findByText('Rebuilding. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  // What to expect, once, while it runs (#764).
+  expect(screen.getByText(whileItRuns('wiki'))).toBeTruthy();
   await tick();
   await screen.findByText(/rebuilt, for an estimated \$0.500/);
+  expect(screen.queryByText(whileItRuns('wiki'))).toBeNull();
   expect(a.start).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Show the new build' }));
   expect(onShowLatest).toHaveBeenCalled();

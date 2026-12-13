@@ -166,6 +166,11 @@ export class AnthropicLlmClient implements LlmClient {
           'structured call failed (reason=missing_tool_use)', failureUsage, 'missing_tool_use',
         );
       }
+      if (message.stop_reason === 'max_tokens') {
+        throw new StructuredCallFailure(
+          `synthesis output truncated at ${req.maxTokens} tokens (model ${req.model})`, failureUsage, 'truncated',
+        );
+      }
       throw new StructuredCallFailure(`model did not emit the ${req.toolName} tool call`, failureUsage);
     }
     if (failClosed && (toolUse.input === null || typeof toolUse.input !== 'object' || Array.isArray(toolUse.input))) {

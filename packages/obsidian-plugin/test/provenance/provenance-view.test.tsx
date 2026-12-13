@@ -1031,7 +1031,7 @@ it('builds a person\'s dossier from the panel, in the rebuild dialog, and reads 
   expect(dialogEl(view).textContent).toContain('Who and History');
   const reads = engineCalls.filter(c => c.name === 'get-node').length;
   fireEvent.click(await dialog.findByRole('button', { name: 'Build dossier' }));
-  await dialog.findByText('Sent to Curator. This usually takes a minute or two.');
+  await dialog.findByText('Sent to Curator. This usually takes a minute or two, but can take 5–10 minutes or more.');
   // The heading now says what is happening, not the question it was asked under (#744).
   expect(dialog.getByRole('heading', { name: 'Building “Jordan Ellis Dossier”' })).toBeTruthy();
   expect(asked).toContainEqual({ name: 'build-dossier', arguments: { node_id: 'jordan', dry_run: false } });

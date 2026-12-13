@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { DossierPreview, WikiRebuildStatus } from '@vault/query-core';
 import { costWith, useDossierBuild, type DossierBuildEnd, type DossierBuildPhase, type DossierBuildProps } from './use-dossier-build.js';
 import { Icon } from './icon.js';
-import { aheadInLane, usd, waitingInLane } from './wiki-build-text.js';
+import { aheadInLane, BUILD_TIME, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -59,8 +59,8 @@ function runningLine(status: WikiRebuildStatus | null, page: string): string {
     return `Curator is finishing ${ahead ? `“${ahead}”` : 'other work'} first. This build starts after it.`;
   }
   return status?.in_progress
-    ? 'Curator is writing it now. This usually takes a minute or two.'
-    : 'Sent to Curator. This usually takes a minute or two.';
+    ? `Curator is writing it now. ${BUILD_TIME.dossier}`
+    : `Sent to Curator. ${BUILD_TIME.dossier}`;
 }
 
 /** What a build changes on the page, from the dry run. */
@@ -192,7 +192,7 @@ export function DossierBuild(props: DossierBuildProps) {
     {phase === 'starting' && <p role="status">Starting…</p>}
     {phase === 'running' && <p role="status" className="vp-lede">{runningLine(status, page)}</p>}
     {phase === 'finished' && <p role="status" className="vp-lede">{outcome(ended, page)}</p>}
-    {submitted && phase !== 'finished' && <p className="vp-hint">It runs in Curator, so you can close this. The wiki panel shows how it stands.</p>}
+    {phase === 'running' && <p className="vp-hint">{whileItRuns(rebuild ? 'dossier' : 'first dossier')}</p>}
     <div className="vp-dialog-buttons">
       {(phase === 'unconfirmed' || (phase === 'running' && error)) && <button onClick={() => void state.retryStatus()}>Check status now</button>}
       <button onClick={props.onClose}>{offer ? 'Cancel' : 'Close'}</button>

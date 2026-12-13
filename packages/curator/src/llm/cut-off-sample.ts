@@ -43,6 +43,21 @@ export function keepCutOffSample(error: object, message: unknown): void {
   } catch { /* The sample is for the log; it never changes how the call fails. */ }
 }
 
+const count = (n: number): string => n.toLocaleString('en-US');
+
+/** The sample as the tail of a server-log line: the reasoning's start and end, then the answer's start.
+ *  Dossier and wiki-build failure lines share it, so both read the same. */
+export function cutOffSamplePhrase(sample: CutOffSample): string {
+  const reasoning = sample.reasoningChars === 0
+    ? '; no reasoning text came back'
+    : `; its reasoning (${count(sample.reasoningChars)} characters) began ${JSON.stringify(sample.reasoningStart)}`
+      + (sample.reasoningEnd ? ` and ended ${JSON.stringify(sample.reasoningEnd)}` : '');
+  const answer = sample.answerChars === 0
+    ? '; no answer text'
+    : `; its answer (${count(sample.answerChars)} characters) began ${JSON.stringify(sample.answerStart)}`;
+  return reasoning + answer;
+}
+
 /** The sample kept for this failure, or for one it wraps (`cause`). */
 export function cutOffSampleOf(error: unknown): CutOffSample | undefined {
   let current = error;

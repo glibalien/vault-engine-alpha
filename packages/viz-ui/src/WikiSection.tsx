@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { WikiBuildChanges, WikiChangeKind, WikiChangeWhat, WikiControlApi, WikiEvidenceChange, WikiRebuildStatus } from '@vault/query-core';
 import type { PageWiki } from './use-provenance-inspector.js';
 import { friendlyTime, plural } from './provenance-sources.js';
-import { plainWikiDetail, shortDay, usd, waitingInLane } from './wiki-build-text.js';
+import { BUILD_TIME, plainWikiDetail, shortDay, usd, waitingInLane } from './wiki-build-text.js';
 import { useVizClient } from './viz-client-context.js';
 
 /** The wiki's live status from Curator, and pausing or resuming its scheduled builds (#545). Everything
@@ -220,7 +220,7 @@ export function wikiState(wiki: PageWiki, live: WikiLive, changes?: WikiChanges 
   if (status?.in_progress)
     return waitingInLane(status, wiki.name)
       ? { dot: 'busy', label: 'Queued', detail: 'Curator is finishing other work first. This build starts after it.' }
-      : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. This usually takes a few minutes.` };
+      : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. ${BUILD_TIME.wiki}` };
   // A scheduled sweep's build stamps the home but isn't one the Curator reports as in progress.
   if (home === 'building') return { dot: 'busy', label: 'Building now', detail: 'A scheduled build is running.' };
   const paused = status ? status.paused : home === 'paused' || home === 'paused-behind';

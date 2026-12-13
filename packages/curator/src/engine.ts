@@ -1,3 +1,4 @@
+import type { ChangedSinceRead } from './changed-since-read.js';
 import type { ClassifyNodesInput, ClassifyNodesResult, ClassificationDiscovery } from './classification-types.js';
 import type { PrepareRequest, PreparedReceipt, PreparePreview, StageRequest, ProvenanceBinding, TransitionRequest, InspectRequest, InspectData, ImpactRequest, ImpactData, PurgeRequest, PurgePreview, PurgeReceipt, OutputReceipt, OutputCurrentness } from './provenance-types.js';
 import type { ReadRollupsRequest, ReadRollupsData, RelationshipViewsDiscovery } from './rollup-types.js';
@@ -271,6 +272,8 @@ export type WikiReconcileMapping = {
 };
 
 export type WikiReconcileResult = {
+  /** A captured batch's inputs that changed after the build read them (#821); absent from an older Engine. */
+  readonly inputs_changed_since_read?: ChangedSinceRead;
   readonly provenance_receipt?: OutputReceipt;
   readonly provenance_receipts?: OutputReceipt[];
   readonly current_outputs?: Record<string, OutputCurrentness>;

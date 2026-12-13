@@ -19,10 +19,13 @@ import type { WikiReconcileInput } from '../../src/wiki/reconcile-types.js';
 import { executeWikiReconcile } from '../../src/wiki/reconcile.js';
 import { validateWikiReconcilePlan } from '../../src/wiki/reconcile-plan.js';
 import { bundleFixture } from './fixture.js';
+import { setWikiHomeStatus } from '../../src/wiki/status.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).reverse().forEach(fn => fn()));
-function fixture() {
+/** `observeNote` adds a note every capture reads; `observeHome` makes every capture read the home
+ *  it publishes, as real builds do (#821). */
+function fixture(options: { observeNote?: boolean; observeHome?: boolean } = {}) {
   const db = createTestDb(); const vault = createTempVault(); const writeLock = new WriteLockManager();
   cleanups.push(() => { db.close(); vault.cleanup(); });
   db.prepare("INSERT INTO schemas(name,display_name,field_claims) VALUES ('project','Project','[]')").run();
@@ -31,6 +34,8 @@ function fixture() {
   ensureWikiSchema(db, DEFAULT_WIKI_CONFIG);
   const home = executeMutation(db, writeLock, vault.vaultPath, { source: 'tool', node_id: null,
     file_path: 'Wikis/Project Wiki.md', title: 'Project Wiki', types: ['wiki'], fields: { wiki_for: 'Project' }, body: 'Human introduction.' });
+  const note = options.observeNote ? executeMutation(db, writeLock, vault.vaultPath, { source: 'tool', node_id: null,
+    file_path: 'Note.md', title: 'Note', types: [], fields: {}, body: 'A note the build read.' }) : null;
   const service = new ProvenanceService(db);
   function stage(target?: CaptureTarget, log = '2026-09-25 — Generated.') {
     let bundle = bundleFixture();
@@ -47,6 +52,8 @@ function fixture() {
     }
     bundle.items[0]!.observation = observeNode(db, project.node_id);
     bundle.items[0]!.origin = 'identified';
+    const also = [...(note ? [note.node_id] : []), ...(options.observeHome ? [home.node_id] : [])];
+    bundle.items.push(...also.map((id, index) => ({ ...bundle.items[0]!, key: `read-${index}`, observation: observeNode(db, id) })));
     const prepared = service.prepare({ attempt_key: randomUUID(), run_ref: randomUUID(), project_id: project.node_id,
       ...(target ? { flow: 'project-subpage-v1' as const } : {}), bundle, dry_run: false }) as PreparedReceipt;
     const sections: Contribution = [{ name: target ? 'Summary' : 'Now', mode: 'replace', content: 'Generated summary.' },
@@ -76,7 +83,8 @@ function fixture() {
     files: readdirSync(join(vault.vaultPath, 'Wikis')).map(name => [name, readFileSync(join(vault.vaultPath, 'Wikis', name), 'utf8')]),
     outputs: db.prepare('SELECT * FROM provenance_outputs').all(),
     derivations: db.prepare('SELECT * FROM provenance_derivations ORDER BY id').all() });
-  return { db, input, call, snapshot, home, project, stage, pages, deps: { db, writeLock, vaultPath: vault.vaultPath, config: DEFAULT_WIKI_CONFIG } };
+  return { db, input, call, snapshot, home, project, note, stage, pages, writeLock, vault,
+    deps: { db, writeLock, vaultPath: vault.vaultPath, config: DEFAULT_WIKI_CONFIG } };
 }
 
 describe('atomic captured reconciliation batches', () => {
@@ -111,7 +119,7 @@ describe('atomic captured reconciliation batches', () => {
   it('accepts the complete captured request at the MCP schema boundary', () => {
     expect(z.object(wikiReconcileInputShape).safeParse(fixture().input).success).toBe(true);
   });
-  it.each(['home', 'page', 'target', 'derivation', 'project', 'observation', 'producer'] as const)('rejects invalid %s binding before any write', async kind => {
+  it.each(['home', 'page', 'target', 'derivation', 'project', 'producer'] as const)('rejects invalid %s binding before any write', async kind => {
     const f = fixture(); const request = structuredClone(f.input) as any;
     if (kind === 'home') delete request.home.provenance;
     if (kind === 'page') delete request.pages[1].provenance;
@@ -119,29 +127,67 @@ describe('atomic captured reconciliation batches', () => {
     if (kind === 'derivation') request.pages[1].provenance = request.pages[0].provenance;
     if (kind === 'project') f.db.prepare("UPDATE provenance_derivations SET project_id='other' WHERE id=?").run(request.pages[0].provenance.derivation_id);
     if (kind === 'producer') f.db.prepare("UPDATE provenance_derivations SET producer='curator-home-v1' WHERE id=?").run(request.pages[0].provenance.derivation_id);
-    if (kind === 'observation') f.db.prepare('UPDATE nodes SET version=version+1 WHERE id=?').run(f.project.node_id);
     const before = f.snapshot();
     expect((await f.call(request)).ok).toBe(false);
     expect(f.snapshot()).toEqual(before);
   });
   it.each(['legacy-home', 'new-home', 'mixed-pages'] as const)(
-    'preserves observation-check compatibility for %s', async mode => {
+    'publishes over an input that changed after the build read it, for %s (#821)', async mode => {
       const f = fixture();
       const { provenance_mode, ...legacy } = structuredClone(f.input);
       const request: WikiReconcileInput = { ...legacy, pages: mode === 'mixed-pages' ? legacy.pages : [],
         ...(mode === 'new-home' ? { provenance_mode } : {}) };
-      f.db.prepare('UPDATE nodes SET version=version+1 WHERE id=?').run(f.project.node_id);
-      const before = f.snapshot();
+      executeMutation(f.db, f.writeLock, f.vault.vaultPath, { source: 'tool', node_id: f.project.node_id,
+        file_path: 'Project.md', title: 'Project', types: ['project'], fields: {}, body: 'Edited while the build ran.' });
       const result = await f.call(request);
-      expect(result.ok, JSON.stringify(result)).toBe(mode === 'legacy-home');
-      if (mode === 'legacy-home') {
-        expect(result.data.provenance_receipt.output_node_id).toBe(f.home.node_id);
-        expect((await f.call(request)).data.provenance_receipt).toEqual(result.data.provenance_receipt);
-      } else {
-        expect(result.error.details.reason).toBe('PROVENANCE_OBSERVATION_CHANGED');
-        expect(f.snapshot()).toEqual(before);
-      }
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      expect(result.data.provenance_receipt.output_node_id).toBe(f.home.node_id);
+      expect((await f.call(request)).data.provenance_receipt).toEqual(result.data.provenance_receipt);
+      // A home-only publish of the older flow never read its inputs at publication, and still doesn't.
+      if (mode === 'legacy-home') expect(result.data).not.toHaveProperty('inputs_changed_since_read');
+      else expect(result.data.inputs_changed_since_read).toEqual({ total: 1,
+        items: [{ kind: 'node', id: f.project.node_id, label: 'Project', comparison: 'changed' }] });
     });
+  it('publishes over an input deleted after the build read it, and lists it as missing (#821)', async () => {
+    const f = fixture({ observeNote: true });
+    f.db.prepare('DELETE FROM nodes WHERE id=?').run(f.note!.node_id);
+    const result = await f.call();
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(result.data.provenance_receipts).toHaveLength(3);
+    expect(result.data.inputs_changed_since_read).toEqual({ total: 1,
+      items: [{ kind: 'node', id: f.note!.node_id, label: 'Note', comparison: 'missing' }] });
+  });
+  it('lists nothing when every input is as the build read it, its own home included (#821)', async () => {
+    const f = fixture({ observeHome: true });
+    const result = await f.call();
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(result.data.inputs_changed_since_read).toEqual({ total: 0, items: [] });
+  });
+  it('still stops a publication that would rewrite a page edited after the build read it (#821)', async () => {
+    const f = fixture({ observeHome: true });
+    // An edit the version check can't see (the hash moved, the version didn't): only the input check can.
+    f.db.prepare("UPDATE nodes SET content_hash='edited elsewhere' WHERE id=?").run(f.home.node_id);
+    const before = f.snapshot();
+    const result = await f.call();
+    expect(result.ok).toBe(false);
+    expect(result.error.details.reason).toBe('PROVENANCE_OBSERVATION_CHANGED');
+    expect(f.snapshot()).toEqual(before);
+  });
+  it('still stops it when the edit moved the version, through the home\'s version check (#821)', async () => {
+    const f = fixture({ observeHome: true });
+    executeMutation(f.db, f.writeLock, f.vault.vaultPath, { source: 'tool', node_id: f.home.node_id,
+      file_path: 'Wikis/Project Wiki.md', title: 'Project Wiki', types: ['wiki'], fields: { wiki_for: 'Project' }, body: 'Edited by hand.' });
+    const before = f.snapshot();
+    expect((await f.call()).ok).toBe(false);
+    expect(f.snapshot()).toEqual(before);
+  });
+  it('publishes over a home that only status writes moved since it was read (#821)', async () => {
+    const f = fixture({ observeHome: true });
+    expect(setWikiHomeStatus({ db: f.db, writeLock: f.writeLock, vaultPath: f.vault.vaultPath }, f.home.node_id, 'paused')?.written).toBe(true);
+    const result = await f.call();
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(result.data.inputs_changed_since_read).toEqual({ total: 0, items: [] });
+  });
   it.each([1, 2, 3])('compensates files and DB after receipt insertion %i fails', async position => {
     const f = fixture(); const before = f.snapshot();
     f.db.exec(`CREATE TRIGGER reject_receipt BEFORE INSERT ON provenance_outputs WHEN (SELECT COUNT(*) FROM provenance_outputs)=${position - 1} BEGIN SELECT RAISE(ABORT, 'injected'); END`);
@@ -161,16 +207,14 @@ describe('atomic captured reconciliation batches', () => {
     } }, validated, { dryRun: false })).rejects.toThrow('injected after write');
     expect(f.snapshot()).toEqual(before);
   });
-  it('checks input observations again inside the transaction before the first publication write', async () => {
-    const f = fixture(); const before = f.snapshot();
-    f.db.exec(`CREATE TRIGGER move_input AFTER INSERT ON undo_operations BEGIN UPDATE nodes SET version=version+1 WHERE id='${f.project.node_id}'; END`);
+  it('reads the inputs again inside the transaction, before the first publication write (#821)', async () => {
+    const f = fixture();
+    f.db.exec(`CREATE TRIGGER move_input AFTER INSERT ON undo_operations BEGIN
+      UPDATE nodes SET version=version+1, body='Edited just before publication.' WHERE id='${f.project.node_id}'; END`);
     const response = await f.call();
-    expect(response.ok).toBe(false);
-    expect(response.error.details.reason).toBe('PROVENANCE_OBSERVATION_CHANGED');
-    // The trigger edits only the input before the publication transaction starts.
-    expect(f.db.prepare('SELECT version FROM nodes WHERE id=?').get(f.home.node_id)).toEqual({ version: 1 });
-    expect(f.snapshot().files).toEqual(before.files);
-    expect(f.snapshot().outputs).toEqual([]);
+    // The trigger edits only the input, just before the publication transaction starts: published, and listed.
+    expect(response.ok, JSON.stringify(response)).toBe(true);
+    expect(response.data.inputs_changed_since_read.items.map((item: any) => item.id)).toEqual([f.project.node_id]);
   });
   it.each(['purged', 'expired', 'missing-output', 'missing-payload'] as const)('refuses batch replay with a %s sibling', async state => {
     const f = fixture(); expect((await f.call()).ok).toBe(true);

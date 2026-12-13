@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { keepCutOffSample } from '../src/llm/cut-off-sample.js';
 import { StructuredCallFailure, type LlmClient, type StructuredCallRequest } from '../src/llm/types.js';
+import { UsageReporter } from '../src/usage-reporter.js';
 import { planReconciliation, PlanningPhaseError } from '../src/reconciliation-planning.js';
 import type { ExistingWiki, TokenUsage, TopologyPlan, WikiScopeV1 } from '../src/types.js';
 
@@ -591,6 +593,107 @@ describe('bounded topology validation repairs', () => {
       adjudicatorUsage: usage(2),
       attempts: [{ phase: 'validation', attempt: 0, plan: proposedPlan, issues: [] }],
     });
+  });
+
+  const cutOff = (value: number) =>
+    new StructuredCallFailure('synthesis output truncated at 4096 tokens (model model)', usage(value), 'truncated');
+
+  it('falls back to the reviewed plan when the adjudication repair answer is cut off at its token limit', async () => {
+    const proposedPlan = createPlan('Initial candidate.');
+    const llm = new SequenceLlm([
+      { tool: 'emit_topology_plan', output: proposedPlan, usage: usage(1) },
+      { tool: 'emit_scope_adjudication', relation: 'substantial-overlap', usage: usage(2) },
+      { tool: 'emit_topology_plan', failure: cutOff(3), usage: usage(0) },
+    ]);
+
+    const result = await planReconciliation(planningInput(llm));
+
+    expect(result.plan).toEqual(validKeepPlan);
+    expect(result.plannerUsage).toEqual(usage(4));
+    expect(result.adjudicatorUsage).toEqual(usage(2));
+    expect(result.adjudication.results).toEqual([
+      expect.objectContaining({ action: 'ambiguous-create-skipped', plan_key: 'new-scope' }),
+    ]);
+    expect(result.adjudication.warnings).toEqual([
+      'Skipped ambiguous create candidates after a failed repair: new-scope.',
+    ]);
+    expect(result.attempts).toEqual([{ phase: 'validation', attempt: 0, plan: proposedPlan, issues: [] }]);
+    expect(llm.calls.map(call => call.toolName)).toEqual(['emit_topology_plan', 'emit_scope_adjudication', 'emit_topology_plan']);
+  });
+
+  it('logs a repair answer cut off at its limit although the fallback absorbs it and the plan succeeds (#806)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const failure = cutOff(3);
+      keepCutOffSample(failure, { reasoning: 'Let me reconsider the overlap again.', content: null });
+      const reporter = new UsageReporter({ recordUsage: vi.fn().mockResolvedValue(undefined) },
+        { provider: 'openrouter', experiment: null, variant: null });
+      reporter.setContext({ project: PROJECT, runRef: 'run-repair' });
+      const llm = reporter.wrap(new SequenceLlm([
+        { tool: 'emit_topology_plan', output: createPlan('Initial candidate.'), usage: usage(1) },
+        { tool: 'emit_scope_adjudication', relation: 'substantial-overlap', usage: usage(2) },
+        { tool: 'emit_topology_plan', failure, usage: usage(0) },
+      ]));
+
+      const result = await planReconciliation({ ...planningInput(llm),
+        wikiContext: { policyVersion: 1, maxTokens: 4_096, configuration: { provider: 'openrouter', reasoningEffort: null } } });
+
+      expect(result.plan).toEqual(validKeepPlan);
+      const lines = warn.mock.calls.map(call => String(call[0])).filter(line => line.includes('was cut off at its'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^\[curator\] wiki "Project Atlas": the planner call for planner:adjudication:1 was cut off at its 4,096-token output limit \(stage=planner, target=planner:adjudication:1, attempt=1, /);
+      expect(lines[0]).toMatch(/run=run-repair, after_s=\d+\); its reasoning \(36 characters\) began "Let me reconsider the overlap again\."; no answer text$/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('falls back to the reviewed plan when a repair of the adjudication repair is cut off', async () => {
+    const proposedPlan = createPlan('Initial candidate.');
+    const llm = new SequenceLlm([
+      { tool: 'emit_topology_plan', output: proposedPlan, usage: usage(1) },
+      { tool: 'emit_scope_adjudication', relation: 'substantial-overlap', usage: usage(2) },
+      { tool: 'emit_topology_plan', output: invalidUnknownPlan, usage: usage(3) },
+      { tool: 'emit_topology_plan', failure: cutOff(4), usage: usage(0) },
+    ]);
+
+    const result = await planReconciliation(planningInput(llm));
+
+    expect(result.plan).toEqual(validKeepPlan);
+    expect(result.plannerUsage).toEqual(usage(8));
+    expect(result.adjudicatorUsage).toEqual(usage(2));
+    expect(result.adjudication.results).toEqual([
+      expect.objectContaining({ action: 'ambiguous-create-skipped', plan_key: 'new-scope' }),
+    ]);
+    expect(result.attempts).toEqual([
+      { phase: 'validation', attempt: 0, plan: proposedPlan, issues: [] },
+      expect.objectContaining({ phase: 'adjudication repair validation', attempt: 0, plan: invalidUnknownPlan }),
+    ]);
+  });
+
+  it('still fails the run when the adjudication repair call fails for another reason', async () => {
+    const proposedPlan = createPlan('Initial candidate.');
+    const llm = new SequenceLlm([
+      { tool: 'emit_topology_plan', output: proposedPlan, usage: usage(1) },
+      { tool: 'emit_scope_adjudication', relation: 'substantial-overlap', usage: usage(2) },
+      { tool: 'emit_topology_plan', failure: new StructuredCallFailure('provider refused', usage(3), 'provider_call_failed'),
+        usage: usage(0) },
+    ]);
+
+    const error = await planReconciliation(planningInput(llm)).catch(cause => cause);
+
+    expect(error).toBeInstanceOf(PlanningPhaseError);
+    expect(error).toMatchObject({ phase: 'adjudication repair', cutOff: false, invalidResult: false,
+      plannerUsage: usage(4), adjudicatorUsage: usage(2) });
+  });
+
+  it('still fails the run when the first plan is cut off: there is no reviewed plan to fall back to', async () => {
+    const llm = new SequenceLlm([{ tool: 'emit_topology_plan', failure: cutOff(5), usage: usage(0) }]);
+
+    const error = await planReconciliation(planningInput(llm)).catch(cause => cause);
+
+    expect(error).toBeInstanceOf(PlanningPhaseError);
+    expect(error).toMatchObject({ phase: 'planner', cutOff: true, plannerUsage: usage(5) });
   });
 
   it('falls back to the reviewed plan when the second adjudicator returns unusable output', async () => {

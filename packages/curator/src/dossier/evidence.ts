@@ -356,7 +356,9 @@ export function renderDossierEvidence(input: {
   const lines: string[] = [];
 
   lines.push(`# Dossier subject: ${name} (${subject.kind})`);
-  collector.record(lines, 0, observations[subject.id] ?? subject.node.provenance_observation ?? null, 'engine_projection', 'dossier-subject:v1');
+  // The header's title is the subject read's, so its observation is too (#821: a text is recorded under
+  // the read it came from; a later read may hold a version the text never showed).
+  collector.record(lines, 0, subject.node.provenance_observation ?? null, 'engine_projection', 'dossier-subject:v1');
   if (input.owner) {
     const at = lines.length;
     lines.push(`VAULT OWNER (never the subject; call them "you"): ${input.owner}`);
@@ -484,7 +486,8 @@ export function renderDossierEvidence(input: {
     const text = raw ? truncate(raw, DOSSIER_LIMITS.readBodyChars) : '(empty body)';
     lines.push(text, '');
     const cut = raw.length > DOSSIER_LIMITS.readBodyChars;
-    collector.record(lines, start, node.provenance_observation ?? observations[id] ?? null, 'source_material', 'dossier-body:v1', cut,
+    // The body's own read only (#821): another read's observation could name a version this text isn't.
+    collector.record(lines, start, node.provenance_observation ?? null, 'source_material', 'dossier-body:v1', cut,
       cut ? Buffer.byteLength(lines.slice(start).join('\n')) - Buffer.byteLength(text) + Buffer.byteLength(raw) : null);
     refs.set(ref, { ...shownRef, text: lines.slice(start).join('\n') });
     readCount += 1;

@@ -4,6 +4,50 @@ import type { WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
 
 export const usd = (value: number): string => `$${value.toFixed(value < 1 ? 3 : 2)}`;
 
+/** What a build makes: a wiki (project or topic) or a dossier. */
+export type BuildKind = 'wiki' | 'dossier';
+
+/**
+ * How long a build takes, in one place for every build dialog and panel row (#764), so the numbers
+ * change once. Each dialog used to say it its own way, and too short: a first dossier build on
+ * production ran past 8 minutes against "a minute or two", and a build that answers in 10,000 to
+ * 17,000 tokens on the home model, or waits its turn behind other work in Curator, takes 5–10 minutes
+ * or more. Curator's tool replies say the same (`BUILD_TIME` in the Curator's `src/build-time.ts`).
+ */
+export const BUILD_TIME: Record<BuildKind, string> = {
+  wiki: 'This usually takes a few minutes, but can take 5–10 minutes or more.',
+  dossier: 'This usually takes a minute or two, but can take 5–10 minutes or more.',
+};
+
+/** What is being built, for what a failure leaves behind. */
+export type BuildTarget = 'wiki' | 'first wiki' | 'first topic wiki' | 'dossier' | 'first dossier';
+
+/** "Normally": a page write that times out after the Engine took it is reported as a failure though
+ *  the page was written (the dossier build checks for that and keeps such a page; Codex, #810). */
+const FAILURE_LEAVES: Record<BuildTarget, string> = {
+  wiki: 'If it fails, the wiki normally keeps its last build.',
+  'first wiki': 'If it fails, the wiki stays registered, normally with its empty home.',
+  'first topic wiki': 'If it fails, the wiki stays registered, normally with nothing built yet.',
+  dossier: 'If it fails, the dossier normally keeps its last build.',
+  'first dossier': 'If it fails, its page normally stays, saying what happened.',
+};
+
+/**
+ * What to expect once a build is sent (#764), said once while it runs, the same way in every build
+ * dialog: closing is safe, where to see how it stands, what a failure leaves and costs, and how to
+ * try again, after checking the page. It promises no retry by itself: a failed wiki is held back
+ * from scheduled builds, and those run only while Curator's wikiReconciliationMode is live (#544).
+ * Show it only once the build has been sent and is running: before that, closing a dialog can stop
+ * the request (the topic dialog reads the status first; Codex, #810), and after an unconfirmed start
+ * nobody knows that it runs.
+ */
+export function whileItRuns(target: BuildTarget): string {
+  const again = target === 'dossier' || target === 'first dossier' ? 'build it again' : 'rebuild it';
+  return 'You can close this: the build keeps running in Curator, and the wiki panel on the note shows how it stands. '
+    + `${FAILURE_LEAVES[target]} Calls already made are still paid for, from today's Curator budget. `
+    + `To try again, check the page first (rarely, a build reported as failed still wrote it), then ${again} from the wiki panel.`;
+}
+
 /** A run's day, in the reader's locale. */
 export const runDay = (iso: string): string => {
   const date = new Date(iso);

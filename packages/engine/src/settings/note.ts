@@ -17,6 +17,7 @@ import { clearPendingSettingsNoteFields, getPendingSettingsNoteFields } from './
 import { notifySettingsChange } from './hook.js';
 import { sha256 } from '../indexer/hash.js';
 import { typeKey } from '../parser/type-key.js';
+import { refreshFeaturesNotes } from './features-note.js';
 
 /**
  * The pending journal fields `note` owns: its own keys, and for a domain's first note also
@@ -308,6 +309,8 @@ export function writeSettingsNote(
   // marker state already match, so no ownership remains to replay.
   if (pending.length > 0) clearPendingSettingsNoteFields(db, domain, pending);
   void result;
+  // The Features notes read these domains (#756): refreshed in the same call, never in the background.
+  if (domain === 'curator' || domain === 'engine' || domain === 'vault') refreshFeaturesNotes(deps);
 }
 
 /**

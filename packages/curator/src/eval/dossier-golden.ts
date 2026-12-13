@@ -2,6 +2,7 @@ import { vaultSettingsFrom } from '@vault/settings-registry';
 import { localDate } from '../date-line.js';
 import { lastContactOf, renderDossierEvidence } from '../dossier/evidence.js';
 import { renderDossierPage } from '../dossier/page.js';
+import { addMissingVaultFacts, parseDossierDisagreements, vaultFactsLeftOut, writtenVaultFacts } from '../dossier/disagreements.js';
 import { dossierSectionsFor } from '../dossier/sections.js';
 import { applyDossierRuleCheck } from '../dossier/rules.js';
 import { StructuredCallFailure, type LlmClient } from '../llm/types.js';
@@ -27,6 +28,12 @@ export interface DossierGoldenResult {
   readonly undated: number;
   /** Links the model wrote to a name the case has no note for, which code wrote as text (#772). */
   readonly unlinked: number;
+  /** With web pages (#790): the memories the model said a page disagrees with, those no line of its own
+   *  kept (code wrote them, as a build does: the model's drops), and any still missing after. Null
+   *  for a case without pages. */
+  readonly disagreements: readonly number[] | null;
+  readonly factsAdded: readonly number[] | null;
+  readonly factsLeftOut: readonly number[] | null;
   readonly calls: number;
   readonly usage: TokenUsage;
   readonly costUsd: number | null;
@@ -58,13 +65,16 @@ export async function runDossierCase(llm: LlmClient, policy: ResolvedWikiStagePo
     calls += 1;
     const result = await bound.structuredCall(request);
     usage = addUsage(usage, result.usage);
-    const lines = parseDossierLines(result.output);
-    if (lines === null) throw new Error('the model returned no lines');
+    const modelLines = parseDossierLines(result.output);
+    if (modelLines === null) throw new Error('the model returned no lines');
     const memoryById = new Map([...rendered.memories.owner, ...rendered.memories.rules, ...rendered.memories.facts, ...rendered.memories.past].map(m => [m.id, m]));
     const lineInput = { kind: c.kind, sections: shape.sections.map(section => section.name), memories: memoryById, refs: rendered.refs, sourceTitles: inputs.sourceTitles,
       day: memoryDay(timeZone), today: localDate(DOSSIER_GOLDEN_NOW, timeZone), web: rendered.webRefs, webSection: webPrompt?.section ?? null,
       // No vault here: a link is kept only when the case's evidence has its note (#772).
       noteTitles: rendered.noteTitles };
+    // As a build: a listed vault fact no line of the model's kept is written by code before the rule check.
+    const disagreements = webPrompt ? parseDossierDisagreements(result.output) : null;
+    const { lines, added } = addMissingVaultFacts({ disagreements: disagreements ?? [], lines: modelLines, lineInput });
     const rules = rendered.memories.rules;
     const today = lineInput.today;
     const lastContact = lastContactOf(inputs.evidence, today, inputs.subject);
@@ -73,15 +83,19 @@ export async function runDossierCase(llm: LlmClient, policy: ResolvedWikiStagePo
     if (checked.usage) usage = addUsage(usage, checked.usage);
     const page = renderDossierPage({ ...lineInput, lines: checked.lines, rules, lastContact, contactWithheld: checked.contactWithheld,
       header: '_Golden case._' });
+    const factsLeftOut = disagreements ? vaultFactsLeftOut({ disagreements, lines, shown: checked.lines, lineInput }).map(entry => entry.memory.id) : null;
     const checks: CheckResult[] = [
       { why: 'every line cites something it was shown', passed: page.dropped === 0 },
       ...runChecks(withoutRulesSection(page.content), c.checks),
     ];
     return { id: c.id, passed: checks.every(check => check.passed), checks, output: page.content, kept: page.kept, dropped: page.dropped,
-      ruleDropped: checked.ruleDropped, undated: page.undated, unlinked: page.unlinked, calls, usage, costUsd: cost() };
+      ruleDropped: checked.ruleDropped, undated: page.undated, unlinked: page.unlinked,
+      disagreements: disagreements?.map(entry => entry.memory_id) ?? null, factsAdded: disagreements ? writtenVaultFacts(added, checked.lines, lineInput).map(fact => fact.memory.id) : null,
+      factsLeftOut, calls, usage, costUsd: cost() };
   } catch (error) {
     if (error instanceof StructuredCallFailure && error.usage !== undefined) usage = addUsage(usage, error.usage);
-    return { id: c.id, passed: false, checks: [], output: '', kept: 0, dropped: 0, ruleDropped: 0, undated: 0, unlinked: 0, calls, usage, costUsd: cost(),
+    return { id: c.id, passed: false, checks: [], output: '', kept: 0, dropped: 0, ruleDropped: 0, undated: 0, unlinked: 0,
+      disagreements: null, factsAdded: null, factsLeftOut: null, calls, usage, costUsd: cost(),
       error: error instanceof Error ? error.message : String(error) };
   }
 }

@@ -104,6 +104,10 @@ export interface UpdateCommitData {
   orphan_fields: string[];
   version?: number;
   references_updated?: number;
+  /** The note's content hash after the write. */
+  content_hash?: string;
+  /** The undo operation the write was recorded under, for undo-operations. */
+  operation_id?: string;
 }
 
 // ---- update-node reference_edit (engine src/mcp/tools/reference-edit.ts) ----
@@ -128,6 +132,8 @@ export interface ReferenceEditCommitData {
   reference_edit: ReferenceMemberEdit & {
     outcome: "added" | "removed" | "already_present" | "already_absent";
     changed: boolean;
+    /** The undo operation the edit was recorded under, for undo-operations. */
+    operation_id?: string;
   };
 }
 

@@ -17,12 +17,16 @@ export function provenanceFailure(error: unknown) {
   const code = error.reason === 'PROVENANCE_KEY_CONFLICT' || error.reason === 'PURGE_SCOPE_CHANGED' ? 'CONFLICT'
     : error.reason === 'PROVENANCE_OBSERVATION_CHANGED' ? 'STALE_NODE'
     : error.reason === 'PROVENANCE_LIMIT' ? 'INVALID_PARAMS' : 'VALIDATION_FAILED';
-  return fail(code, error.reason, { details: { reason: error.reason } });
+  return fail(code, error.hint ?? error.reason, { details: { reason: error.reason } });
 }
 
 export function registerProvenance(server: McpServer, db: Database.Database, settings?: SettingsService): void {
   const service = new ProvenanceService(db, () => settings ? readProvenanceLimits(settings.engine()) : DEFAULT_PROVENANCE_LIMITS);
-  server.tool('inspect-provenance', 'Inspect captured direct dependencies and retained input bytes. Metadata responses omit payload text. Retained inputs do not guarantee deterministic model replay.', {
+  server.tool('inspect-provenance', 'Inspect captured direct dependencies and retained input bytes. Metadata responses omit payload text. Retained inputs do not guarantee deterministic model replay. '
+    + 'Each select takes only its own parameters: status (none); node: node_id, lists a page\'s builds newest first, each receipt with its output_revision_id; '
+    + 'output: output_revision_id, lists that build\'s inputs and payloads (include_comparisons checks each input against the vault now); '
+    + 'input_text: output_revision_id and input_id; text: payload_id; attempt: attempt_key, optional flow; refresh_target: output_revision_id; purge_receipts (none). '
+    + 'node, output and purge_receipts page with limit and cursor; input_text and text with cursor and max_bytes.', {
     select: z.enum(['input_text', 'status', 'attempt', 'output', 'node', 'text', 'purge_receipts', 'refresh_target']),
     input_id: z.string().max(512).optional(),
     attempt_key: z.string().uuid().optional(), flow: z.enum(['project-home-v1', 'project-subpage-v1']).optional(), output_revision_id: z.string().max(512).optional(),

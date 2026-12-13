@@ -6,6 +6,7 @@ import type { LlmKeys } from './config.js';
 import type { Engine } from './engine.js';
 import { StructuredCallFailure } from './llm/types.js';
 import { buildWikiCallMetadata, safeDiagnostics } from './llm/diagnostics.js';
+import { wikiCutOffLog } from './wiki-cut-off-log.js';
 import type { LlmClient, LlmConfiguration, StructuredCallRequest, StructuredCallResult } from './llm/types.js';
 
 /** The fingerprint to report with OpenRouter calls, when this process has that key. */
@@ -120,6 +121,12 @@ export class UsageReporter {
           } catch {
             console.warn('[curator] usage attribution failed');
           }
+          // Every wiki-stage call passes here with its run's wiki, so a cut-off one is logged here once,
+          // whatever its caller then does with the failure (#806). Server log only, never the ledger.
+          try {
+            const cutOff = wikiCutOffLog(req, error, { wiki: context?.project, runRef: context?.runRef, durationMs: Date.now() - t0 });
+            if (cutOff !== undefined) console.warn(cutOff);
+          } catch { /* The line is best-effort; it never changes how the call fails. */ }
           throw error;
         }
         try {

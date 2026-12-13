@@ -14,7 +14,7 @@ export interface CuratorSettings {
 
   projectHomeProvenanceEnabled: boolean;
   model: string; homeMaxTokens: number; reasoningEffort: string;
-  fieldGuessModel: string; fieldGuessCap: number; fieldGuessMaxTokens: number;
+  fieldGuessModel: string; fieldGuessEnabled: boolean; fieldGuessCap: number; fieldGuessMaxTokens: number;
   meetingReads: number; noteReads: number;
   bodyCharCap: number | null;
   topicRequestMaxBytes: number;
@@ -41,7 +41,7 @@ export interface CuratorSettings {
   conversationCaptureCoverageModel: string | null; conversationCaptureCoverageMaxTokens: number;
   conversationCaptureComposerMaxTokens: number;
   reverifyEnabled: boolean; reconcileEnabled: boolean; reconcilePairCap: number; reconcileModel: string | null;
-  orgSweepEnabled: boolean; orgTypePaths: string[]; orgTypeExcludePaths: string[]; orgMovePaths: string[]; orgMovePin: string[];
+  orgSweepEnabled: boolean; orgTypePaths: string[]; orgTypeExcludePaths: string[]; orgMoveEnabled: boolean; orgMovePaths: string[]; orgMovePin: string[];
   orgTypeExclude: string[]; orgTypeCap: number; orgMoveCap: number; orgSweepMaxTokens: number; orgSweepModel: string | null;
   linkSweepEnabled: boolean; linkSweepMode: 'report' | 'apply'; linkSweepBacklog: 'fewest-links' | 'off'; linkSweepSchedule: 'daily' | 'timer'; linkSweepQuietMinutes: number;
   linkSweepTargetTypes: string[]; linkSweepNoteCap: number;
@@ -120,7 +120,7 @@ const captureDescriptors: SettingDescriptor[] = [
 export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
   { key: 'wikiPlanningMaxTokens', domain: D, type: { kind: 'int', min: 0 }, default: 24000, reload: 'next-use', description: 'Wiki planning output cap per attempt, including reasoning; 0 inherits homeMaxTokens.' },
   { key: 'wikiPlanningReasoningEffort', domain: D, type: { kind: 'enum', values: ['inherit', 'provider-default', 'none', 'low', 'medium', 'high'] }, default: 'inherit', reload: 'next-use', description: 'Wiki planning reasoning: inherit the client setting, omit with provider-default, or request explicit effort on compatible providers (none turns thinking off). Some models ignore the level: Qwen 3.7 Plus on OpenRouter reasons the same at low and high, and honors only none.' },
-  { key: 'wikiPlanningReasoningBudget', domain: D, type: { kind: 'int', min: 0 }, default: 0, reload: 'next-use', description: 'Most tokens a wiki planning call may spend reasoning, sent as reasoning.max_tokens; 0 sets none of its own, and a Qwen model on OpenRouter then gets the default budget (reasoning stops with a quarter of the output cap left for the answer). OpenRouter models only, and it must be below the stage output cap so the answer has room. A budget replaces the reasoning effort, so leave wikiPlanningReasoningEffort at inherit or provider-default. Too small a budget cuts reasoning short and can hurt answers.' },
+  { key: 'wikiPlanningReasoningBudget', domain: D, type: { kind: 'int', min: 0 }, default: 0, reload: 'next-use', description: 'Most tokens a wiki planning call may spend reasoning, sent as reasoning.max_tokens; 0 sets none of its own, and a Qwen model on OpenRouter then gets the default budget (reasoning stops with a quarter of the output cap left for the answer). OpenRouter models only, and it must be below the stage output cap so the answer has room. A budget replaces the reasoning effort, so leave wikiPlanningReasoningEffort at inherit or provider-default. Too small a budget cuts reasoning short and can hurt answers. Not every model stops at a budget: DeepSeek V4.1 Flash reasoned past every budget tried (#805), so on it a budget does not prevent a call running into the output cap.' },
   { key: 'wikiPageMaxTokens', domain: D, type: { kind: 'int', min: 0 }, default: 32000, reload: 'next-use', description: 'Wiki page output cap per attempt, including reasoning; 0 inherits homeMaxTokens.' },
   { key: 'wikiPageReasoningEffort', domain: D, type: { kind: 'enum', values: ['inherit', 'provider-default', 'none', 'low', 'medium', 'high'] }, default: 'inherit', reload: 'next-use', description: 'Wiki page reasoning: inherit the client setting, omit with provider-default, or request explicit effort on compatible providers (none turns thinking off). Some models ignore the level: Qwen 3.7 Plus on OpenRouter reasons the same at low and high, and honors only none.' },
   { key: 'wikiPageReasoningBudget', domain: D, type: { kind: 'int', min: 0 }, default: 0, reload: 'next-use', description: 'Most tokens a wiki page call may spend reasoning, sent as reasoning.max_tokens; 0 sets none of its own, and a Qwen model on OpenRouter then gets the default budget (reasoning stops with a quarter of the output cap left for the answer). OpenRouter models only, and it must be below the stage output cap so the answer has room. A budget replaces the reasoning effort, so leave wikiPageReasoningEffort at inherit or provider-default. Too small a budget cuts reasoning short and can hurt answers.' },
@@ -139,6 +139,8 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
     'Home/page-creation synthesis model — a Settings/Models/ catalog reference ([[Model Note Title]]). Provider is derived from the referenced entry. Read at each run start.'),
   modelRef('fieldGuessModel', '[[GPT-OSS 120B]]', 'CURATOR_FIELD_GUESS_MODEL',
     'Model used to infer AI-guessable fields.'),
+  { key: 'fieldGuessEnabled', domain: D, type: { kind: 'bool' }, default: true, reload: 'next-use',
+    description: 'Fill empty fields a model may guess in the nightly sweep (#756). Off skips the phase and keeps fieldGuessCap as it is; on-demand fill-fields runs are not affected.' },
   { key: 'fieldGuessCap', domain: D, type: { kind: 'int', min: 0 }, default: 25, reload: 'next-use',
     envSeed: { var: 'CURATOR_FIELD_GUESS_CAP', parse: int },
     description: 'Maximum admitted field-guess call slots per full sweep; 0 disables the phase.' },
@@ -288,6 +290,8 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
     'Path prefixes eligible for LLM typing. Empty = the whole vault.'),
   { key: 'orgTypeExcludePaths', domain: D, type: { kind: 'string-list' }, default: [], reload: 'next-use',
     description: 'Additional path prefixes excluded from LLM typing. The Engine-designated settings folder is always added automatically.' },
+  { key: 'orgMoveEnabled', domain: D, type: { kind: 'bool' }, default: true, reload: 'next-use',
+    description: 'The organization sweep\'s move pass: re-file typed notes sitting directly in orgMovePaths into their kind\'s folder (#756). Off keeps the typing pass and orgMovePaths as they are; the pass runs only while orgSweepEnabled is on.' },
   list('orgMovePaths', ['/'], 'CURATOR_ORG_MOVE_PATHS',
     'Exact directories eligible for moves ("/" = vault root, non-recursive). Empty list = move pass disabled.'),
   list('orgMovePin', ['CLAUDE.md'], 'CURATOR_ORG_MOVE_PIN',

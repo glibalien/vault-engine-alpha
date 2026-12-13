@@ -1,4 +1,4 @@
-import { assertBatchBindings, bindCommittedBatch, recordBatchTransitions } from '../provenance/batch-binding.js';
+import { assertBatchBindings, bindCommittedBatch, inputsChangedSinceRead, recordBatchTransitions, type ChangedInput } from '../provenance/batch-binding.js';
 import { assertHomeRefresh, assertPageRefresh } from '../provenance/home-refresh.js';
 import type { OutputCurrentness, OutputReceipt } from '../provenance/types.js';
 import type Database from 'better-sqlite3';
@@ -95,6 +95,9 @@ export type WikiReconcileResult = {
   readonly topology_hash: string;
   readonly warnings: readonly WikiReconcileWarning[];
   readonly preview: WikiReconcilePreview;
+  /** A captured batch's inputs that changed or went away after the build read them (#821): the
+   *  build was published from what it read, and these are why it may be behind already. */
+  readonly inputs_changed_since_read?: { readonly total: number; readonly items: readonly ChangedInput[] };
 };
 
 export class WikiReconcileRollbackIncompleteError extends Error {
@@ -172,10 +175,14 @@ export async function executeWikiReconcile(
   const rollbackEntries: RollbackEntry[] = [];
   const mutation = deps.mutate ?? executeMutation;
   let provenanceReceipts: OutputReceipt[] = [];
+  let changedSinceRead: WikiReconcileResult['inputs_changed_since_read'];
   const transaction = deps.db.transaction(() => {
     assertHomeRefresh(deps.db, plan);
     assertPageRefresh(deps.db, plan);
     const batch = assertBatchBindings(deps.db, plan);
+    const derivationIds = batch ? [...(batch.home ? [batch.home.derivation_id] : []), ...batch.pages.map(page => page.staged.derivation_id)] : [];
+    // Before the writes, so the build's own pages aren't listed.
+    if (batch && (plan.provenance_mode || batch.pages.length > 0)) changedSinceRead = inputsChangedSinceRead(deps.db, derivationIds);
     ensureWikiSchema(deps.db, deps.config, operationId);
     const applied = applyWikiReconcile({
       deps,
@@ -183,9 +190,7 @@ export async function executeWikiReconcile(
       catalogPages: catalog.subpages,
       mutate: proposed => trackedMutation({ deps, operationId, mutation, rollbackEntries, proposed }),
     });
-    if (batch) recordBatchTransitions(deps.db,
-      [...(batch.home ? [batch.home.derivation_id] : []), ...batch.pages.map(page => page.staged.derivation_id)],
-      applied.changedNodeIds, new Date().toISOString());
+    if (batch) recordBatchTransitions(deps.db, derivationIds, applied.changedNodeIds, new Date().toISOString(), batch.staleBefore);
     provenanceReceipts = bindCommittedBatch(deps.db, plan, {
       operation_id: operationId, reconcile_key: plan.reconcile_key, plan_digest: plan.plan_digest,
       reused: false, dry_run: false, created: applied.created, updated: applied.updated,
@@ -227,6 +232,7 @@ export async function executeWikiReconcile(
     topology_hash: applied.topologyHash,
     warnings: applied.warnings,
     preview,
+    ...(changedSinceRead ? { inputs_changed_since_read: changedSinceRead } : {}),
   };
 }
 

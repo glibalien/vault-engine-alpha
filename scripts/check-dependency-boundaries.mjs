@@ -61,6 +61,14 @@ for (const sourceSurface of deployableSurfaces) {
   }
 }
 
+for (const targetSurface of deployableSurfaces) {
+  assert.equal(
+    dependencyIsForbidden('packages/mcp-app/src/example.ts', `packages/${targetSurface}/src/index.ts`),
+    true,
+    `mcp-app must not import deployable surface ${targetSurface}`,
+  );
+}
+
 assert.equal(
   dependencyIsForbidden(
     'packages/curator/src/example.ts',
