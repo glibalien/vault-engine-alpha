@@ -33,17 +33,36 @@ const FAILURE_LEAVES: Record<BuildTarget, string> = {
 };
 
 /**
+ * Said beside a dialog's paid button while it waits for it: a free check that passed was easy to take
+ * for the build itself, and a dialog closed then started nothing.
+ */
+export function notStartedYet(button: string): string {
+  return `Nothing has started yet. This check was free; press “${button}” to start.`;
+}
+
+/**
+ * Said first once Curator has a build (`BuildSent`): that it started, or waits its turn behind other
+ * work, and that closing the dialog is safe. The same rule as `whileItRuns`: only once the start is in.
+ */
+export function buildSent(queued: boolean): string {
+  return queued
+    ? 'Queued in Curator. You can close this: it still runs when its turn comes.'
+    : 'Started. You can close this: it keeps running in Curator.';
+}
+
+/**
  * What to expect once a build is sent (#764), said once while it runs, the same way in every build
- * dialog: closing is safe, where to see how it stands, what a failure leaves and costs, and how to
- * try again, after checking the page. It promises no retry by itself: a failed wiki is held back
- * from scheduled builds, and those run only while Curator's wikiReconciliationMode is live (#544).
+ * dialog: where to see how it stands, what a failure leaves and costs, and how to try again, after
+ * checking the page (that closing is safe is `buildSent`'s, said first). It promises no retry by
+ * itself: a failed wiki is held back from scheduled builds, and those run only while Curator's
+ * wikiReconciliationMode is live (#544).
  * Show it only once the build has been sent and is running: before that, closing a dialog can stop
  * the request (the topic dialog reads the status first; Codex, #810), and after an unconfirmed start
  * nobody knows that it runs.
  */
 export function whileItRuns(target: BuildTarget): string {
   const again = target === 'dossier' || target === 'first dossier' ? 'build it again' : 'rebuild it';
-  return 'You can close this: the build keeps running in Curator, and the wiki panel on the note shows how it stands. '
+  return 'The wiki panel on the note shows how it stands. '
     + `${FAILURE_LEAVES[target]} Calls already made are still paid for, from today's Curator budget. `
     + `To try again, check the page first (rarely, a build reported as failed still wrote it), then ${again} from the wiki panel.`;
 }

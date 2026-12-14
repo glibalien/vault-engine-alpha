@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { VaultLinkProvider, type VaultLink } from '@vault/chat-ui/markdown';
 import type { ViewVocabulary } from './view-vocabulary.js';
-import { dueLabel, taskChipState, todayKey, type TaskFacts } from './task-chip-state.js';
+import {
+  dayLabel, dayWord, dueLabel, linkName, openBlockers, taskChipState, todayKey, type TaskFacts,
+} from './task-chip-state.js';
 
 /**
  * A link to a task drawn as a chip (#564): a box that ticks it, its title (which opens it, as the
@@ -10,8 +12,12 @@ import { dueLabel, taskChipState, todayKey, type TaskFacts } from './task-chip-s
  * (status, priority) when it has one.
  *
  * The host supplies the notes and the writes (a TaskChipSource): the Obsidian plugin reads the
- * frontmatter Obsidian has and writes through Engine. Chat, the board's views and notes share one
- * source, so ticking a task anywhere moves every chip for it.
+ * frontmatter Obsidian has and writes it there too, so a tick works without Engine. Chat, the
+ * board's views and notes share one source, so ticking a task anywhere moves every chip for it.
+ *
+ * A host can ask for fuller chips (`details`, #814): the scheduled day, a mark while a task it is
+ * blocked by is still to do, and Today, Tomorrow and Yesterday for those days. Without it a chip
+ * is drawn exactly as before.
  */
 export interface TaskChipSource {
   /** Changes whenever anything a chip shows may have changed: a note, the vault map, an edit. */
@@ -23,8 +29,16 @@ export interface TaskChipSource {
   /** The note a link names, as the host knows it now, with any edit still on its way; null when
    *  the host knows no such note. `sourcePath` is the note the link is in, when there is one. */
   facts(link: string, sourcePath?: string): TaskFacts | null;
-  /** Write fields to the note a link names. The host reports its own failures; this never rejects. */
-  setFields(link: string, sourcePath: string | undefined, fields: Record<string, string>, seen: TaskFacts): Promise<void>;
+  /** Write fields to the note a link names; a null removes the field. These are the fields the
+   *  user chose: a change of a task's status is completed by the host (its completed day, #841).
+   *  The host reports its own failures; this never rejects. */
+  setFields(link: string, sourcePath: string | undefined, fields: Record<string, string | null>, seen: TaskFacts): Promise<void>;
+  /** Whether chips also show the scheduled day, a blocked mark and day words. Absent: no. */
+  details?(): boolean;
+  /** The path of the note a link names, so links written in that note (the tasks it is blocked
+   *  by) are looked up from there and not from wherever its chip is drawn. Absent, or undefined
+   *  for a note the host doesn't know: such links are looked up from the chip's own note. */
+  pathOf?(link: string, sourcePath?: string): string | undefined;
   /** Open the host's menu for a chip at a point; none when absent (the browser's own menu shows). */
   openMenu?(at: { x: number; y: number }, link: string, sourcePath: string | undefined, seen: TaskFacts): void;
 }
@@ -61,11 +75,19 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
   if (!source || !facts) return <>{fallback}</>;
   const timeZone = source.timeZone();
   const today = todayKey(timeZone);
-  const chip = taskChipState(facts, source.vocabulary(), today, timeZone);
+  const vocabulary = source.vocabulary();
+  const chip = taskChipState(facts, vocabulary, today, timeZone);
   if (!chip) return <>{fallback}</>;
+  const details = source.details?.() === true;
+  // A blocker is written in the task's own note, so it is looked up from there: the same task is
+  // blocked or not wherever its chip is drawn.
+  const blockers = details && !chip.done && chip.blockedBy.length > 0
+    ? openBlockers(chip.blockedBy, blocker => source.facts(blocker, source.pathOf?.(link, sourcePath) ?? sourcePath), vocabulary) : [];
+  const dueWord = details && chip.due ? dayWord(chip.due, today) : null;
 
   const toggle = () => {
     if (chip.statusField === null) return;
+    // The status alone: what follows from it (the completed day) is the writer's to add (#841).
     void source.setFields(link, sourcePath, { [chip.statusField]: chip.toggleTo }, facts);
   };
   const menu = source.openMenu
@@ -92,13 +114,21 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
         title={chip.status ? `${name}: ${chip.status}` : name}>
         {label}
       </button>
+      {blockers.length > 0 && (
+        <span className="vz-chip-blocked" title={`Blocked by: ${blockers.map(linkName).join(', ')}`}>blocked</span>
+      )}
       {chip.priorityTone && (
         <span className={`vz-chip-priority vz-chip-priority-${chip.priorityTone}`} role="img"
           aria-label={`Priority ${chip.priority}`} title={`Priority: ${chip.priority}`} />
       )}
+      {details && chip.scheduled && !chip.done && (
+        <span className="vz-chip-scheduled" title={`Scheduled ${chip.scheduled}`}>
+          {dayLabel(chip.scheduled, today, true)}
+        </span>
+      )}
       {chip.due && (
         <span className={`vz-chip-due${chip.overdue ? ' overdue' : ''}`} title={chip.overdue ? `Overdue: due ${chip.due}` : `Due ${chip.due}`}>
-          {dueLabel(chip.due, today)}
+          {details ? `due ${dueWord ? dueWord.toLowerCase() : dueLabel(chip.due, today)}` : dueLabel(chip.due, today)}
         </span>
       )}
     </span>

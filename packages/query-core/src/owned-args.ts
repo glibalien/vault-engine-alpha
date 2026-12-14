@@ -15,6 +15,7 @@ import type {
 } from "./types.js";
 import { buildFieldFilters, isChipJoin, parseFieldFilterOps } from "./filters.js";
 import { isServerSortBy, linkCountsArg, linkCountsLabel, parseLinkCountRules } from "./link-counts.js";
+import { isRelativeDay, relativeDayLabel } from "./relative-days.js";
 
 export interface ParsedArgs {
   strip: StripState;
@@ -239,7 +240,8 @@ function fieldOpsLabel(name: string, payload: unknown): string {
     if (op === "one_of" && Array.isArray(v)) return `${name} in [${v.map(compactValue).join(", ")}]`;
     if (op === "exists") return v ? `${name} set` : `${name} empty`;
     const sym = OP_SYMBOLS[op];
-    if (sym) return `${name} ${sym} ${compactValue(v)}`;
+    // A day that follows today reads as what it means, not as the token a saved view holds.
+    if (sym) return `${name} ${sym} ${(isRelativeDay(v) ? relativeDayLabel(v) : null) ?? compactValue(v)}`;
   }
   return `${name}: {…}`;
 }

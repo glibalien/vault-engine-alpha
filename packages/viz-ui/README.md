@@ -150,6 +150,14 @@ status, the untick value is empty or a done status, or the view's type has the f
 that does not take one of them; the row then shows its status), the calendar's date fallbacks,
 and the order and colour of status values (`statusScaleFor`). A spec's own field names always win, so saved cards keep working.
 
+A view's filter can hold a day that follows today (#814): `$today`, `$today+7d`, `$today-1d`,
+wherever a field is compared with a day (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), at any depth of
+the query. `vizQueryArgs` sends it as the view holds it, and Engine reads it as the real day,
+in the owner's time zone, each time the view asks (#843), so a saved "today" view is about
+today on any day, and a view left open shows the new day at its next 30-second poll. No date
+is worked out in the client. In the filter bar such a bound is a fixed chip ("due < tomorrow")
+and never enters the date editor.
+
 A table or list with a `group_by` shows one section per value of that field, headed by the
 value and its row count: status values in their board order, the rest alphabetically, rows with
 no value in a last "—" section, and a field holding several values under its values joined, as
@@ -195,7 +203,27 @@ contracts to provide:
   a priority dot and its due day, red once past. `taskChipState` reads it all from the vault
   map (the task kind, status field and values, tick and untick values, priority and due fields),
   with the List view's rules. The host supplies the notes, the writes and a right-click menu
-  (`TaskChipSource`); without one every link stays a link.
+  (`TaskChipSource`); without one every link stays a link. A host whose source answers
+  `details()` with true gets fuller chips (#814): the scheduled day, the due day as "due
+  tomorrow", and a "blocked" mark while a task in the vault map's `taskBlockedByField` is still
+  to do (`openBlockers`). A source that has `pathOf` (the path of the note a link names) has
+  a task's blockers looked up from the task's own note, so the mark is the same wherever the
+  chip is drawn. Without `details()` a chip is drawn exactly as before.
+- A task's status change sends the status alone (#841). What follows from it, the completed day
+  the vault map may name (`taskCompletedField`), is not decided in a view: a chip's tick hands
+  its host the status, and a list's checkbox and a kanban drop send it in one `update-node`
+  call. Engine adds or removes the day on a tool write, and a host that writes notes itself
+  (the Obsidian plugin) does it in its writer, both with `completedDayChange` from
+  `@vault/contract`. A view fetches that field only when it shows it.
+- A status change lands on a note that moved on (#852). A row carries the version it was read
+  at, and rows are read again only every 30 seconds, so a line typed in the note's editor used
+  to make the next tick fail as stale until then. `useVizStatusMutate` now reads the note again
+  when its write comes back `STALE_NODE` and, while the field it is changing still holds what
+  the row showed, writes against the version just read (twice at most). When the field itself
+  was changed elsewhere it writes nothing, refreshes the rows and says so
+  (`ROW_CHANGED_ELSEWHERE`). A note saved a moment before the tick is waited for by the
+  client (`afterUnreadSave` in `@vault/query-core`), so the tick stays shown and lands a few
+  seconds later.
 
 Polling pauses while a card is collapsed or an edit/draft is active so refreshes do
 not replace state underneath an interaction.

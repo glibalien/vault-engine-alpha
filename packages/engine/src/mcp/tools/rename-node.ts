@@ -15,6 +15,7 @@ import {
   repairInboundLinks,
   StaleNodeError,
 } from '../../pipeline/execute.js';
+import { assertFileAsIndexed, indexedContentHash } from '../../pipeline/file-as-indexed.js';
 import { PipelineError } from '../../pipeline/types.js';
 import type { PipelineResult } from '../../pipeline/types.js';
 import { readFileOrNull } from '../../pipeline/file-writer.js';
@@ -274,7 +275,13 @@ export function executeRename(
           previewDiskContentHash: preview.diskHashes.get(change.nodeId),
           previewKeyOrder: preview.keyOrders.get(change.nodeId),
           previewContent: preview.contents?.get(change.nodeId),
-        } : {}),
+        } : {
+          // The linking note is written whole from what the Engine holds, so its file must be
+          // the one the Engine last read or wrote: a save the watcher has not read yet refuses
+          // the rename instead of being written over (#852). A preview checks the same in
+          // assertRenameReferenceFilesPresent.
+          expectedDiskContentHash: indexedContentHash(db, change.nodeId),
+        }),
       }, syncLogger, undoContext, fsRollback);
       if (preview) recordPreview(preview, change.nodeId, result);
       for (const diagnostic of result.referenceDiagnostics) {
@@ -316,8 +323,12 @@ export function executeRename(
 
 /**
  * Assert that every existing projection a live rename would actually rewrite
- * is still present. Dry-run batch creates have no projection yet, so callers
- * can exclude those composed nodes without weakening checks for existing ones.
+ * is still present, and is the file the Engine last read or wrote (#852): a
+ * linking note saved since the watcher last read it refuses the rename, as it
+ * refuses a merge. Dry-run batch creates have no projection yet, so callers
+ * can exclude those composed nodes without weakening checks for existing ones;
+ * `simulatedNodeIds` are the notes an earlier operation of the same preview
+ * wrote in the database only, whose indexed hash is no longer the file's.
  */
 export function assertRenameReferenceFilesPresent(
   db: Database.Database,
@@ -328,18 +339,17 @@ export function assertRenameReferenceFilesPresent(
   excludedNodeIds: ReadonlySet<string> = new Set(),
   newFilePath?: string,
   projectionPaths?: ReadonlyMap<string, string>,
+  simulatedNodeIds?: { has(nodeId: string): boolean },
 ): void {
   const effectiveTitle = newFilePath === undefined ? newTitle : titleFromFilename(newFilePath);
   const changes = planRenameReferenceChanges(db, nodeId, oldTitle, effectiveTitle, newFilePath);
   for (const change of changes) {
     if (excludedNodeIds.has(change.nodeId)) continue;
-    assertToolMutationFilePresent(db, vaultPath, {
-      source: 'tool',
-      node_id: change.nodeId,
-      file_path: projectionPaths?.get(change.nodeId) ?? (change.nodeId === nodeId
-        ? (db.prepare('SELECT file_path FROM nodes WHERE id = ?').get(nodeId) as { file_path: string }).file_path
-        : change.filePath),
-    });
+    const filePath = projectionPaths?.get(change.nodeId) ?? (change.nodeId === nodeId
+      ? (db.prepare('SELECT file_path FROM nodes WHERE id = ?').get(nodeId) as { file_path: string }).file_path
+      : change.filePath);
+    assertToolMutationFilePresent(db, vaultPath, { source: 'tool', node_id: change.nodeId, file_path: filePath });
+    if (!simulatedNodeIds?.has(change.nodeId)) assertFileAsIndexed(db, vaultPath, change.nodeId, filePath);
   }
 }
 

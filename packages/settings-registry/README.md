@@ -52,6 +52,7 @@ map existed, so an install that never touches it behaves as before.
 | Fields | `dueField` (`due`), `dateField` (`date`), `peopleField` (`people involved`), `companyField` (`company`), `priorityField` (`priority`), `scheduledField` (`scheduled`), `wikiFlagField` (`wiki`, the "make a wiki" flag) |
 | Project status | `projectStatusField` (`status`); `projectActiveStatuses` (`open`, `in-progress`), `projectDoneStatuses` (`done`), `projectBlockedStatuses` (`blocked`), `projectBacklogStatuses` (`backlog`), `projectIgnoredStatuses` (`dropped`) |
 | Task status | `taskStatusField` (`status`); `taskActiveStatuses`, `taskDoneStatuses`, `taskBlockedStatuses`, `taskBacklogStatuses`, `taskIgnoredStatuses` (same defaults); `taskTickStatus` (`done`) and `taskUntickStatus` (`open`), the values ticking and unticking a task writes |
+| More task fields | `taskProjectField`, `taskBlockedByField`, `taskCompletedField` (each empty: none). The field linking a task to its project or to the task it is part of, the field listing the tasks that must be done first, and the field holding the day a task was completed (#814). A vault's tasks need not have any of them, so each is none until you name it, and nothing is read or written by a default name |
 | Folders | `wikiDir` (`Wikis`), `topicDir` (null: the topic kind's own folder), `transcriptDir` (`Transcripts`) |
 
 The settings and attachments folders and the type key (the frontmatter key that holds a

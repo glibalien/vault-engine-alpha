@@ -22,6 +22,10 @@ export interface ProposedMutation {
   /** Existing-node fields explicitly changed by this request. Untouched
    * explicit-null markers overlay `fields` before validation. */
   touchedFields?: readonly string[];
+  /** A new note made through `create-node` or a `batch-mutate` create: fill in the default of
+   * every field its kinds define and the caller left out, required or not (#842). Read only for
+   * a create (`node_id: null`); absent, required defaults only, as before. */
+  defaults?: 'all';
   explicitNullFields?: readonly string[];    // watcher path: keys explicitly present with YAML null
   /** Keys this write states as an explicit YAML null (a bare `key:`), so the null is
    * rendered and marked rather than dropped. Settings notes use it, on the tool path and

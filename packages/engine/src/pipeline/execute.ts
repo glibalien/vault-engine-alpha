@@ -587,7 +587,7 @@ function runMutation(
       mutation.types,
       claimsByType,
       globalFields,
-      { fileCtx, skipDefaults },
+      { fileCtx, skipDefaults, allDefaults: mutation.defaults === 'all' && mutation.node_id === null },
     );
     const fieldGuessBaseline = verifiedFieldGuessState === null
       ? null

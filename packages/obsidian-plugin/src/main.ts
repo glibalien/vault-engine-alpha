@@ -23,14 +23,25 @@ import { makeModelService } from './models/discover-service.js';
 import { presentWikiReadingView } from './wiki/presentation.js';
 import { BoardSync } from './boards/board-sync.js';
 import { ProjectWikiIndex, pluginProjectWikiSources } from './wiki/project-wikis.js';
-import { VaultMapIndex, readVaultMapOver } from './engine/vault-map.js';
+import { VaultMapIndex, readVaultMap, readVaultMapOver } from './engine/vault-map.js';
 import { EngineTypeKey, readEngineTypeKey } from './engine/type-key.js';
 import { CreateWikiModal } from './wiki/create-wiki-modal.js';
 import { DossierModal, dossierKindOf, offersDossier } from './wiki/dossier-modal.js';
-import type { NoteKind } from '@vault/viz-ui';
+import { isTask, type NoteKind } from '@vault/viz-ui';
 import { CreateTopicWikiModal, engineNoteByPath } from './wiki/create-topic-wiki-modal.js';
 import { ObsidianTaskChips } from './chips/task-chips.js';
 import { chipReadingView, noteChipsExtension, type NoteChipDeps } from './chips/note-chips.js';
+import { TaskSchemaIndex, readTaskSchemaOver } from './engine/task-schema.js';
+import { lastKnownFrom, type LastKnown } from './engine/last-known.js';
+import { TaskWriter, taskKind, writeTaskFields } from './tasks/task-writer.js';
+import { convertLineToTask } from './tasks/convert-line.js';
+import { openTaskModal, type TaskModalDeps, type TaskModalInput } from './tasks/task-modal.js';
+import { taskTarget } from './tasks/target.js';
+import { pickDay } from './tasks/day-menu.js';
+import { makeBoardClient } from '@vault/board-core';
+import { makeTasksBoard, TASKS_BOARD_NAME } from './boards/tasks-board.js';
+import { TaskRelations } from './tasks/relations.js';
+import { TaskPanelView, VIEW_TYPE_TASK_PANEL } from './tasks/task-panel-view.js';
 
 export default class VaultEnginePlugin extends Plugin {
   private readonly inspectionTarget = new LastMarkdownTarget();
@@ -48,16 +59,46 @@ export default class VaultEnginePlugin extends Plugin {
   readonly typeKey = new EngineTypeKey(() => readEngineTypeKey(this.settings), Date.now, () => {
     this.rerenderReadingViews();
     this.taskChips.changed();
+    this.rememberEngineNames();
   });
+  /** The task kind's schema, known without waiting (#814): the fields and defaults a new task gets. */
+  readonly taskSchema = new TaskSchemaIndex(
+    type => readTaskSchemaOver(this.settings, type), () => this.vaultMap.current().vault.taskType);
+  /** The one writer of the task tools (#814): it makes task notes inside Obsidian, so it works offline. */
+  readonly taskWriter = new TaskWriter(this.app, {
+    // Asking for the type key starts its read, so a first use of a task command fetches it.
+    ready: () => {
+      this.vaultMap.refresh();
+      this.typeKey.current();
+      return this.vaultMap.isFromEngine() && this.typeKey.isFromEngine();
+    },
+    vault: () => { const map = this.vaultMap.current(); return { vault: map.vault, timeZone: map.timeZone }; },
+    typeKey: () => this.typeKey.current(),
+    schema: () => { this.taskSchema.refresh(); return this.taskSchema.current(); },
+  });
+  private rememberTimer: number | null = null;
+  private creatingTasksBoard = false;
   /** Links to tasks drawn as task chips in chat, Boards and notes (#564): one source, so a tick
    *  anywhere moves every chip for that task. Reads and writes the frontmatter Obsidian has. */
   readonly taskChips = new ObsidianTaskChips(this.app, {
     vault: () => { const map = this.vaultMap.current(); return { vocabulary: map.vault, timeZone: map.timeZone }; },
     typeKey: () => this.typeKey.current(),
+    details: () => this.settings.taskChipDetails,
+    write: (file, fields, seen) => {
+      const map = this.vaultMap.current();
+      return writeTaskFields(this.app, file, fields, seen, taskKind(this.typeKey.current(), map.vault, map.timeZone));
+    },
+    tools: () => this.settings.taskTools,
+    edit: file => this.openTask({ mode: 'edit', file }),
+    pickDay: (title, current) => pickDay(this.app, title, current),
   });
+  /** How tasks relate to notes and to each other, for the task panel: worked out when a panel asks. */
+  readonly taskRelations = new TaskRelations(this.app, this.taskChips);
 
   async onload(): Promise<void> {
     await this.loadSettings();
+    // First: it puts the names last read from Engine in place, before anything reads them.
+    this.registerTasks();
     this.registerMarkdownPostProcessor((el, ctx) => {
       this.vaultMap.refresh();
       presentWikiReadingView(el, ctx, this.vaultMap.current().vault.wikiType, this.typeKey.current());
@@ -156,6 +197,8 @@ export default class VaultEnginePlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
+    // What was remembered of Engine's names came from the Engine at the old address.
+    if (this.inspectionConnection.url !== this.settings.engineUrl) delete this.settings.lastKnown;
     await this.saveData(this.settings);
     const engineChanged = this.inspectionConnection.url !== this.settings.engineUrl || this.inspectionConnection.token !== this.settings.token;
     if (engineChanged
@@ -164,9 +207,12 @@ export default class VaultEnginePlugin extends Plugin {
       this.inspectionConnection = { url: this.settings.engineUrl, token: this.settings.token,
         curatorUrl: this.settings.curatorUrl, curatorToken: this.settings.curatorToken };
       this.projectWikis.reset();
-      // The vault map came from the old Engine.
-      if (engineChanged) this.vaultMap.reset();
+      // The vault map and the task schema came from the old Engine.
+      if (engineChanged) { this.vaultMap.reset(); this.taskSchema.reset(); }
       this.typeKey.reset();
+      // Unless the address is the same and only the credentials changed: then the kept copy is
+      // still this Engine's, and stays in use until it answers (it was dropped above otherwise).
+      this.seedLastKnown();
       for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PROVENANCE)) {
         if (leaf.view instanceof ProvenanceView) leaf.view.connectionSettingsChanged();
       }
@@ -183,6 +229,8 @@ export default class VaultEnginePlugin extends Plugin {
     const path = this.inspectionTarget.currentPath();
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PROVENANCE))
       if (leaf.view instanceof ProvenanceView) leaf.view.follow(path);
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TASK_PANEL))
+      if (leaf.view instanceof TaskPanelView) leaf.view.follow(path);
   }
 
   async inspectCurrentNote(): Promise<void> {
@@ -242,6 +290,159 @@ export default class VaultEnginePlugin extends Plugin {
     };
     this.registerMarkdownPostProcessor((el, ctx) => chipReadingView(el, ctx, noteChips));
     this.registerEditorExtension(noteChipsExtension(noteChips));
+  }
+
+  /**
+   * Task tools (#814). Two things, both here so `onload` has one call to make:
+   *
+   * - What the plugin last read from Engine (the vault map, the type key, the task kind's schema) is
+   *   put in place before Engine answers, and kept in `data.json` whenever a read changes it. After
+   *   a restart with Engine unreachable, chips and task tools still use the vault's own names.
+   * - The task commands, each shown only while the "Task tools" setting is on.
+   */
+  private registerTasks(): void {
+    this.seedLastKnown();
+    this.register(this.vaultMap.subscribe(() => {
+      this.rememberEngineNames();
+      // Another task kind has another schema.
+      if (this.settings.taskTools) this.taskSchema.refresh();
+    }));
+    this.register(this.taskSchema.subscribe(() => this.rememberEngineNames()));
+    this.register(() => { if (this.rememberTimer !== null) window.clearTimeout(this.rememberTimer); });
+    if (this.settings.taskTools) this.taskSchema.refresh();
+
+    // Registered whatever the setting says, so a panel in a saved layout comes back.
+    this.registerView(VIEW_TYPE_TASK_PANEL, leaf => new TaskPanelView(leaf, this));
+    this.addCommand({
+      id: 'open-task-panel',
+      name: 'Open task panel',
+      checkCallback: (checking) => {
+        if (!this.settings.taskTools) return false;
+        if (!checking) void this.activateView(VIEW_TYPE_TASK_PANEL);
+        return true;
+      },
+    });
+    this.addCommand({
+      id: 'create-task',
+      name: 'Create task',
+      checkCallback: (checking) => {
+        if (!this.settings.taskTools) return false;
+        if (!checking) this.openTask({ mode: 'create' });
+        return true;
+      },
+    });
+    this.addCommand({
+      id: 'edit-task',
+      name: 'Edit task',
+      checkCallback: (checking) => {
+        if (!this.settings.taskTools) return false;
+        const file = taskTarget(this.app, this.taskChips, this.app.workspace.activeEditor?.editor ?? null, this.app.workspace.getActiveFile());
+        if (file === null) return false;
+        if (!checking) this.openTask({ mode: 'edit', file });
+        return true;
+      },
+    });
+    this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+      if (!this.settings.taskTools || !(file instanceof TFile) || file.extension.toLowerCase() !== 'md') return;
+      if (!isTask(this.taskChips.factsOf(file), this.taskChips.vocabulary())) return;
+      menu.addItem(item => item.setTitle('Edit task').setIcon('pencil').onClick(() => this.openTask({ mode: 'edit', file })));
+    }));
+    this.addCommand({
+      id: 'create-tasks-board',
+      name: 'Create the Tasks board',
+      checkCallback: (checking) => {
+        if (!this.settings.taskTools) return false;
+        if (!checking) void this.createTasksBoard();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: 'convert-line-to-task',
+      name: 'Convert line to task',
+      editorCheckCallback: (checking, editor, ctx) => {
+        if (!this.settings.taskTools) return false;
+        if (!checking) {
+          void convertLineToTask(this.app, editor, ctx.file?.path ?? '', {
+            writer: this.taskWriter,
+            schema: () => this.taskSchema.current(),
+            vault: () => { const map = this.vaultMap.current(); return { vault: map.vault, timeZone: map.timeZone }; },
+            notify: message => { new Notice(message); },
+          });
+        }
+        return true;
+      },
+    });
+  }
+
+  /**
+   * Make the starter Tasks board (#814) and show the Boards pane. A board is Engine's, so this
+   * needs Engine, and the names its views use are read from it first.
+   */
+  private async createTasksBoard(): Promise<void> {
+    // One at a time: a second run started before the first has saved would find no Tasks board
+    // either, and make another.
+    if (this.creatingTasksBoard) return;
+    this.creatingTasksBoard = true;
+    let conn;
+    try {
+      conn = await connectEngine(this.settings.engineUrl, this.settings.token);
+      const { vault } = await readVaultMap(conn.call);
+      const result = await makeTasksBoard(makeBoardClient(conn.call), vault, () => crypto.randomUUID());
+      if (result.made) new Notice(`Made the board “${TASKS_BOARD_NAME}” with ${result.views} views. Pick it in the Boards pane.`);
+      else if (result.reason === 'exists') new Notice(`A board named “${TASKS_BOARD_NAME}” is there already. Pick it in the Boards pane.`);
+      else { new Notice('Your vault map names no task kind, so there is nothing to put on a Tasks board.'); return; }
+      await this.activateView(VIEW_TYPE_BOARD);
+    } catch (e) {
+      new Notice(`Couldn't make the Tasks board: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      await conn?.close().catch(() => {});
+      this.creatingTasksBoard = false;
+    }
+  }
+
+  /** Put the names last read from the Engine at this address in place, until it answers again. */
+  private seedLastKnown(): void {
+    const known = lastKnownFrom(this.settings.lastKnown, this.settings.engineUrl);
+    if (!known) return;
+    this.vaultMap.seed(known.vaultMap);
+    this.typeKey.seed(known.typeKey);
+    this.taskSchema.seed(known.taskSchema);
+  }
+
+  /** Open the task dialog: a new task, or an existing one to edit (#814). */
+  openTask(input: TaskModalInput): void {
+    const deps: TaskModalDeps = {
+      writer: this.taskWriter,
+      schema: () => this.taskSchema.current(),
+      vault: () => { const map = this.vaultMap.current(); return { vault: map.vault, timeZone: map.timeZone }; },
+      typeKey: () => this.typeKey.current(),
+      notify: (message) => { new Notice(message); },
+    };
+    openTaskModal(this.app, deps, input);
+  }
+
+  /** Keep what was read from Engine for the next start (registerTasks), a moment after it changes. */
+  private rememberEngineNames(): void {
+    if (this.rememberTimer !== null) window.clearTimeout(this.rememberTimer);
+    this.rememberTimer = window.setTimeout(() => {
+      this.rememberTimer = null;
+      void (async () => {
+        const engineUrl = this.settings.engineUrl;
+        // Wait for the reads on their way: a map or a key that lands equal to what is shown tells
+        // no one, so a copy skipped now would never be taken.
+        await this.vaultMap.load();
+        const typeKey = await this.typeKey.load();
+        // Only what this Engine answered: after a change of address the old map is still shown
+        // until the new one is read, and must not be kept under the new address. And only whole:
+        // a copy with the map but a guessed type key would read no note's types after a restart.
+        if (engineUrl !== this.settings.engineUrl || !this.vaultMap.isRead() || !this.typeKey.isKnown()) return;
+        const next: LastKnown = { engineUrl, vaultMap: this.vaultMap.current(), typeKey, taskSchema: this.taskSchema.current() };
+        if (JSON.stringify(next) === JSON.stringify(this.settings.lastKnown)) return;
+        this.settings.lastKnown = next;
+        // The settings as they are, without saveSettings' connection checks: nothing the user set changed.
+        await this.saveData(this.settings);
+      })();
+    }, 1_000);
   }
 
   /** The "Task chips in notes" setting changed: draw open notes again, with or without chips. */

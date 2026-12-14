@@ -190,15 +190,31 @@ describe('a typed value that fails validation survives later writes (#501)', () 
       expect(read('a.md')).toBe(task('scores:\n  - 1\n  - two\n', 'Edited\n'));
     });
 
-    it('keeps a value that fails validation typed after the watcher last read the file; a valid one is replaced as before', async () => {
+    it('a tool edit of a file saved since the watcher last read it is refused, and the save kept whole (#852)', async () => {
       type('a.md', task('size: 2\n'));
       // Saved, but not read by the watcher yet when the tool writes.
+      const saved = task('status: bogus\nsize: 2\ndone: true\n');
+      writeFileSync(join(vaultPath, 'a.md'), saved, 'utf-8');
+
+      // Before #852 this went through: the failing status was kept, and `done: true`, a
+      // valid value the watcher had not read, was dropped without a word.
+      const refused = await call('update-node', { file_path: 'a.md', set_fields: { size: 3 } });
+      expect(refused.error).toMatchObject({ code: 'CONTENT_HASH_MISMATCH', details: { unread_file_change: true } });
+      expect(read('a.md')).toBe(saved);
+      expect(stored('a.md')).toEqual({ size: 2 });
+    });
+
+    it('a pipeline write with no guard on the file keeps a failing value typed since the watcher read it', () => {
+      // What update-node did before #852, and what the Engine's other writers still do when
+      // they pass no disk guard: the failing value stays, the unread valid one is replaced.
+      type('a.md', task('size: 2\n'));
       writeFileSync(join(vaultPath, 'a.md'), task('status: bogus\nsize: 2\ndone: true\n'), 'utf-8');
 
-      await ok('update-node', { file_path: 'a.md', set_fields: { size: 3 } });
+      executeMutation(db, writeLock, vaultPath, {
+        source: 'tool', node_id: nodeId('a.md'), file_path: 'a.md', title: 'a',
+        types: ['task'], fields: { size: 3 }, touchedFields: ['size'], body: 'Body\n',
+      });
 
-      // The watcher would have rejected the status and stored nothing for it, so the
-      // write keeps it; the valid value it has not read is replaced, as before #501.
       expect(read('a.md')).toBe(task('status: bogus\nsize: 3\n'));
       expect(stored('a.md')).toEqual({ size: 3 });
     });

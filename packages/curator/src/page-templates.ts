@@ -30,12 +30,14 @@ export const PAGE_TEMPLATES: Readonly<Record<ThemedPageKind, PageTemplate>> = {
   timeline: {
     description: 'Dated events and milestones in order.',
     headings: ['Upcoming', 'Recent', 'Earlier'],
-    guidance: 'Order dated events; label proposed, agreed and occurred events distinctly.',
+    // Code draws the page's chart from entries in this shape (#550, `src/page-charts.ts`).
+    guidance: 'Order dated events; label proposed, agreed and occurred events distinctly. Start each event with its date and status in bold, then what happened: "- **YYYY-MM-DD (occurred).** What happened." Write a span as "**YYYY-MM-DD to YYYY-MM-DD (agreed).**". An event the sources date only by month or less exactly is written in words, as they give it.',
   },
   'stakeholder-map': {
     description: 'The people and organizations involved and how they relate to the subject.',
     headings: ['People', 'Organizations', 'Relationships'],
-    guidance: 'Describe sourced roles and relationships without inferred commitments.',
+    // Code draws the page's chart from the block (#550, `src/page-charts.ts`) and takes the block out.
+    guidance: 'Describe sourced roles and relationships without inferred commitments. End the page with a ```relationships code block that lists the relationships between two people or organizations that the sources state, one per line as "Name | relationship | Name": the names as the page writes them, the relationship in a few words (reports to, covers for, owns the relationship with). Give at most 12, the most important first; leave out a relationship no source states. Code draws them as a chart and removes the block.',
   },
   spotlight: {
     description: 'One focused subject (a deliverable, system, event or idea) and why it matters.',

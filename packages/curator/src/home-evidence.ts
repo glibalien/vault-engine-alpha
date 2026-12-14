@@ -1,4 +1,5 @@
 import { bindWikiStageClient, type ResolvedWikiStagePolicy } from './wiki-output-policy.js';
+import { openTimeline } from './page-charts.js';
 import { recordWikiReadFallback } from './fallbacks.js';
 import { buildHomeRequest } from './home-request.js';
 import { readCaptureLimits, type CaptureLimits } from './provenance-budget.js';
@@ -273,7 +274,7 @@ export async function prepareHomeEvidence(input: HomeEvidenceInput): Promise<Rec
     const omissionCounts: Record<string, number> = {};
     for (const omission of selected.budgetOmissions) omissionCounts[omission.code] = (omissionCounts[omission.code] ?? 0) + 1;
     return { text: selected.text, provenance: selected.collector, nodes: readNodes, memories: curatorMemories,
-      contacts: evidenceForSynthesis.contacts, conflicts,
+      contacts: evidenceForSynthesis.contacts, conflicts, timeline: openTimeline(evidenceForSynthesis),
       homeBudget: Object.freeze({ ...homeContext, omissionCounts: Object.freeze(omissionCounts) }) };
   }
 
@@ -286,6 +287,7 @@ export async function prepareHomeEvidence(input: HomeEvidenceInput): Promise<Rec
     memories: curatorMemories,
     contacts: evidenceForSynthesis.contacts,
     conflicts,
+    timeline: openTimeline(evidenceForSynthesis),
   };
 }
 

@@ -183,6 +183,24 @@ describe("promoteFragments", () => {
     expect(remaining[0]!.payload).toEqual({ ne: 5 });
     expect(remaining[0]!.fieldName).toBe("estimate");
   });
+  it("never turns a day that follows today into a date chip: the bound stays the caller's (#814)", () => {
+    const dated: Schema = { ...schema, fields: [...schema.fields, field("due", { type: "date" })] };
+    // Both bounds follow today: nothing to edit as dates, so the whole filter stays as it is.
+    const both = frags({ fields: { due: { gte: "$today", lte: "$today+7d" } } });
+    expect(promoteFragments(both, dated, new Set())).toEqual({ remaining: both, added: [] });
+    // One fixed bound becomes the chip's; the other stays a fixed chip beside it.
+    const mixed = promoteFragments(frags({ fields: { due: { gte: "2026-12-01", lte: "$today" } } }), dated, new Set());
+    expect(mixed.added).toEqual([{ field: "due", state: { gte: "2026-12-01", lte: "" } }]);
+    expect(mixed.remaining.map(f => [f.fieldName, f.payload])).toEqual([["due", { lte: "$today" }]]);
+    // The fixed chip reads as what the day means.
+    expect(summarizeFragment(mixed.remaining[0]!).label).toBe("due ≤ today");
+    const labels = frags({ fields: { a: { lt: "$today+1d" }, b: { gte: "$today-1d" }, c: { lt: "$today+8d" }, d: { gt: "$today-30d" } } })
+      .map(f => summarizeFragment(f).label);
+    expect(labels).toEqual(["a < tomorrow", "b ≥ yesterday", "c < today + 8 days", "d > today − 30 days"]);
+    // And the query goes back out as it came in.
+    const args = { types: ["task"], fields: { due: { gte: "$today", lt: "$today+8d" } } };
+    expect(composeArgs(sourceOf(parseArgs(args)))).toMatchObject(args);
+  });
   it("keeps fragments for unknown fields and non-expressible ops", () => {
     const input = frags({ fields: { nosuch: { eq: "x" }, location: { ne: "y" } } });
     const { remaining, added } = promoteFragments(input, schema, new Set());

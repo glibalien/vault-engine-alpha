@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { DossierPreview, WikiRebuildStatus } from '@vault/query-core';
 import { costWith, useDossierBuild, type DossierBuildEnd, type DossierBuildPhase, type DossierBuildProps } from './use-dossier-build.js';
 import { Icon } from './icon.js';
-import { aheadInLane, BUILD_TIME, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { aheadInLane, BUILD_TIME, notStartedYet, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { BuildSent } from './BuildSent.js';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -52,15 +53,15 @@ function headingOf(phase: DossierBuildPhase, rebuild: boolean, page: string, tit
   }
 }
 
+const BUILD = 'Build dossier', REBUILD = 'Rebuild dossier';
+
 /** Where a build in flight stands, in a sentence. */
 function runningLine(status: WikiRebuildStatus | null, page: string): string {
   if (waitingInLane(status, page)) {
     const ahead = aheadInLane(status, page);
     return `Curator is finishing ${ahead ? `“${ahead}”` : 'other work'} first. This build starts after it.`;
   }
-  return status?.in_progress
-    ? `Curator is writing it now. ${BUILD_TIME.dossier}`
-    : `Sent to Curator. ${BUILD_TIME.dossier}`;
+  return status?.in_progress ? `Curator is writing it now. ${BUILD_TIME.dossier}` : BUILD_TIME.dossier;
 }
 
 /** What a build changes on the page, from the dry run. */
@@ -187,10 +188,10 @@ export function DossierBuild(props: DossierBuildProps) {
         </label>
         <p className="vp-hint">{webHint(offer, searching, title)}</p>
       </>}
-      <p className="vp-free"><Icon name="b-circle-check" />This check was free. Nothing has been spent yet.</p>
+      <p className="vp-free"><Icon name="b-circle-check" />{notStartedYet(rebuild ? REBUILD : BUILD)}</p>
     </>}
     {phase === 'starting' && <p role="status">Starting…</p>}
-    {phase === 'running' && <p role="status" className="vp-lede">{runningLine(status, page)}</p>}
+    {phase === 'running' && <BuildSent queued={!status?.in_progress || waitingInLane(status, page)}>{runningLine(status, page)}</BuildSent>}
     {phase === 'finished' && <p role="status" className="vp-lede">{outcome(ended, page)}</p>}
     {phase === 'running' && <p className="vp-hint">{whileItRuns(rebuild ? 'dossier' : 'first dossier')}</p>}
     <div className="vp-dialog-buttons">
@@ -198,7 +199,7 @@ export function DossierBuild(props: DossierBuildProps) {
       <button onClick={props.onClose}>{offer ? 'Cancel' : 'Close'}</button>
       {offer && <button className="mod-cta" disabled={phase !== 'ready' || !priced!.fits} title="Uses Curator's budget"
         onClick={() => void state.confirm(on, offer.web?.can_search ? searching : undefined)}>
-        <Icon name="b-coins" />{rebuild ? 'Rebuild dossier' : 'Build dossier'}
+        <Icon name="b-coins" />{rebuild ? REBUILD : BUILD}
       </button>}
       {written && props.onOpenPage && <button className="mod-cta" onClick={() => props.onOpenPage!(page)}>Open the dossier</button>}
     </div>

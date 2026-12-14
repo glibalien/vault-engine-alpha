@@ -425,3 +425,81 @@ p.ve-wiki-retained-action {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+
+/* Task dialog (#814): one form that makes and edits a task. Obsidian's own variables: a modal is
+   outside the board's token bridge. */
+.vt-modal { width: min(640px, 92vw); }
+.vt-form, .vt-fields { display: flex; flex-direction: column; gap: 12px; }
+.vt-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.vt-form .vt-title {
+  width: 100%; height: auto; padding: 6px 10px;
+  font-size: var(--font-ui-large, 1.15em); font-weight: var(--font-semibold, 600);
+}
+.vt-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.vt-rest { display: flex; flex-direction: column; gap: 10px; }
+.vt-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vt-rest .vt-field { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: start; gap: 10px; }
+.vt-label { font-size: var(--font-ui-small, 0.85em); color: var(--text-muted); }
+.vt-rest .vt-label { padding-block-start: 6px; }
+.vt-form .vt-input { width: 100%; min-width: 0; }
+.vt-day { display: flex; align-items: center; gap: 4px; }
+.vt-clear { flex-shrink: 0; padding: 2px 6px; }
+.vt-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-block: 4px; }
+.vt-check { display: inline-flex; align-items: center; gap: 5px; }
+.vt-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vt-link {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 1px 4px 1px 9px; border-radius: 999px;
+  background: var(--background-modifier-hover); border: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-small, 0.9em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vt-form .vt-link-x {
+  height: auto; padding: 0 4px; border: 0; box-shadow: none; background: transparent;
+  color: var(--text-muted); cursor: pointer; line-height: 1.2;
+}
+.vt-link-x:hover { color: var(--text-normal); }
+.vt-links-box { position: relative; flex: 1 1 160px; min-width: 120px; }
+.vt-options {
+  position: absolute; z-index: var(--layer-popover, 30); inset-inline: 0; top: calc(100% + 2px);
+  margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto;
+  background: var(--background-primary); border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px); box-shadow: var(--shadow-s);
+}
+.vt-option { display: flex; justify-content: space-between; gap: 10px; padding: 4px 8px; border-radius: var(--radius-s, 4px); cursor: pointer; }
+.vt-option.is-active, .vt-option:hover { background: var(--background-modifier-hover); }
+.vt-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-option-folder { flex-shrink: 0; color: var(--text-faint); font-size: var(--font-ui-smaller, 0.8em); }
+.vt-form .vt-body { width: 100%; min-height: 110px; resize: vertical; font-family: var(--font-text); }
+.vt-problem { margin: 0; color: var(--text-error); }
+.vt-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.vt-actions .vt-open { margin-inline-end: auto; }
+.vt-hint { color: var(--text-faint); font-size: var(--font-ui-smaller, 0.8em); }
+.vt-discard-text { margin-inline-end: auto; color: var(--text-muted); }
+.vt-day-form { display: flex; align-items: center; gap: 8px; }
+
+/* Task panel (#814): a note's tasks beside the note. Rows are task chips. */
+.vt-panel-view { padding: 0; }
+.vt-panel { display: flex; flex-direction: column; gap: 14px; padding: 12px; }
+.vt-panel-own { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vt-panel-own .vz-chip { min-width: 0; }
+.vt-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 6px; }
+.vt-panel-title, .vt-panel-sub {
+  margin: 0; font-size: var(--font-ui-small, 0.85em); font-weight: var(--font-semibold, 600);
+  color: var(--text-muted); text-transform: none;
+}
+.vt-panel-sub { margin-block: 10px 6px; font-weight: var(--font-normal, 400); }
+.vt-panel-count { color: var(--text-faint); font-weight: var(--font-normal, 400); margin-inline-start: 2px; }
+.vt-panel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.vt-panel-row { min-width: 0; }
+/* A row is as wide as the panel, whatever its title's length: the title takes the room and the
+   priority and days sit at the end. (A chip sized to its content, as in a sentence, wraps a short
+   title: its width is worked out from the text, before the title's room is.) In a narrow sidebar
+   the title keeps room to be read, and the days wrap under it. */
+.vt-panel-row .vz-chip, .vt-panel-own .vz-chip { max-width: 100%; flex-wrap: wrap; row-gap: 0; border-radius: 12px; }
+.vt-panel-row .vz-chip { display: flex; }
+.vt-panel-own .vz-chip { flex: 1 1 auto; }
+.vt-panel-row .vz-chip-title, .vt-panel-own .vz-chip-title { flex: 1 1 9em; }
+.vt-panel-none { margin: 0; color: var(--text-faint); font-size: var(--font-ui-small, 0.85em); }
+.vt-panel-closed { margin-block-start: 10px; }
+.vt-panel-closed > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small, 0.85em); margin-block-end: 6px; }
+.vt-panel .vt-panel-new, .vt-panel .vt-panel-edit { height: auto; padding: 2px 8px; font-size: var(--font-ui-smaller, 0.8em); flex-shrink: 0; }

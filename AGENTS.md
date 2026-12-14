@@ -72,9 +72,18 @@ shared library when it is genuinely shared. Do not introduce a new package for o
   extraction where its package guidance explicitly permits it.
 - Curator and other clients mutate vault state only through Engine MCP tools, never by
   editing vault Markdown or the Engine SQLite database directly. One exception, the owner's
-  (2026-12-12, #564): the Obsidian plugin runs inside Obsidian, and its task chips edit a task
-  note's frontmatter there (as task plugins do) so ticking works when Engine can't be reached.
-  Engine indexes those as ordinary note edits. Nothing else in the plugin writes Markdown.
+  (2026-12-12, #564; widened 2026-12-13, #814): the Obsidian plugin runs inside Obsidian, and
+  its task tools write task notes there (as task plugins do) so tasks work when Engine can't be
+  reached. They make a task note, edit a task note's frontmatter and text, rename it, and put a
+  link where a converted line was. Engine indexes those as ordinary note edits. Every one of
+  those file writes is in one module, `packages/obsidian-plugin/src/tasks/task-writer.ts`, and
+  a test (`test/writes.test.ts`) fails when another module of the plugin writes to the vault.
+  Nothing else in the plugin writes Markdown, and task tools write nothing but task notes: the
+  writer checks the note is a task as it writes, and leaves one that is not. The exception is
+  for the editor and its side tools only (the owner's line, 2026-12-13, #840: what reads the
+  note writes the note, what reads Engine writes through Engine). A pane that shows Engine's
+  data, such as Boards and chat, changes a task through Engine's tools, the task chips drawn in
+  it included; the same test fails when such a pane is handed the chips that write the note.
 - Preserve public MCP contracts across Engine, Contract, Curator, Obsidian, and shared UI.
   When changing a wire type or tool envelope, trace and test every consumer.
 - Do not use the deprecated standalone `<owner-home>/projects/vault-curator` or

@@ -66,6 +66,10 @@ export async function readVaultMapOver(settings: Pick<VaultPluginSettings, 'engi
  */
 export class VaultMapIndex {
   private map: VaultMap;
+  /** A read has succeeded: a stored copy is no longer taken (seed). */
+  private landed = false;
+  /** A stored copy was put in place (seed) and no read has replaced it. */
+  private seeded = false;
   private readAt = -Infinity;
   private loading: Promise<void> | null = null;
   private generation = 0;
@@ -97,6 +101,24 @@ export class VaultMapIndex {
     return this.map;
   }
 
+  /**
+   * Use a stored map (the plugin's last read, kept across restarts) until a read lands, so the
+   * vault's own names are known at once and when Engine can't be reached. Ignored once a read has
+   * landed: that is newer.
+   */
+  seed(map: VaultMap): void {
+    if (this.landed) return;
+    this.seeded = true;
+    this.set(map);
+  }
+
+  /** Whether the map was read from the current Engine connection (not a default or a stored copy). */
+  isRead(): boolean { return this.landed; }
+
+  /** Whether the map is this Engine's: read from it, or the copy kept from an earlier read. False
+   *  while it is still the defaults, and after the connection changed until the new Engine answers. */
+  isFromEngine(): boolean { return this.landed || this.seeded; }
+
   /** Called whenever the map changes. Returns the unsubscribe. */
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -110,6 +132,8 @@ export class VaultMapIndex {
    */
   reset(): void {
     this.generation++;
+    this.landed = false;
+    this.seeded = false;
     this.readAt = -Infinity;
     this.loading = null;
     this.refresh();
@@ -119,7 +143,7 @@ export class VaultMapIndex {
     const generation = this.generation;
     try {
       const map = await this.read();
-      if (generation === this.generation) this.set(map);
+      if (generation === this.generation) { this.landed = true; this.set(map); }
     } catch { /* Keep the last known map. */ } finally {
       // Success and failure both wait out the TTL: no hammering an unreachable Engine.
       if (generation === this.generation) { this.readAt = this.now(); this.loading = null; }

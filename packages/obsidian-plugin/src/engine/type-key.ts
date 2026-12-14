@@ -73,6 +73,10 @@ export class EngineTypeKey {
   private key = DEFAULT_TYPE_KEY;
   private known = false;
   private loading = false;
+  /** A stored copy was put in place (seed) and no read has replaced it. */
+  private seeded = false;
+  /** The read on its way, for a caller that waits for it (load). */
+  private pending: Promise<void> = Promise.resolve();
   private failedAt = -Infinity;
   private generation = 0;
 
@@ -87,17 +91,43 @@ export class EngineTypeKey {
     return this.key;
   }
 
+  /**
+   * Use a stored key (the plugin's last read, kept across restarts) until Engine has been read:
+   * the key is asked for again, and `onChange` hears if it turns out to be another. Ignored once
+   * a read has succeeded. Silent: it is called before anything is drawn.
+   */
+  seed(key: string): void {
+    if (this.known || key.trim() === '') return;
+    this.key = key;
+    this.seeded = true;
+  }
+
+  /** Whether Engine has been read (not a default or a stored copy). */
+  isKnown(): boolean { return this.known; }
+
+  /** Whether the key is this Engine's: read from it, or the copy kept from an earlier read. False
+   *  while it is still the default, which a write must not trust. */
+  isFromEngine(): boolean { return this.known || this.seeded; }
+
+  /** The key once Engine has been asked, when it has not answered yet. Never rejects: after a
+   *  failed read it is the last known key, and `isKnown()` says which it was. */
+  async load(): Promise<string> {
+    this.refresh();
+    await this.pending;
+    return this.key;
+  }
+
   /** Forget the key: the connection settings changed. */
   reset(): void {
     this.generation++;
-    this.key = DEFAULT_TYPE_KEY; this.known = false; this.loading = false; this.failedAt = -Infinity;
+    this.key = DEFAULT_TYPE_KEY; this.known = false; this.seeded = false; this.loading = false; this.failedAt = -Infinity;
   }
 
   private refresh(): void {
     if (this.known || this.loading || this.now() - this.failedAt < RETRY_MS) return;
     const generation = this.generation;
     this.loading = true;
-    void (async () => {
+    this.pending = (async () => {
       try {
         const key = await this.read();
         if (generation === this.generation) {

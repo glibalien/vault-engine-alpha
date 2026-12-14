@@ -29,6 +29,12 @@ export interface ViewVocabulary {
   dateField: string | null;
   scheduledField: string | null;
   priorityField: string | null;
+  /** The field linking a task to its project or parent task (#814). None unless the vault names it. */
+  taskProjectField: string | null;
+  /** The field listing the tasks that must be done first (#814). None unless the vault names it. */
+  taskBlockedByField: string | null;
+  /** The field holding the day a task was completed (#814). None unless the vault names it. */
+  taskCompletedField: string | null;
 }
 
 /** The vault map's defaults: the names the views used before the map existed. */
@@ -51,6 +57,9 @@ export const DEFAULT_VIEW_VOCABULARY: ViewVocabulary = {
   dateField: 'date',
   scheduledField: 'scheduled',
   priorityField: 'priority',
+  taskProjectField: null,
+  taskBlockedByField: null,
+  taskCompletedField: null,
 };
 
 /** The named fields, in order, without the ones that are none. */

@@ -1,9 +1,12 @@
 import { marked, type Token } from 'marked';
+import { relationshipChartsAsBlocks, withoutDrawnCharts } from './page-charts.js';
 
 const MARKER = /<!--\s*\/?ve:(?:managed|live):/;
 
-/** Extract context without teaching the model to copy Engine's control syntax or Log. */
-export function pageNarrativeContext(body: string): string {
+/** Extract context without teaching the model to copy Engine's control syntax or Log. Charts code drew
+ *  are left out (#550); with `keepRelationships`, a stakeholder map's comes back as the `relationships`
+ *  block it was drawn from, for the page's own writer to carry forward. */
+export function pageNarrativeContext(body: string, keepRelationships = false): string {
   const seen = new Set<string>();
   const context = body.replace(/<!--\s*ve:(managed|live):([^<>\r\n]+?)\s*-->([\s\S]*?)<!--\s*\/ve:(managed|live):([^<>\r\n]+?)\s*-->/g,
     (_block, kind: string, name: string, content: string, endKind: string, endName: string) => {
@@ -16,7 +19,9 @@ export function pageNarrativeContext(body: string): string {
       return kind === 'live' || name.trim() === 'Log' ? '\n\n' : `\n\n${content.trim()}\n\n`;
     });
   if (MARKER.test(context)) throw new Error('Existing wiki section boundaries require repair');
-  return context.trim();
+  // A chart code drew is redrawn at each build from the text beside it: no model reads it (#550).
+  const narrative = context.trim();
+  return withoutDrawnCharts(keepRelationships ? relationshipChartsAsBlocks(narrative) : narrative).trim();
 }
 
 /** Evidence reaches the model JSON-encoded, so it can copy a quoted note title into a link as

@@ -5,6 +5,7 @@
 // vitest-only.
 
 import { StateField } from '@codemirror/state';
+import { parse as parseYamlText, stringify as stringifyYamlValue } from 'yaml';
 
 export const requestUrl = async (): Promise<{ status: number; headers: Record<string, string>; text: string }> => {
   throw new Error('obsidian.requestUrl stub called — inject a `post` in tests');
@@ -33,13 +34,35 @@ export class SuggestModal<T> {
   }
 }
 
+/** Built as Obsidian 1.15 builds a modal: a container holding the dimmed background and the dialog,
+ *  whose × closes it. Off macOS a click on the background goes to `onClickOutside`, which closes it
+ *  (on macOS the background's own click handler closes it); Escape is Obsidian's keymap, not modelled. */
 export class Modal {
-  contentEl: HTMLElement = document.createElement('div');
-  constructor(public app: unknown) {}
+  containerEl: HTMLElement = document.createElement('div');
+  bgEl: HTMLElement;
+  modalEl: HTMLElement;
+  titleEl: HTMLElement;
+  contentEl: HTMLElement;
+  constructor(public app: unknown) {
+    this.containerEl.className = 'modal-container';
+    this.bgEl = this.containerEl.appendChild(document.createElement('div'));
+    this.bgEl.className = 'modal-bg';
+    this.modalEl = this.containerEl.appendChild(document.createElement('div'));
+    this.modalEl.className = 'modal';
+    const x = this.modalEl.appendChild(document.createElement('div'));
+    x.className = 'modal-close-button';
+    x.addEventListener('click', () => this.close());
+    this.titleEl = this.modalEl.appendChild(document.createElement('div'));
+    this.titleEl.className = 'modal-title';
+    this.contentEl = this.modalEl.appendChild(document.createElement('div'));
+    this.contentEl.className = 'modal-content';
+    this.bgEl.addEventListener('click', e => this.onClickOutside(e));
+  }
   open(): void { this.onOpen(); }
   close(): void { this.onClose(); }
   onOpen(): void {}
   onClose(): void {}
+  onClickOutside(e: MouseEvent): void { if (!e.defaultPrevented) this.close(); }
 }
 
 export class Notice {
@@ -55,7 +78,17 @@ export class DropdownComponent {
   setValue(_value: string): this { return this; }
 }
 
-export class TFile { path=''; extension='md'; }
+export class TAbstractFile { path=''; name=''; }
+export class TFile extends TAbstractFile { extension='md'; basename=''; }
+export class TFolder extends TAbstractFile { children: TAbstractFile[] = []; }
+
+/** Obsidian's path clean-up: one kind of slash, none doubled, none at either end. */
+export const normalizePath = (path: string): string =>
+  path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '') || '/';
+
+/** Obsidian writes frontmatter as block YAML; a link is quoted and a date is not. */
+export const stringifyYaml = (value: unknown): string => stringifyYamlValue(value, { lineWidth: 0 });
+export const parseYaml = (text: string): unknown => parseYamlText(text);
 export class MarkdownView { file:TFile|null=null; }
 export class ItemView {
  contentEl=document.createElement('div');

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from '@testing-library/react';
-import { EditorState, EditorSelection } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorState, EditorSelection, RangeSetBuilder, type Extension } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { StreamLanguage } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { editorInfoField, editorLivePreviewField } from 'obsidian';
@@ -24,6 +24,7 @@ function deps(enabled = true) {
   };
   const chips = new ObsidianTaskChips(app as never, {
     vault: () => ({ vocabulary: DEFAULT_VIEW_VOCABULARY, timeZone: null }), typeKey: () => 'types', notify: () => {},
+    write: async () => {},
   });
   const open = vi.fn<(link: string, sourcePath: string) => void>();
   return { chips, enabled: () => enabled, open } satisfies NoteChipDeps;
@@ -70,17 +71,37 @@ describe('task chips in notes (#564)', () => {
     expect(el.querySelector('.vz-chip')).toBeNull();
   });
 
-  function editor(doc: string, cursor: number, d: NoteChipDeps) {
+  function editor(doc: string, cursor: number, d: NoteChipDeps, before: Extension[] = []) {
     const view = new EditorView({
       state: EditorState.create({
         doc,
         selection: EditorSelection.cursor(cursor),
-        extensions: [markdownish, editorLivePreviewField as never, editorInfoField as never, noteChipsExtension(d)],
+        extensions: [markdownish, editorLivePreviewField as never, editorInfoField as never, ...before, noteChipsExtension(d)],
       }),
       parent: document.body,
     });
     return view;
   }
+
+  /** What Obsidian's own Live Preview does to a wikilink the cursor is not in: it hides the `[[`
+   *  and the `]]`, each with a replacement of its own that starts where the chip's does. */
+  const hidesBrackets = ViewPlugin.fromClass(class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) { this.decorations = this.build(view); }
+    update(u: ViewUpdate): void { this.decorations = this.build(u.view); }
+    build(view: EditorView): DecorationSet {
+      const builder = new RangeSetBuilder<Decoration>();
+      const doc = view.state.doc.toString();
+      const { head } = view.state.selection.main;
+      for (const match of doc.matchAll(/\[\[[^\]\n]+\]\]/g)) {
+        const from = match.index, to = from + match[0].length;
+        if (head >= from && head <= to) continue;
+        builder.add(from, from + 2, Decoration.replace({}));
+        builder.add(to - 2, to, Decoration.replace({}));
+      }
+      return builder.finish();
+    }
+  }, { decorations: plugin => plugin.decorations });
 
   it('Live Preview: links to tasks become chips, except in code and where the cursor is', () => {
     const doc = 'Do [[Call the buyer]] now, ask [[Avery]].\n```\n[[Call the buyer]]\n```\nEnd';
@@ -101,6 +122,35 @@ describe('task chips in notes (#564)', () => {
     act(() => { view = editor('See [[Call the buyer#Next steps]].', 0, d); });
     act(() => view.dom.querySelector<HTMLButtonElement>('.vz-chip-title')!.click());
     expect(d.open).toHaveBeenCalledWith('Call the buyer#Next steps', 'Notes/Today.md');
+    view.destroy();
+  });
+
+  it("Live Preview: a chip is still drawn after the cursor has been in its line, beside Obsidian's own hiding of the brackets", () => {
+    // In Obsidian 1.15.1 the chip went blank once the cursor had visited its line, and a link that
+    // became a task after it was first drawn never got one: with Obsidian's replacement of `[[`
+    // first at the same place, the editor drew that one and nothing for the chip's. The chip's
+    // replacement has precedence now, so it is the one drawn and the bracket ones fall inside it.
+    // The editor here doesn't go blank the way Obsidian's did, so what this pins is the order:
+    // nothing else is drawn in a chip's place.
+    const doc = 'Intro\n- [[Call the buyer]]\nSee [[Call the buyer]] and [[Avery]] too.';
+    let view!: EditorView;
+    act(() => { view = editor(doc, 0, deps(), [hidesBrackets]); });
+    const chips = () => view.dom.querySelectorAll('.vz-chip').length;
+    expect(chips()).toBe(2);
+    // A replacement with no widget is drawn as an empty span of its own.
+    const others = () => [...view.dom.querySelectorAll('.cm-line')].map(line => line.querySelectorAll(':scope > span:empty:not(.vz-chip-host)').length);
+    // Only the link that is no task keeps its two hidden brackets.
+    expect(others()).toEqual([0, 0, 2]);
+    for (const inside of [doc.indexOf('Call'), doc.lastIndexOf('Call')]) {
+      act(() => { view.dispatch({ selection: EditorSelection.cursor(inside) }); });
+      expect(chips()).toBe(1);
+      act(() => { view.dispatch({ selection: EditorSelection.cursor(0) }); });
+      expect(chips()).toBe(2);
+      expect(others()).toEqual([0, 0, 2]);
+    }
+    // The link text is never left hidden with no chip in its place.
+    expect(view.dom.textContent).toContain('Call the buyer');
+    expect(view.dom.textContent).toContain('Avery');
     view.destroy();
   });
 

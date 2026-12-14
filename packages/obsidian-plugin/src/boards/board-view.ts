@@ -10,6 +10,7 @@ import { makeDocScope } from '../engine/doc-scope.js';
 import { Boards } from './Boards.js';
 import { makeChooseBoard } from './board-picker-modal.js';
 import { makeBoardPipelines } from './pipelines.js';
+import { engineNoteWriter } from '../chips/engine-write.js';
 import { PluginSettingsClient } from '../engine/settings-client.js';
 import { connectionVaultMap } from '../engine/vault-map.js';
 import { engineCallFor } from '../chat/tools.js';
@@ -88,9 +89,13 @@ export class BoardView extends ItemView {
         vault: () => vaultMap.current().vault,
       });
 
-      // Links to tasks in the views are task chips (#564), from the plugin's one source.
+      // Links to tasks in the views are task chips (#564). This pane shows Engine's data, so a
+      // chip's change goes through Engine, as the views' own checkboxes and drops do (#840).
       this.root.render(
-        createElement(TaskChipProvider, { source: this.plugin.taskChips ?? null,
+        createElement(TaskChipProvider, { source: this.plugin.taskChips?.throughEngine(
+          engineNoteWriter(conn.call),
+          () => { const map = vaultMap.current(); return { vocabulary: map.vault, timeZone: map.timeZone }; },
+        ) ?? null,
           children: createElement(VaultVizProvider, {
             call: conn.call,
             vaultMap,

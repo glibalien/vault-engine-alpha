@@ -9,6 +9,7 @@ import { callWithTopicBudget, type TopicRequestBudget, type TopicRequestBudgetCo
 import { currentDateLine, localDate, stampLog } from './date-line.js';
 import { buildHomeRequest } from './home-request.js';
 import { renderHomeSections } from './home-items.js';
+import { withPageChart, withUpcomingChart } from './page-charts.js';
 import { assertPageMarkdown, assertSectionMarkdown, pageNarrativeContext, unescapeWikilinkQuotes } from './page-markdown.js';
 import { peopleBlocks, truncate, type PeopleBlockContacts } from './evidence.js';
 import { renderConflicts, type MemoryConflict } from './wiki-memories.js';
@@ -20,7 +21,7 @@ import { addUsage, estimateCostByModel, estimateCostUsd, ZERO_USAGE, type Pricin
 import { budgetRefusalDetail, isBudgetRefusal } from './budget.js';
 import { carriedRulesSection, checkPageRules, pageRules, PageRuleError, ruleBreakFeedback, rulesInSection, withoutRulesSection, withRulesSection } from './page-rules.js';
 import { CURATOR_PAGE_REWRITE_SYSTEM_PROMPT, CURATOR_PAGE_SYSTEM_PROMPT, HOME_SECTIONS_SCHEMA, PAGE_SYNTHESIS_SCHEMA, PAGE_SYNTHESIS_TOOL } from './prompts/page.js';
-import type { EngineNode, ExistingWiki, Memory, MemoryProposal, ProjectEvidence, NodeRef, PageSynthesisRequest, PageSynthesisResult, ThemedPageKind, TokenUsage, TopologyAction, TopologyPlan, TopologyPlanUsage, WikiCatalogPage, WikiScopeV1, WikiSections } from './types.js';
+import type { EngineNode, ExistingWiki, Memory, MemoryProposal, ProjectEvidence, NodeRef, PageSynthesisRequest, PageSynthesisResult, ThemedPageKind, TimelineItem, TokenUsage, TopologyAction, TopologyPlan, TopologyPlanUsage, WikiCatalogPage, WikiScopeV1, WikiSections } from './types.js';
 
 const DEFAULT_MAX_TOKENS = 4_000;
 
@@ -121,6 +122,9 @@ export type HomeOverviewInput = {
   readonly system?: string;
   /** Render Focus items as next-action checkboxes (default); a topic home has no tasks. */
   readonly focusTasks?: boolean;
+  /** A project's due-dated tasks and dated meetings (`signals_detail.timeline`): those from the
+   *  build's day on are drawn as a chart after Now (#550). */
+  readonly upcoming?: readonly TimelineItem[];
 };
 
 export type HomeOverviewResult = {
@@ -273,11 +277,13 @@ export async function synthesizeAcceptedPages(
           totalUsage = addUsage(totalUsage, check.usage);
           if (check.broken.length > 0) throw new PageRuleError(check.broken);
         }
+        // A page's chart is drawn by code from what was just written and checked (#550).
+        const drawn = withPageChart(body, request.kind, localDate(generatedAt, input.timeZone));
         const result: PageSynthesisResult = {
           target: request.target,
           ...(rewrite ? { rewrite: true as const } : {}),
-          body: withTopicCoverage(input.topicEvidence ? body
-            : carried === null ? withRulesSection(body, rules) : `${withoutRulesSection(body)}\n\n${carried}`, coverage),
+          body: withTopicCoverage(input.topicEvidence ? drawn
+            : carried === null ? withRulesSection(drawn, rules) : `${withoutRulesSection(drawn)}\n\n${carried}`, coverage),
           ...(logNote === undefined || logNote === '' ? {} : { log_note: logNote }),
           usage,
         };
@@ -401,11 +407,17 @@ export async function synthesizeHomeOverview(
   return {
     validatedSections: sections,
     ...(usageKnown === false ? { usageKnown: false } : {}),
-    sections: { ...sections, now: withTopicCoverage(sections.now, coverage), log_entry: stampLog(sections.log_entry, generatedAt, input.timeZone) },
+    sections: { ...sections, now: withUpcoming(withTopicCoverage(sections.now, coverage), input, generatedAt),
+      log_entry: stampLog(sections.log_entry, generatedAt, input.timeZone) },
     memories: memories.map(memory => ({ content: memory.content, category: memory.category ?? 'fact' })),
     usage,
     costUsd: estimateCostUsd(input.model, usage),
   };
+}
+
+/** Now with the chart of what is coming, drawn by code after the model's text (#550). */
+function withUpcoming(now: string, input: HomeOverviewInput, generatedAt: Date): string {
+  return input.upcoming === undefined ? now : withUpcomingChart(now, input.upcoming, localDate(generatedAt, input.timeZone));
 }
 
 /** Each stage is priced with its own model; unknown pricing for any stage model makes the total unknown. */
@@ -506,7 +518,7 @@ export function rewritePlan(current: EngineNode, baseline: PageNoteBaseline | un
 ): { readonly pageBlock: string; readonly prefix: string; readonly changedIds: readonly string[] } | null {
   if (!baseline) return null;
   // The rules section is code's, written again after every build (#474 idea 4).
-  const page = withoutRulesSection(pageNarrativeContext(current.body ?? '')).trim();
+  const page = withoutRulesSection(pageNarrativeContext(current.body ?? '', true)).trim();
   if (page === '' || truncate(page, cap) !== page) return null;
   const selected = ids.length > 0 ? new Set(ids) : null;
   const changedIds = nodes

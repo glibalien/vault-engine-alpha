@@ -7,7 +7,8 @@ Obsidian without creating a second copy of vault state.
 
 The plugin is a thin client: nodes, boards, conversations, settings, memory, and usage
 records remain in Engine. The plugin stores only connection details, local provider
-keys, and one search preference in Obsidian's `data.json`.
+keys, a search preference, its task switches, and a copy of the names it last read from
+Engine (see [Task tools](#task-tools)) in Obsidian's `data.json`.
 
 ## What it does
 
@@ -21,6 +22,7 @@ keys, and one search preference in Obsidian's `data.json`.
 | Models | Discover provider catalogs, add model notes, enable or disable catalog entries, and choose a model in chat |
 | Note integration | Preview node links, bind a chat or board to the active note, and carry explicit note/board/node context into a turn |
 | Task chips | Draw links to tasks as chips with a box, priority and due day: in chat replies and board views always, in notes (Live Preview and Reading view) when the setting is on |
+| Task tools | Make a task from the line the cursor is on, create one in a dialog, and edit one without opening its note; set a task's due and scheduled days from its chip's menu; see a note's tasks, and what a task waits on, in a side panel. A task gets the task kind's folder, fields and defaults. All of that works without Engine. Save a starter board of task views ("Create the Tasks board"). Off until the setting is on |
 | Provenance | Inspect retained inputs and current-source comparisons for generated project-home and subpage contributions without copying captures into plugin state |
 
 ## Before you start
@@ -84,6 +86,8 @@ Open **Settings → Vault Engine** and set:
 | OpenAI API key | Enables OpenAI-backed catalog models. Calls use the Responses API with `store: false`, so OpenAI does not store them as response state; its standard abuse-monitoring retention still applies unless your OpenAI organization has other data controls |
 | Default search mode | `hybrid`, `semantic`, or `fts` ranking for the search modal |
 | Task chips in notes | Off by default. When on, links to tasks in your notes are drawn as task chips too (see below) |
+| Task tools | Off by default. When on, the commands "Convert line to task", "Create task", "Edit task", "Open task panel" and "Create the Tasks board" are available, and a task chip's menu gains Edit task and the due and scheduled days (see [Task tools](#task-tools)) |
+| Fuller task chips | Off by default. When on, every task chip (notes, chat, Boards) also shows the task's scheduled day, writes Today, Tomorrow and Yesterday for those days, and carries a "blocked" mark while a task it is blocked by is still to do |
 
 Mint the Engine token from the monorepo checkout that points at your Engine database:
 
@@ -163,11 +167,14 @@ the streaming relay adapter.
   itself cannot expose a streaming response to the renderer.
 - Engine stores conversations, messages, document links, opaque client state, boards,
   and cards.
-- The plugin never writes Engine SQLite directly, and writes vault Markdown in one place only: a
-  task chip's tick or menu choice sets the task note's frontmatter field inside Obsidian
-  (`processFrontMatter`, as task plugins do), so it works offline (#564, the owner's call). Engine
-  indexes it as any note edit; it is not in Engine's undo history. Every other change goes
-  through Engine's tools.
+- The plugin never writes Engine SQLite directly, and writes vault Markdown only for tasks
+  (#564 and #814, the owner's call), inside Obsidian as task plugins do, so tasks work offline.
+  A task chip's tick or menu choice sets a task note's frontmatter fields; the task dialog
+  makes a task note, or edits one's fields and text and renames it; "Convert line to task"
+  makes one and puts a link to it where the line was. Every such write is in one module
+  (`src/tasks/task-writer.ts`, with Obsidian's own file API), which never overwrites what its
+  caller did not see and writes nothing to a note that is not a task when it comes to write. Engine indexes each as any note edit; none is in Engine's undo history.
+  Every other change goes through Engine's tools.
 - Read-only composer context is explicit: active-document identity, a selected board,
   and pinned nodes. The model fetches full document content through tools when needed.
 - Curator tools are merged only when a Curator token is configured; Engine tools win
@@ -309,6 +316,12 @@ first shows a free check with the models it uses, the last build's estimated cos
 budget, and it starts only when you confirm. Closing the dialog doesn't stop it; the wiki row then
 shows it building.
 
+The page, wiki and dossier dialogs and **Create project wiki** say beside their paid button that
+nothing has started yet (the topic wiki dialog says nothing is created until you confirm). Every
+build dialog leads with "Started" or "Queued in Curator" once Curator has the build, and says that
+closing it is safe. A click outside a build dialog leaves it open: only its Cancel or Close, its ×,
+or Esc closes it.
+
 A topic wiki's pages keep no build records. On one of them the panel names the topic wiki, and
 the page row says topic wikis rebuild as a whole. The rebuild dialog's check also says when the
 rebuild searches the web, and a paused wiki stays paused afterwards.
@@ -327,9 +340,10 @@ the panel's check still says so. The panel runs a free `create-project-wiki` dry
 what will happen: the wiki is registered (free), then its first build runs, which is paid and counts
 against today's Curator budget. It names the planning, page and home models and today's budget,
 and says when the budget is spent or the wiki is paused. Creating starts only when you confirm.
-When an earlier pause stops the first build, the panel says so and offers **Build it now…**, which
-opens the whole-wiki rebuild panel (`curate-project-wiki` with `force`): a free check, then a paid
-build on confirm, and the wiki stays paused.
+When a pause left from before the wiki was created still holds, the panel says before you confirm
+that creating also runs the first build once. The same confirm then runs it right after the create
+(`curate-project-wiki` with `force`, on the same connection), with no second check or confirm, and
+the wiki stays paused.
 The Curator is given the note's path, so a note of the same name in another folder isn't taken for
 it. A renamed project whose wiki is still registered under its old name is offered a free move to
 the new name instead.
@@ -435,11 +449,221 @@ a link in code, frontmatter or a comment stays as written.
 
 The chips read what Obsidian has: the note a link opens and its frontmatter, with its types
 under Engine's type key. Ticking writes the vault map's tick or untick value, and the menu
-offers the map's statuses (then any other in use) and the priorities tasks hold. Every change
-edits the task note's frontmatter inside Obsidian (`processFrontMatter`), so it works without
-Engine, and Engine indexes it as any note edit. A field that changed elsewhere to a value the
-chip didn't show is left alone, with a notice. Every chip for a task, wherever it is, moves at
-once.
+offers the map's statuses (then any other in use) and the priorities tasks hold. A field that
+changed elsewhere to a value the chip didn't show is left alone, with a notice. Every chip for
+a task, wherever it is, moves at once.
+
+Where a change is written depends on where the chip is (#840): what reads the note writes the
+note, and what reads Engine writes through Engine.
+
+| Where | A change is written | Works without Engine |
+| --- | --- | --- |
+| In a note (Live Preview, Reading view), and in the task panel | To the task note's frontmatter, inside Obsidian, by the plugin's one writer. Engine indexes it as any note edit | Yes |
+| In the chat pane and the Boards pane, which show Engine's data | Through Engine (`update-node`), like a board's own checkbox and Kanban drop. Engine writes the note, and the chips follow. Before the write the plugin asks Engine for the note and checks that the file is the text Engine holds and still shows what the chip showed: a note that is no longer a task is left alone, a field changed elsewhere is left alone with a notice, and a note holding a save Engine has not read yet (it reads a file a few seconds after the last change) is refused with a notice to try again, not written over | No: those panes need Engine anyway |
+
+The task dialog writes the note directly wherever it is opened from, a chip's "Edit task…" in a
+board included: it reads the note itself.
+
+When the vault map names a completed-day field (`taskCompletedField`, none by default), a
+status change keeps it: ticking a task, or picking a done status from the menu, writes today
+there; unticking, or picking any other status, removes the day. A task dropped without being
+done gets no day. The rule has one implementation, `completedDayChange` in `@vault/contract`
+(#841), applied by whoever writes the note: the plugin's writer for a change it writes into
+the note itself, Engine for a change that goes through it (a List view's checkbox, a Kanban
+drop, an AI caller's `update-node`). A chip or a view sends the status and nothing else. A
+status you type into a note by hand gets no day.
+
+With **Fuller task chips** on, a chip also shows the task's scheduled day beside its due day
+(written "due Dec 15"), says Today, Tomorrow and Yesterday for those days, and carries a
+"blocked" mark while a task in its blocked-by field is neither done nor dropped; hover the mark
+for their names. The mark needs the vault map to name that field (`taskBlockedByField`).
+
+## Task tools
+
+With **Task tools** on, five commands, a side panel and a longer chip menu work on tasks. None
+has a default hotkey; bind them under Hotkeys.
+
+| Command | Does |
+| --- | --- |
+| Convert line to task | Makes a task from the line the cursor is on and leaves a link to it |
+| Create task | Opens the task dialog for a new task |
+| Edit task | Opens the task dialog on the task whose link the cursor is in, else on the note being edited when it is a task. Also in a task note's file menu, and first in a task chip's menu |
+| Open task panel | Opens the task panel in the right sidebar |
+| Create the Tasks board | Saves a starter board of task views (see [The Tasks board](#the-tasks-board)). The one command here that needs Engine |
+
+### The task dialog
+
+One dialog makes a task and edits one without opening its note. Its fields are the task kind's
+own, read from Engine's schema, so it fits whatever your tasks hold.
+
+![The task dialog on an existing task, with fictional content](docs/images/task-dialog.png)
+
+- **On top:** the title, then the status, priority, scheduled day and due day, each when the
+  vault map names the field and the task kind has it.
+- **Then** every other field of the kind, in the schema's order, by its type: a list of choices
+  as boxes, a link as a picker over the notes in your vault (notes of the kind the field links
+  to first, and for a field that links to tasks, tasks still to do first), a list of words as
+  its items, each removable, with a box to add more (Enter or a comma adds), and text, a
+  number, a day or yes/no.
+- **Not shown:** a field Engine stamps by itself (a default of `$now`), and the completed-day
+  field, which a status change sets.
+- **Details** is the note's text.
+
+A new task starts with the schema's defaults, and what the form holds when you save is what is
+written: clearing the scheduled day writes none. An edit writes only the fields you changed.
+A day that holds a time keeps it. A time written with its time zone (`…T01:00:00Z`) is shown as
+it is and can be cleared, not edited: the form's boxes hold a day or a local time, and would
+hand it back on another day for some vaults.
+Before writing, it checks that the note still holds what the dialog read; if a field or the
+text changed elsewhere meanwhile, nothing is written and a notice says what changed. A new
+title renames the note, and Obsidian updates the links to it (it asks first unless you have
+told it to always update links). Ctrl/Cmd+Enter saves. Closing with changes asks first.
+
+### The chip menu
+
+Right-click a task chip. With Task tools on, the menu also has **Edit task…**, **Due day…**
+and **Scheduled day…** (each opens the days: Today, Tomorrow, In a week, Pick a day…, and Clear
+when one is set), and **Open in new tab**.
+
+![A task chip's menu with Task tools on](docs/images/task-chip-menu.png)
+
+### The task panel
+
+A sidebar panel that follows the note you are editing, as the wiki panel does. Nothing is
+drawn inside the note: the panel is beside it.
+
+![The task panel on a task, with fictional content](docs/images/task-panel.png)
+
+- **On any note:** the tasks filed under it, which are the tasks whose project field links to
+  it, with **New task**. Tasks to do come first (overdue on top, then by due day, scheduled
+  day, priority and title), then **Later** (a backlog status), then **Done and dropped**
+  folded, most recently completed first, thirty at most.
+- **On a task:** the task itself as its chip, with **Edit…**; **Blocked by**, the notes its
+  blocked-by field links to; **Blocking**, the tasks whose blocked-by field links to it; and
+  **Subtasks**, the tasks filed under it, with **New subtask**.
+- **New task** and **New subtask** open the task dialog with the note already in the project
+  field.
+
+Each row is a task chip, so its box, its menu and its days are the chip's. The lists need the
+vault map to name the fields: `taskProjectField` for a note's tasks and subtasks,
+`taskBlockedByField` for the two blocker lists. Both are none until you set them, and the panel
+says so when neither is named.
+
+The lists are worked out from what Obsidian has read, so the panel works without Engine and
+shows an edit a moment after it is made. Nothing is stored: a relationship is the link written
+in the task note. A pass reads each note's cached frontmatter once, and runs only while a panel
+is open, a third of a second after the last change.
+
+### Convert line to task
+
+The command makes a task note from the line the cursor is on and leaves a link to it, which is
+drawn as a chip when **Task chips in notes** is on.
+
+![Two lines converted to tasks, drawn as chips, with fictional content](docs/images/task-convert-line.png)
+
+- **Any line with text** is taken: a checkbox, a bullet, a numbered item, a heading, plain text,
+  and any of those inside a quote. What is in front of the text stays (indentation, quote marks,
+  the list marker, the heading marks); the checkbox does not, since the chip has its own box.
+- **The title** is the line's text. `#tags` move to the task's `tags` when the task kind has a
+  `tags` list. Links in the line are written as the words they show, and listed in the task's
+  body so the task still links to them (a Markdown link whole, with its address, and an address
+  written out, which a file name can't hold). A ticked box
+  (`[x]`) makes a done task. Nothing else is read out of the line. A line too long to name a
+  file by (200 characters, or 240 bytes for scripts that take several bytes a character) gives
+  the title its beginning and goes whole into the body.
+- **With several lines selected**, the first is the task and the others become its body.
+- **Links that move into the task** keep pointing where they did. A link is read from the note
+  it is in, so one that would lead somewhere else from the task's folder (a relative address,
+  a heading of the note the line was in) is written again for the task, as Obsidian would write
+  it there. Every other link is left as typed.
+- **The note** goes in the task kind's folder under the title as its file name (characters a
+  file name can't hold become `-`). A title that is taken gets a number ("Call the buyer 2"),
+  and a notice says so.
+- **Its fields** are the task kind's own, in the schema's order: every field with a default
+  gets it (`$now` as the day or time in your configured time zone), required or not. The type
+  key comes first, as Engine writes it. A task made over MCP with `create-node` holds the same
+  fields (#842): Engine fills in every default too, and both read a default through one
+  function in `@vault/contract`.
+- **If the line changed** while the note was being made, the line is left alone and a notice
+  names the task.
+
+The note is written inside Obsidian, so the command works when Engine can't be reached. What
+it needs from Engine, it keeps: the plugin stores its last read of the vault map, the type
+key and the task kind's schema in `data.json`, uses that copy until a newer read lands, and
+drops it when the Engine address changes. Chips use the same copy, so after a restart with
+Engine unreachable they still know your status names. Until the plugin has connected once,
+and until the vault map and the type key it uses are this Engine's (read from it, or the kept
+copy), the command says so and makes nothing: a note written under a guessed type key would not
+be a task to Engine. A task kind whose schema names its files by a template
+is not supported yet; the command says so.
+
+Engine applies a schema default only to a required field, so a task an AI caller makes with
+`create-node` gets the other defaults only if the caller passes them (`create-node` takes
+`$now` as a value).
+
+### The Tasks board
+
+**Create the Tasks board** saves one board named Tasks, with these views of your task kind,
+built from the vault map's names. Pick it in the Boards pane ("Show all boards…"). It is a
+board like any other: change its views, remove them, add your own. A board is Engine's, so
+this command needs Engine.
+
+![The Tasks board's Today view, with fictional content](docs/images/tasks-board.png)
+
+| View | Shows |
+| --- | --- |
+| Today | Tasks to do that are scheduled for today or earlier, or have no scheduled day and are due today, earlier or never |
+| Upcoming | Tasks to do scheduled in the next seven days, in sections by day |
+| Overdue | Tasks not done whose due day has passed |
+| By project | Tasks to do, in sections by the project field |
+| Board | Tasks not done, as a Kanban by status |
+| Calendar | Tasks not done, by scheduled day |
+
+"To do" is an active or blocked status; "not done" adds the backlog statuses. A view is left
+out when the vault map names no field it needs (no By project without `taskProjectField`), and
+Today, Upcoming and Calendar go by the due day in a vault with no scheduled field. A board
+named Tasks that is there already is left alone.
+
+The day filters follow today. A view's saved filter can hold `$today`, `$today+7d` or
+`$today-1d` wherever a field is compared with a day (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), and
+Engine reads it as the real day, in your configured time zone, each time the view asks: "Today"
+is about today whenever you open it, and a view left open shows the new day within half a
+minute of midnight. Any view can use them. Ask the Boards composer for "tasks due this week"
+and it writes them; in the filter bar such a bound shows as a fixed chip ("due < tomorrow"),
+not in the date editor. They are `query-nodes`' own, so a chat model or any other caller over
+MCP can use them too, and means the same day. They need an Engine with #843: an older one
+compares them as text and finds nothing.
+
+### Leaving a task plugin
+
+Task tools were built so a vault that keeps its tasks as notes can do without a separate task
+plugin (#814). What takes the place of what:
+
+| A task plugin's | Here |
+| --- | --- |
+| Chips or cards for links to tasks | Task chips, fuller with **Fuller task chips** |
+| A task card and a relationships block drawn inside a task note | The task panel, beside the note |
+| Create and edit dialogs | The task dialog |
+| A right-click menu | The chip menu |
+| "Convert to task" on a line | Convert line to task |
+| Views of tasks (Today, Upcoming, a board, a calendar) | Boards, which draw tables, lists, Kanban boards and calendars; **Create the Tasks board** saves a starter set |
+
+Not here, on purpose: recurring tasks, time tracking, a pomodoro timer, reminders, an archive
+tag, and parsing dates or contexts out of a converted line. The fields such a plugin wrote
+stay in your notes untouched.
+
+To switch over, once Engine has the vault-map change and your task kind's schema holds the
+defaults you want (a scheduled day of `$now`, for one):
+
+1. Name your task fields in the vault map: `taskProjectField`, `taskBlockedByField`,
+   `taskCompletedField` (`update-settings` on the `vault` domain, or `Settings/Vault.md`).
+2. Turn on **Task chips in notes**, **Fuller task chips** and **Task tools**, and bind your
+   hotkeys.
+3. Run **Create the Tasks board** for a starter set of views, and change them to suit.
+4. While both plugins are on, turn off the other plugin's own drawing of task links, or both
+   will replace the same link.
+5. Disable the other plugin when you no longer miss it. Its view files stop drawing; its
+   fields and your task notes are unchanged.
 
 ## Wiki reading presentation
 
@@ -462,13 +686,14 @@ callback/source-range behavior and theme compatibility still need a host check.
 | Path | Responsibility |
 | --- | --- |
 | `src/main.ts` | Plugin lifecycle, views, commands, pings, and model-management entrypoints |
-| `src/engine/` | MCP transport, typed clients, settings/catalog access, and active-document scope |
+| `src/engine/` | MCP transport, typed clients, settings/catalog access, active-document scope, and what is known of Engine without waiting: the vault map, the type key, the task kind's schema, and the copy of them kept across restarts |
 | `src/chat/` | Chat view, in-process AI SDK transport, context assembly, persistence, and tool wiring |
-| `src/boards/` | Board view, composition, interpretation, persistence, note-following, and operations |
+| `src/boards/` | Board view, composition, interpretation, persistence, note-following, and operations; the starter Tasks board (`tasks-board.ts`) |
 | `src/provenance/` | Current-note resolution and Obsidian sidebar integration for retained provenance |
 | `src/wiki/` | Render-only presentation of existing wiki section markers and retained actions, and the Create project wiki, Create topic wiki from this note and Build dossier commands |
 | `src/search/` | Search modes, Engine adapter, and Obsidian modal |
-| `src/chips/` | Task chips: the source (Obsidian's frontmatter, edits with `processFrontMatter`), the right-click menu, and drawing them in notes (Reading view post-processor, Live Preview editor extension) |
+| `src/chips/` | Task chips: the source (Obsidian's frontmatter, edits through the task writer), the right-click menu, and drawing them in notes (Reading view post-processor, Live Preview editor extension) |
+| `src/tasks/` | Task tools: the one module that writes task notes (`task-writer.ts`), reading a line as a task, what a new task note holds, the task dialog (its form worked out from the schema, the note picker), the day menu, the task panel (its view, and the relationships worked out from Obsidian's cache), and the commands |
 | `src/models/` | Model discovery, catalog management, and modals |
 | `src/llm/` | Catalog-to-provider resolution and Engine streaming-relay fetch |
 | `src/view/` | General Vault Engine query-card view |

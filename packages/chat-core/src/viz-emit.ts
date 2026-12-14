@@ -112,6 +112,8 @@ export function vizArgs(spec: VizSpec, vault: VizVaultNames = DEFAULT_VAULT_NAME
   const group = spec.group_by ?? vault.taskStatusField;
   const checkbox = spec.kind === 'list' ? vault.taskStatusField : null;
   const include = [...new Set([...spec.display_fields, group, checkbox].filter((f): f is string => f !== null))];
+  // A day that follows today in the filter (`$today+7d`) is sent as written, as the view sends it:
+  // Engine reads it (#843), and refuses one it cannot read with a message the model can act on.
   return { ...spec.query, include_fields: include, limit: (spec.query.limit as number | undefined) ?? DEFAULT_LIMIT };
 }
 

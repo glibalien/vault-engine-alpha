@@ -57,6 +57,8 @@ export {
 export { isValidWikiPageTitle, WIKI_TITLE_FORBIDDEN_CHARACTERS, wikiPageTitlePrefix, wikiTitleKey } from './wiki-title.js';
 export { withoutWikiLinks } from './wiki-links.js';
 export { readStatedTime, statedTimesIn, yearsIn, type StatedTime } from './stated-time.js';
+export { defaultToken, resolveDefaultToken, type DayTimeParts, type DefaultToken } from './default-tokens.js';
+export { completedDayChange, type CompletedDayChange, type TaskCompletionNames, type TaskStatusChange } from './task-completion.js';
 export {
   FALLBACK_SERVICES,
   FALLBACK_COALESCE_MS,

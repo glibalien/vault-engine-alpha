@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILD_TIME, whileItRuns, type BuildTarget } from '../src/wiki-build-text.js';
+import { BUILD_TIME, buildSent, notStartedYet, whileItRuns, type BuildTarget } from '../src/wiki-build-text.js';
 
 describe('one voice for every build dialog (#764)', () => {
   it('gives an honest time in one place: usually short, but 5–10 minutes or more', () => {
@@ -7,8 +7,18 @@ describe('one voice for every build dialog (#764)', () => {
     expect(BUILD_TIME.dossier).toBe('This usually takes a minute or two, but can take 5–10 minutes or more.');
   });
 
-  it('says once what to expect while a build runs: closing is safe, where to look, what a failure leaves and costs, how to retry', () => {
-    const close = 'You can close this: the build keeps running in Curator, and the wiki panel on the note shows how it stands. ';
+  it('says before the paid click that nothing has started, naming the button that starts it', () => {
+    expect(notStartedYet('Rebuild wiki')).toBe('Nothing has started yet. This check was free; press “Rebuild wiki” to start.');
+  });
+
+  it('leads with whether it started or is queued, and that closing is safe, once the start is in', () => {
+    expect(buildSent(false)).toBe('Started. You can close this: it keeps running in Curator.');
+    expect(buildSent(true)).toBe('Queued in Curator. You can close this: it still runs when its turn comes.');
+  });
+
+  it('says once what to expect while a build runs: where to look, what a failure leaves and costs, how to retry', () => {
+    // Closing is safe is said by buildSent, first and once.
+    const close = 'The wiki panel on the note shows how it stands. ';
     const paid = ' Calls already made are still paid for, from today\'s Curator budget. To try again, check the page first'
       + ' (rarely, a build reported as failed still wrote it), then';
     const cases: Array<[BuildTarget, string, string]> = [

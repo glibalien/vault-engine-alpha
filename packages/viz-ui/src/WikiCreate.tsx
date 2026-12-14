@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { WikiRebuildStatus } from '@vault/query-core';
-import { useWikiCreate, type WikiCreateEnd, type WikiCreateProps } from './use-wiki-create.js';
-import { WikiRebuild } from './WikiRebuild.js';
-import { budgetLine, BUILD_TIME, plainWikiDetail, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { pausedFirstBuild, useWikiCreate, type WikiCreateEnd, type WikiCreateProps } from './use-wiki-create.js';
+import { BuildSent } from './BuildSent.js';
+import { Icon } from './icon.js';
+import { budgetLine, BUILD_TIME, notStartedYet, plainWikiDetail, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
 
 const budgetSpent = (status: WikiRebuildStatus): boolean =>
   status.daily_budget.remaining_usd !== null && status.daily_budget.remaining_usd <= 0;
@@ -11,20 +12,19 @@ const budgetSpent = (status: WikiRebuildStatus): boolean =>
  *  off), so the panel promises no sweep build: it points to building on request (#544). */
 const FROM_HOME = 'open its home page and, in the wiki panel, choose Rebuild… on the Wiki row';
 
-/** The Curator answered the first build at once because a pause from before this create still holds. */
-const pausedFirstBuild = (ended: WikiCreateEnd | null): boolean =>
-  ended?.kind === 'not_started' && ended.outcome === 'skipped' && ended.detail === 'paused';
+const CREATE = 'Create project wiki (paid)';
+const MOVE = 'Move the wiki to this name';
 
-function outcome(ended: WikiCreateEnd | null, project: string, canBuild: boolean): string {
+function outcome(ended: WikiCreateEnd | null, project: string): string {
   if (!ended) return '';
   if (ended.kind === 'moved')
     return `The wiki now goes by "${project}" instead of "${ended.from}".`;
   if (ended.kind === 'registered')
     return 'The wiki is registered again. Its pages were built before, so it needed no first build.';
   if (ended.kind === 'not_started') {
-    if (pausedFirstBuild(ended))
-      return 'The wiki is registered, but a pause set on it earlier still holds, so its first build didn\'t run. '
-        + (canBuild ? 'Building it now runs that build and leaves the wiki paused.' : `To build it, ${FROM_HOME}; the wiki stays paused.`);
+    // Only without a rebuild connection: with one, the create's confirm runs this build too.
+    if (pausedFirstBuild(ended.outcome, ended.detail))
+      return `The wiki is registered, but a pause set on it earlier still holds, so its first build didn't run. To build it, ${FROM_HOME}; the wiki stays paused.`;
     const reason = ended.detail ? plainWikiDetail(project, ended.detail) : ended.outcome;
     return `The wiki is registered, but its first build didn't run: ${reason.replace(/\.$/, '')}.`;
   }
@@ -42,21 +42,14 @@ function outcome(ended: WikiCreateEnd | null, project: string, canBuild: boolean
 }
 
 function progress(status: WikiRebuildStatus | null, project: string): string {
-  if (waitingInLane(status, project)) return 'Queued: it starts when the curation ahead of it finishes.';
+  if (waitingInLane(status, project)) return 'It starts when the curation ahead of it finishes.';
   if (status?.in_progress) return `Building the wiki. ${BUILD_TIME.wiki}`;
-  return `Queued. ${BUILD_TIME.wiki}`;
+  return BUILD_TIME.wiki;
 }
 
-/** The create panel. Build it now swaps it for the whole-wiki rebuild panel, the same forced build
- *  the inspector offers: a free check, then a paid start on confirm, and a paused wiki stays paused. */
+/** The create panel: a free check, then one paid confirm. A wiki a pause from before the create kept
+ *  from building gets that first build on the same confirm (with a rebuild connection), and stays paused. */
 export function WikiCreate(props: WikiCreateProps) {
-  const [building, setBuilding] = useState(false);
-  if (building && props.rebuild)
-    return <WikiRebuild api={props.rebuild} project={props.project} onClose={props.onClose} onShowLatest={props.onOpenWiki ?? props.onClose} />;
-  return <CreatePanel {...props} onBuildNow={props.rebuild ? () => setBuilding(true) : undefined} />;
-}
-
-function CreatePanel(props: WikiCreateProps & { onBuildNow: (() => void) | undefined }) {
   const state = useWikiCreate(props);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
@@ -74,26 +67,29 @@ function CreatePanel(props: WikiCreateProps & { onBuildNow: (() => void) | undef
       {props.onOpenWiki && <div className="vp-actions"><button onClick={props.onOpenWiki}>Open the wiki</button></div>}
     </div>}
     {phase === 'ready' && status && renamedFrom !== null && <div>
-      <p>This check was free. This project was renamed, and its wiki is still registered under its old name, "{renamedFrom}".
+      <p>This project was renamed, and its wiki is still registered under its old name, "{renamedFrom}".
         Moving it to this name is free and keeps its pause setting and corrections. If the wiki was never built, its first build
         then runs, which is paid and counts against today's Curator budget.</p>
-      <button onClick={() => void state.confirm()}>Move the wiki to this name</button>
+      <p className="vp-free"><Icon name="b-circle-check" />{notStartedYet(MOVE)}</p>
+      <button onClick={() => void state.confirm()}>{MOVE}</button>
     </div>}
     {phase === 'ready' && status && renamedFrom === null && <div>
-      <p>This check was free. Creating the wiki registers it with Curator{homeMissing ? ' and writes an empty home page' : ''}, at no cost.
+      <p>Creating the wiki registers it with Curator{homeMissing ? ' and writes an empty home page' : ''}, at no cost.
         Then its first build runs, which is paid: one planning call ({status.models.planning}), one call per page it writes ({status.models.page}) and one home call ({status.models.home}).</p>
       <p>The first build counts against today's Curator budget.{budgetLine(status) ? ` ${budgetLine(status)}` : ''}</p>
       {budgetSpent(status) && <p>Today's budget is spent, so the first build wouldn't run now: the wiki is registered with an empty home, and you can build it on request once there's budget.</p>}
-      {status.paused && <p>A pause set on this wiki earlier still holds, so creating it won't run its first build. You can then build it on request, and it stays paused.</p>}
-      <button onClick={() => void state.confirm()}>Create project wiki (paid)</button>
+      {status.paused && <p>{props.rebuild
+        ? 'This wiki is paused. Creating it also runs its first build, once, and the wiki stays paused afterwards.'
+        : 'A pause set on this wiki earlier still holds, so creating it won\'t run its first build. You can then build it on request, and it stays paused.'}</p>}
+      <p className="vp-free"><Icon name="b-circle-check" />{notStartedYet(CREATE)}</p>
+      <button onClick={() => void state.confirm()}>{CREATE}</button>
     </div>}
     {phase === 'starting' && <p role="status">Creating…</p>}
-    {phase === 'running' && <p role="status">{progress(status, props.project)}</p>}
+    {phase === 'running' && <BuildSent queued={!status?.in_progress || waitingInLane(status, props.project)}>{progress(status, props.project)}</BuildSent>}
     {(phase === 'unconfirmed' || (phase === 'running' && error)) && <button onClick={() => void state.retryStatus()}>Check status now</button>}
     {phase === 'finished' && <div role="status">
-      <p>{outcome(ended, props.project, !!props.onBuildNow)}</p>
+      <p>{outcome(ended, props.project)}</p>
       {built && props.onOpenWiki && <div className="vp-actions"><button onClick={props.onOpenWiki}>Open the wiki</button></div>}
-      {pausedFirstBuild(ended) && props.onBuildNow && <div className="vp-actions"><button onClick={props.onBuildNow}>Build it now…</button></div>}
     </div>}
     {phase === 'running' && <p className="vp-hint">{whileItRuns('first wiki')}</p>}
     <button onClick={props.onClose}>Close</button>

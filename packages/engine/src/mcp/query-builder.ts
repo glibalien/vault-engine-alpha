@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { resolveTarget } from '../resolver/resolve.js';
 import { LIKE_ESCAPE, literalContainsPattern, literalPrefixPattern } from '../db/like-pattern.js';
 import { linkCountClauses, type LinkCountsFilter } from './link-counts.js';
+import { RelativeDays, type RelativeDayUse } from '../filters/relative-days.js';
 
 export interface FieldFilter {
   in_group?: {schema:string;group:string};
@@ -71,6 +72,17 @@ export interface NodeQueryResult {
   /** The matching node ids alone, for use as a subquery; takes the same params. */
   idSql: string;
   params: unknown[];
+  /** The day `$today` was read as, when the filter held one (#843); null otherwise. */
+  relativeDay: RelativeDayUse | null;
+}
+
+/** What one query's nested clauses share: the alias counter and, for a query built by
+ *  `buildNodeQuery`, the reader of days that follow today, so every `$today` in the query is the
+ *  same day. A caller that builds clauses without one (summaries, which have their own date
+ *  windows tied to an explicit evaluation context) compares every value as given. */
+export interface BuildState {
+  n: number;
+  days?: RelativeDays;
 }
 
 export interface FilterClauses {
@@ -103,7 +115,7 @@ function bindable(value: unknown): unknown {
 export function buildFilterClauses(
   filter: NodeQueryFilter,
   alias: string,
-  idx: { n: number },
+  idx: BuildState,
   db?: Database.Database,
   classification?: ClassificationReadContext,
 ): FilterClauses {
@@ -111,6 +123,8 @@ export function buildFilterClauses(
   const joinParams: unknown[] = [];
   const whereClauses: string[] = [];
   const whereParams: unknown[] = [];
+  // A compared value may be a day that follows today (`$today`, #843), where the query reads them.
+  const compared = (value: unknown): unknown => idx.days ? idx.days.read(value) : value;
 
   // Identity filters
   if (filter.node_ids && filter.node_ids.length > 0) {
@@ -163,7 +177,8 @@ export function buildFilterClauses(
       joins.push(`INNER JOIN node_fields ${a} ON ${a}.node_id = ${alias}.id AND ${a}.field_name = ?`);
       joinParams.push(fieldName);
 
-      for (const [op, value] of Object.entries(ops)) {
+      for (const [op, given] of Object.entries(ops)) {
+        const value: unknown = given;
         if (op === 'exists') {
           // exists: true is handled by the INNER JOIN itself
           continue;
@@ -190,6 +205,7 @@ export function buildFilterClauses(
           whereClauses.push(`${a}.${col} IN (${placeholders})`);
           whereParams.push(...value.map(bindable));
         } else if (op === 'eq') {
+          const value = compared(given);
           if (typeof value === 'number') {
             whereClauses.push(`${a}.value_number = ?`);
           } else if (typeof value === 'boolean') {
@@ -202,6 +218,7 @@ export function buildFilterClauses(
           }
           whereParams.push(bindable(value));
         } else if (op === 'ne') {
+          const value = compared(given);
           if (typeof value === 'number') {
             whereClauses.push(`${a}.value_number != ?`);
           } else if (typeof value === 'boolean') {
@@ -211,6 +228,7 @@ export function buildFilterClauses(
           }
           whereParams.push(bindable(value));
         } else if (['gt', 'lt', 'gte', 'lte'].includes(op)) {
+          const value = compared(given);
           const sqlOp = op === 'gt' ? '>' : op === 'lt' ? '<' : op === 'gte' ? '>=' : '<=';
           if (typeof value === 'number') {
             whereClauses.push(`${a}.value_number ${sqlOp} ?`);
@@ -390,7 +408,7 @@ export function buildFilterClauses(
 function buildJoinExistsClauses(
   filters: JoinFilter[] | undefined,
   parentAlias: string,
-  idx: { n: number },
+  idx: BuildState,
   db: Database.Database | undefined,
   negated: boolean,
   classification?: ClassificationReadContext,
@@ -464,9 +482,7 @@ function buildJoinExistsClauses(
   return { whereClauses, whereParams };
 }
 /** Isolate each leaf's joins so an OR never requires another branch's fields. */
-function compileExpression(expression: FilterExpression<NodeQueryFilterLeaf>, parentAlias: string, idx: {
-  n: number;
-}, db?: Database.Database, classification?: ClassificationReadContext): {
+function compileExpression(expression: FilterExpression<NodeQueryFilterLeaf>, parentAlias: string, idx: BuildState, db?: Database.Database, classification?: ClassificationReadContext): {
   sql: string;
   params: unknown[];
 } {
@@ -488,7 +504,7 @@ function compileExpression(expression: FilterExpression<NodeQueryFilterLeaf>, pa
 
 export function buildNodeQuery(filter: NodeQueryFilter, db?: Database.Database, classification?: ClassificationReadContext): NodeQueryResult {
   assertExpressionBudget([{filter,profile:'query',path:'query'}]);
-  const idx = { n: 0 };
+  const idx: BuildState = { n: 0, days: new RelativeDays(db) };
   const base = buildFilterClauses(filter, 'n', idx, db, classification);
 
   const joinsFilterClauses = buildJoinExistsClauses(filter.join_filters, 'n', idx, db, false, classification);
@@ -523,5 +539,5 @@ export function buildNodeQuery(filter: NodeQueryFilter, db?: Database.Database, 
 
   const idSql = `SELECT DISTINCT n.id ${baseFrom} ${joinSql} ${whereSql}`.trimEnd();
 
-  return { sql, countSql, idSql, params };
+  return { sql, countSql, idSql, params, relativeDay: idx.days?.used() ?? null };
 }

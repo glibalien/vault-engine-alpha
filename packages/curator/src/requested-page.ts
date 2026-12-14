@@ -24,6 +24,8 @@ import { buildWebEvidence } from './topic.js';
 import { labelProjectMemories, projectMemories } from './home-evidence.js';
 import { memoryConflicts, memoryDay, withSourceLabels, type MemoryConflict } from './wiki-memories.js';
 import type { ExistingWiki, GapFillCandidate, ProjectEvidence, ProjectRef, TokenUsage } from './types.js';
+import { chartedUpcoming, openTimeline } from './page-charts.js';
+import { localDate } from './date-line.js';
 
 const REQUEST_BODY_READS = 5;
 
@@ -126,6 +128,8 @@ export async function curateRequestedPage(
       if (status.select !== 'status') throw new Error('PROVENANCE_CAPTURE_UNSUPPORTED');
       const limits = readCaptureLimits(status.limits);
       const generatedAt = new Date();
+      // What the home's chart shows (#550), saved so a resumed request draws the same one.
+      const upcoming = chartedUpcoming(openTimeline(evidence), localDate(generatedAt, config.curatorTz));
       const frozen: RequestedCaptureConfig = {
         wikiOutputPolicy: resolveWikiOutputPolicy(config, llm),
         ...(!dryRun ? { llmConfiguration: llm.configurationFor!(config.model) } : {}),
@@ -144,7 +148,7 @@ export async function curateRequestedPage(
         const reconciled = await runRequestedPagePipeline({ engine, llm, config: { ...config, ...frozen },
           project: project.title, rootTitle: evidence.project.title, wikiRootId: evidence.project.id,
           requestId: String(request.id ?? request.title), evidenceHash: evidence.evidence_hash, evidenceText: text,
-          evidenceNodes: gathered.nodes, memories, conflicts, contacts, checkRules: true, existingWiki: evidence.existing_wiki, dryRun,
+          evidenceNodes: gathered.nodes, memories, conflicts, contacts, upcoming, checkRules: true, existingWiki: evidence.existing_wiki, dryRun,
           pageSystem: frozen.curatorRequestedPagePrompt, homeSystem: frozen.curatorProjectHomePrompt, provenance: collector });
         return { ...base, outcome: 'written', qualifiedTitle: reconciled.title, nodeId: reconciled.nodeId,
           resolvedTo: { nodeId: reconciled.nodeId, title: reconciled.title, action: reconciled.action },
@@ -163,6 +167,7 @@ export async function curateRequestedPage(
           // rules up (#631): a resumed request rebuilds the same evidence from them.
           ...(conflicts.length > 0 ? { conflicts: conflicts.map(pair => [pair.a.id, pair.b.id] as [number, number]) } : {}),
           ...(contacts && peopleBlocks(contacts).length > 0 ? { contacts } : {}),
+          ...(upcoming.length > 0 ? { upcoming } : {}),
           ruleLookups: [] }, calls: [], captures: [],
       };
       options.store!.write(null, state);
@@ -197,7 +202,8 @@ export async function curateRequestedPage(
       engine, llm, config, project: project.title, rootTitle: evidence.project.title, wikiRootId: evidence.project.id,
       requestId: String(request.id ?? request.title), evidenceHash: evidence.evidence_hash,
       evidenceText, existingWiki: evidence.existing_wiki, dryRun, pageSystem: systemPrompt, homeSystem,
-      memories, memorySubject, ...(projectPage ? { conflicts, contacts, checkRules: true } : {}),
+      memories, memorySubject,
+      ...(projectPage ? { conflicts, contacts, checkRules: true, upcoming: openTimeline(evidence) } : {}),
       ...(options.kind === 'topic' ? { homeFocusTasks: false } : {}),
       evidenceNodes: related.map(candidate => ({
         id: candidate.id, title: candidate.title, types: candidate.types, fields: {}, body: candidate.body ?? '',
@@ -298,6 +304,8 @@ async function runFrozenRequest(engine: Engine, llm: LlmClient, config: Config,
     memories, conflicts: frozenConflicts(memories, state.snapshot.conflicts ?? []),
     // An older checkpoint saved no people: its page had no people blocks, so its saved calls still match.
     ...(state.snapshot.contacts ? { contacts: state.snapshot.contacts } : {}),
+    // An older checkpoint saved none: its home is written without a chart.
+    ...(state.snapshot.upcoming ? { upcoming: state.snapshot.upcoming } : {}),
     dryRun: false, pageSystem: state.snapshot.config.curatorRequestedPagePrompt, execution: requestedExecutionContext(store), provenance: collector });
   return { ...base, outcome: 'written', qualifiedTitle: result.title, nodeId: result.nodeId,
     resolvedTo: { nodeId: result.nodeId, title: result.title, action: result.action }, mergedSourceNodeIds: result.sourceNodeIds,

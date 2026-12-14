@@ -33,6 +33,7 @@ import type {
   PlanningActionAudit,
   PlanningAttemptTopologyAudit,
   ProjectEvidence,
+  TimelineItem,
   TopologyAction,
   TopologyPlan,
   WikiScopeV1,
@@ -62,6 +63,8 @@ export type ReconciliationEvidence = {
   readonly contacts?: ProjectEvidence['contacts'];
   /** Memory pairs nothing has settled, shown to the home and every page (#474 idea 4). */
   readonly conflicts?: readonly MemoryConflict[];
+  /** A project's due-dated tasks and dated meetings; the home draws those still to come as a chart (#550). */
+  readonly timeline?: readonly TimelineItem[];
 };
 
 export type ReconciliationPipelineInput = {
@@ -393,6 +396,7 @@ export async function runReconciliationPipeline(input: ReconciliationPipelineInp
       wikiContext: wikiStageContext(policy.home),
       ...(input.homeSystem === undefined ? {} : { system: input.homeSystem }),
       ...(input.homeFocusTasks === undefined ? {} : { focusTasks: input.homeFocusTasks }),
+      ...(prepared.timeline && !topic ? { upcoming: prepared.timeline } : {}),
       ...(budget ? { model: budget.model, maxTokens: budget.maxTokens, system: budget.system, generatedAt: budget.generatedAt,
         timeZone: budget.timeZone } : {}),
     });

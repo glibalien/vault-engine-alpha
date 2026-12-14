@@ -103,6 +103,8 @@ signal, update `EMPTY_COLLECTION_KEYS` and its verdict tests together.
 | `src/verdict.test.ts` | Runtime verdict coverage |
 | `src/wiki-title.ts` | The new wiki page title rule shared by Engine and Curator |
 | `src/fallbacks.ts` | Silent fallbacks: vocabulary, reasons, grouping and wording shared by Engine and Curator |
+| `src/task-completion.ts` | What a change of a task's status does to its completed day (#841): applied by the Engine on a tool write and by the Obsidian plugin on a note it writes itself |
+| `src/default-tokens.ts` | A schema default's date tokens (`$now`, `$ctime`, `$mtime`, with a format): the one reading of them, used by the Engine for a note made through a tool and by the Obsidian plugin for a task note it writes itself (#842) |
 
 ## Development
 

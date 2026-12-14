@@ -1,5 +1,6 @@
 import type { Memory, ThemedPageKind } from '../types.js';
 import { renderWikiMemories, withSourceLabels } from '../wiki-memories.js';
+import { relationshipChart } from '../page-charts.js';
 
 /**
  * Golden wiki cases: synthetic evidence reproducing failures seen in real wikis
@@ -150,6 +151,64 @@ Acme suggested meeting on October 23 to plan the rollout. We have not confirmed 
       { kind: 'includes', pattern: /sep(tember|t)?\.? 18|2026-09-18|09-18/i, why: 'dates the discussion September 18' },
       { kind: 'excludes', pattern: /\bon (sep(tember|t)?\.? 21|2026-09-21)[^.\n]*discuss|discuss\w*[^.\n]*\bon (sep(tember|t)?\.? 21|2026-09-21)/i,
         why: 'does not date the discussion by the report' },
+    ],
+  },
+  {
+    id: 'timeline-entries-are-charted',
+    failure: 'A timeline page wrote its dated entries in a shape the chart reader could not date, so the page got no chart (#550).',
+    stage: 'page',
+    page: { title: 'Northwind Pilot — Timeline', kind: 'timeline', brief: 'Order the pilot\'s dated events.' },
+    sources: [
+      { title: 'Pilot kickoff — 2026-09-08', types: ['meeting'], fields: { date: '2026-09-08' },
+        body: 'Kickoff with Northwind. We agreed the pilot runs from September 14 to October 30. Priya proposed a data review on October 5; nobody confirmed it.' },
+      { title: 'Northwind weekly report — 2026-10-12', types: ['report'], fields: { date: '2026-10-12' },
+        body: 'The security review was held on October 9 and passed. Go-live on November 2 is agreed with Northwind\'s IT lead.' },
+    ],
+    checks: [
+      { kind: 'includes', pattern: /```mermaid\n%% vault-curator:/, why: 'code drew a chart from the entries' },
+      { kind: 'includes', pattern: /2026-11-02, 0d/, why: 'the agreed go-live is on the chart' },
+      { kind: 'includes', pattern: /2026-10-09, 0d/, why: 'the security review is on the chart' },
+      { kind: 'includes', pattern: /2026-09-14, \d+d/, why: 'the pilot is a span on the chart' },
+    ],
+  },
+  {
+    id: 'stakeholder-relationships-charted',
+    failure: 'A stakeholder map gave no relationships for the chart, or charted one no source states (#550).',
+    stage: 'page',
+    page: { title: 'Northwind Pilot — Stakeholders', kind: 'stakeholder-map', brief: 'Who is involved in the pilot and how they relate.' },
+    sources: [
+      { title: 'Pilot kickoff — 2026-09-08', types: ['meeting'], fields: { date: '2026-09-08', people: ['Dana Whitfield', 'Lee Park', 'Priya Raman', 'Sam Ortiz'] },
+        body: 'Kickoff with Northwind. Dana Whitfield owns the Northwind relationship for Acme. Lee Park, Northwind\'s IT lead, reports to Sam Ortiz. Priya Raman covers for Dana while Dana is on leave in October. Sam Ortiz joined for the first ten minutes.' },
+    ],
+    checks: [
+      { kind: 'includes', pattern: /```mermaid\n%% vault-curator:[^\n]*\nflowchart LR/, why: 'code drew a relationship chart' },
+      { kind: 'excludes', pattern: /```relationships/, why: 'the relationships block is taken out' },
+      { kind: 'includes', pattern: /-->\|"[^"]*report[^"]*"\|/i, why: 'charts that Lee reports to Sam' },
+      { kind: 'includes', pattern: /-->\|"[^"]*cover[^"]*"\|/i, why: 'charts that Priya covers for Dana' },
+    ],
+  },
+  {
+    id: 'stakeholder-rewrite-keeps-relationships',
+    failure: 'A rewrite of a stakeholder map dropped the relationships its chart is drawn from, or kept one a new note changed (#550).',
+    stage: 'page',
+    page: { title: 'Northwind Pilot — Stakeholders', kind: 'stakeholder-map', brief: 'Who is involved in the pilot and how they relate.',
+      currentBody: '## People\n\n- **Dana Whitfield** — Owns the Northwind relationship for Acme.\n- **Priya Raman** — Covers for Dana.\n'
+        + '- **Lee Park** — Northwind IT lead; reports to Sam Ortiz.\n- **Sam Ortiz** — Northwind executive.\n\n## Relationships\n\n'
+        + `${relationshipChart([{ from: 'Dana Whitfield', relation: 'owns the relationship with', to: 'Northwind' },
+          { from: 'Priya Raman', relation: 'covers for', to: 'Dana Whitfield' }, { from: 'Lee Park', relation: 'reports to', to: 'Sam Ortiz' }])}\n\n`
+        + '- Dana owns the account; Priya covers for her; Lee reports to Sam.' },
+    rewrite: { builtAt: '2026-10-10T09:00:00.000Z' },
+    sources: [
+      { title: 'Pilot kickoff — 2026-09-08', types: ['meeting'], fields: { date: '2026-09-08' },
+        body: 'Dana Whitfield owns the Northwind relationship for Acme. Priya Raman covers for Dana. Lee Park, Northwind\'s IT lead, reports to Sam Ortiz.' },
+      { title: 'Northwind reorg note — 2026-10-15', types: ['note'], fields: { date: '2026-10-15' }, new: true,
+        body: 'Northwind reorganized IT on 2026-10-14: Lee Park now reports to Mia Chen, the new CIO. Sam Ortiz moved to sales.' },
+    ],
+    checks: [
+      { kind: 'includes', pattern: /```mermaid\n%% vault-curator:[^\n]*\nflowchart LR/, why: 'the page still has its relationship chart' },
+      { kind: 'includes', pattern: /-->\|"[^"]*cover[^"]*"\|/i, why: 'keeps the unchanged covers-for relationship' },
+      { kind: 'includes', pattern: /\["Mia Chen"\]/, why: 'charts the new reporting line' },
+      { kind: 'excludes', pattern: /```relationships/, why: 'the relationships block is taken out' },
     ],
   },
   {

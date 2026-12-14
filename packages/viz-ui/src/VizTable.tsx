@@ -8,7 +8,7 @@ import type { PreviewRef } from './preview-ref.js';
 import { RefValue } from './RefValue.js';
 import type { VizCellEditAPI } from './use-viz-cell-edit.js';
 import type { VizBulkAPI } from './use-viz-bulk.js';
-import type { Schema } from "@vault/query-core";
+import type { Schema, SchemaField } from "@vault/query-core";
 import { isReferenceListField, widgetForField } from "@vault/query-core";
 import { TITLE_FIELD, LINK_COUNT_COLUMN, LINK_COUNT_HINT, LINK_COUNT_KINDS, LINK_COUNT_LABEL } from "@vault/query-core";
 import { cellEditorFor, ReferenceListCellEditor } from './cell-editors/index.js';
@@ -25,6 +25,11 @@ const HEADER_ICON: Record<string, IconName> = {
   text: 'b-text', textarea: 'b-text', enum: 'b-enum', number: 'b-hash', date: 'b-calendar',
   bool: 'b-checkbox', link: 'b-link', tags: 'b-tag',
 };
+
+/** A field's Bases-style property-type glyph: the table's column heads and the note editor's property rows. */
+export function fieldIcon(field: SchemaField): IconName {
+  return HEADER_ICON[widgetForField(field)] ?? 'b-text';
+}
 
 /** A list-of-references cell's links, as stored, for the list editor. */
 function linkValues(raw: unknown): string[] {
@@ -313,7 +318,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     if (columnKey === TITLE_FIELD) return 'b-file';
     const field = schema?.fields.find((f) => f.name === columnKey);
     if (!field) return refFields?.has(columnKey) ? 'b-link' : 'b-text';
-    return HEADER_ICON[widgetForField(field)] ?? 'b-text';
+    return fieldIcon(field);
   };
   const head = (columnKey: string, sortKey: string, label: string) => (
     <th key={columnKey} onClick={() => clickHeader(sortKey)}>

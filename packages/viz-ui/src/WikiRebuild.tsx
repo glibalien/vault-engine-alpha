@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { WikiRebuildRun } from '@vault/query-core';
 import { useWikiRebuild, type WikiRebuildProps } from './use-wiki-rebuild.js';
-import { aheadInLane, BUILD_TIME, laneBusyWith, plainWikiDetail, shortDay, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { aheadInLane, BUILD_TIME, laneBusyWith, notStartedYet, plainWikiDetail, shortDay, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { BuildSent } from './BuildSent.js';
 import { Icon } from './icon.js';
 
 function outcome(run: WikiRebuildRun | null, project: string): string {
@@ -13,6 +14,8 @@ function outcome(run: WikiRebuildRun | null, project: string): string {
     default: return `It finished without rebuilding (${run.outcome}).`;
   }
 }
+
+const REBUILD = 'Rebuild wiki';
 
 /** Rebuild a whole wiki: a free check, then a paid confirm. The host shows it in a dialog (#545);
  *  closing it doesn't stop a rebuild that has already started. */
@@ -67,12 +70,12 @@ export function WikiRebuild(props: WikiRebuildProps) {
         </dl>
       </div>
       {busy && <p className="vp-hint">Curator is busy with {busy} now. This rebuild will start after it.</p>}
-      <p className="vp-free"><Icon name="b-circle-check" />This check was free. Nothing has been spent yet.</p>
+      <p className="vp-free"><Icon name="b-circle-check" />{notStartedYet(REBUILD)}</p>
     </>}
     {phase === 'starting' && <p role="status">Starting…</p>}
-    {phase === 'running' && <p role="status">{ahead
-      ? `Queued: it starts when ${ahead === 'the work ahead of it' ? ahead : `“${ahead}”`} finishes.`
-      : `Rebuilding. ${BUILD_TIME.wiki}`}</p>}
+    {phase === 'running' && <BuildSent queued={ahead !== null}>{ahead
+      ? `It starts when ${ahead === 'the work ahead of it' ? ahead : `“${ahead}”`} finishes.`
+      : `Rebuilding. ${BUILD_TIME.wiki}`}</BuildSent>}
     {phase === 'finished' && <div role="status">
       <p>{outcome(run, props.project)}</p>
     </div>}
@@ -82,7 +85,7 @@ export function WikiRebuild(props: WikiRebuildProps) {
       {rebuilt && <button className="mod-cta" onClick={props.onShowLatest}>Show the new build</button>}
       <button onClick={props.onClose}>{phase === 'ready' || phase === 'checking' ? 'Cancel' : 'Close'}</button>
       {phase === 'ready' && status && <button className="mod-cta" onClick={() => void state.confirm()}>
-        <Icon name="b-coins" />Rebuild wiki
+        <Icon name="b-coins" />{REBUILD}
       </button>}
     </div>
   </section>;

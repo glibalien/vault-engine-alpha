@@ -258,3 +258,22 @@ it('sends a sub-page\'s guard as previewed', async () => {
   await waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
   expect(execute.mock.calls[0]![0 as never]).toMatchObject({ confirm_paid: true, guard: { page_node_id: 'page', page_version: 3 } });
 });
+it('says nothing has started before the click, then that it started and closing is safe while it runs', async () => {
+  const running = { ...status, phase: 'preparing' as const, message: 'Rebuilding the home', output: null };
+  const execute = vi.fn(async () => running);
+  render(<HomeRefresh api={{ preview: async () => preview, execute, status: vi.fn(async () => running) }}
+    outputRevisionId="old" expectedNamespace="vault" onPersist={async () => {}} onClose={() => {}} onInspect={() => {}} />);
+  await screen.findByRole('button', { name: 'Rebuild page' });
+  expect(document.body.textContent).toContain('Nothing has started yet. This check was free; press “Rebuild page” to start.');
+  fireEvent.click(screen.getByRole('button', { name: 'Rebuild page' }));
+  await screen.findByText('Rebuilding the home');
+  expect(screen.getByText(/^Started\. You can close this: it keeps running in Curator\.$/)).toBeTruthy();
+  expect(document.body.textContent).not.toContain('Nothing has started yet');
+});
+it('drops the started line once the rebuild has ended', async () => {
+  render(<HomeRefresh api={{ preview: async () => preview, execute: vi.fn(async () => status), status: vi.fn(async () => status) }}
+    outputRevisionId="old" expectedNamespace="vault" onPersist={async () => {}} onClose={() => {}} onInspect={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Rebuild page' }));
+  await screen.findByText('Home refreshed');
+  expect(screen.queryByText(/You can close this/)).toBeNull();
+});

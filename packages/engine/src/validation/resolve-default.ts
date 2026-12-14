@@ -1,10 +1,9 @@
+import { resolveDefaultToken, type DayTimeParts } from '@vault/contract';
+
 export interface FileContext {
   mtimeMs: number;
   createdAtMs?: number | null;
 }
-
-const TOKEN_RE = /^\$(ctime|mtime|now)(?::(.+))?$/;
-const DEFAULT_FORMAT = 'YYYY-MM-DD';
 
 /**
  * If `defaultValue` is a date token ($ctime, $mtime, $now), resolve it
@@ -12,51 +11,32 @@ const DEFAULT_FORMAT = 'YYYY-MM-DD';
  *
  * $ctime reads from the DB `created_at` column (via fileCtx.createdAtMs),
  * NOT from filesystem birthtime (which is unreliable with atomic writes).
+ *
+ * The token rule itself is `@vault/contract`'s `resolveDefaultToken` (#842), which the Obsidian
+ * plugin reads a default through as well when it writes a task note, so the two cannot drift.
+ * What is the Engine's own is the time each token stands for, on this host's clock.
  */
 export function resolveDefaultValue(
   defaultValue: unknown,
   fileCtx: FileContext | null,
 ): unknown {
-  if (typeof defaultValue !== 'string') return defaultValue;
-
-  const match = defaultValue.match(TOKEN_RE);
-  if (!match) return defaultValue;
-
-  const [, token, formatStr] = match;
-  const format = formatStr || DEFAULT_FORMAT;
-
-  let timestampMs: number;
-  switch (token) {
-    case 'ctime':
-      timestampMs = fileCtx?.createdAtMs ?? Date.now();
-      break;
-    case 'mtime':
-      timestampMs = fileCtx?.mtimeMs ?? Date.now();
-      break;
-    case 'now':
-      timestampMs = Date.now();
-      break;
-    default:
-      return defaultValue;
-  }
-
-  return formatDate(new Date(timestampMs), format);
+  return resolveDefaultToken(defaultValue, (token) => {
+    const timestampMs = token === 'ctime' ? fileCtx?.createdAtMs ?? Date.now()
+      : token === 'mtime' ? fileCtx?.mtimeMs ?? Date.now()
+        : Date.now();
+    return hostParts(new Date(timestampMs));
+  });
 }
 
-function formatDate(date: Date, format: string): string {
-  const tokens: Record<string, string> = {
+/** A time as its parts on this host's clock. */
+function hostParts(date: Date): DayTimeParts {
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return {
     YYYY: String(date.getFullYear()),
-    MM: String(date.getMonth() + 1).padStart(2, '0'),
-    DD: String(date.getDate()).padStart(2, '0'),
-    HH: String(date.getHours()).padStart(2, '0'),
-    mm: String(date.getMinutes()).padStart(2, '0'),
-    ss: String(date.getSeconds()).padStart(2, '0'),
+    MM: two(date.getMonth() + 1),
+    DD: two(date.getDate()),
+    HH: two(date.getHours()),
+    mm: two(date.getMinutes()),
+    ss: two(date.getSeconds()),
   };
-
-  let result = format;
-  // Replace longest tokens first to avoid partial matches
-  for (const [token, value] of Object.entries(tokens)) {
-    result = result.replaceAll(token, value);
-  }
-  return result;
 }

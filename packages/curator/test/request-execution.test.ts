@@ -75,6 +75,13 @@ describe('page request execution storage', () => {
     writeRequestExecution(db, id, null, state);
     expect(readRequestExecution(db, id)).toEqual(state);
   });
+  it('round-trips the coming items a requested page\'s home draws (#550)', () => {
+    const state = active();
+    Object.assign(state.snapshot, { upcoming: [{ id: 'm1', title: 'Weekly sync', date: '2026-12-02T15:00:00', type: 'meeting' },
+      { id: 't1', title: 'Send deck', date: '2026-12-03', type: 'task' }] });
+    writeRequestExecution(db, id, null, state);
+    expect(readRequestExecution(db, id)).toEqual(state);
+  });
   it.each([
     ['a second record for one draft', (state: ActivePageRequestExecution) => {
       state.captures = [{ flow: 'project-subpage-v1', target: { plan_key: 'page' }, attemptKey: randomUUID(), draft: 2 },
@@ -95,6 +102,9 @@ describe('page request execution storage', () => {
     ['a saved person with more than the people blocks read', (state: ActivePageRequestExecution) => {
       Object.assign(state.snapshot, { contacts: { people: [{ id: 'person-1', title: 'Dana Reyes', companies: [], direct: false,
         meeting_count: 0, last_seen: 1 }], companies: [] } });
+    }],
+    ['a coming item of another kind (#550)', (state: ActivePageRequestExecution) => {
+      Object.assign(state.snapshot, { upcoming: [{ id: 'x', title: 'X', date: '2026-12-02', type: 'note' }] });
     }],
   ])('rejects %s (#631)', (_name, change) => {
     const state = active();

@@ -21,8 +21,25 @@ describe('vault domain', () => {
       taskActiveStatuses: ['open', 'in-progress'], taskDoneStatuses: ['done'],
       taskBlockedStatuses: ['blocked'], taskBacklogStatuses: ['backlog'], taskIgnoredStatuses: ['dropped'],
       taskTickStatus: 'done', taskUntickStatus: 'open',
+      taskProjectField: null, taskBlockedByField: null, taskCompletedField: null,
       wikiDir: 'Wikis', topicDir: null, transcriptDir: 'Transcripts',
     } satisfies VaultSettings);
+  });
+
+  it('names no project, blocked-by or completed-day field until the vault does (#814)', () => {
+    const keys = ['taskProjectField', 'taskBlockedByField', 'taskCompletedField'] as const;
+    for (const key of keys) {
+      expect(VAULT_FIELD_KEYS, key).toContain(key);
+      expect(defaultsFor('vault')[key], key).toBeNull();
+      expect(validateDomainPatch('vault', { [key]: 'completedDate' }).issues, key).toEqual([]);
+      expect(validateDomainPatch('vault', { [key]: '' }).issues, key).toHaveLength(1);
+      // An Engine from before the keys reports none of them: each reads as none.
+      expect(vaultSettingsFrom({ vault: { effective: { taskType: 'task' } } })[key], key).toBeNull();
+      expect(vaultSettingsFrom({ vault: { effective: { [key]: 'project' } } })[key], key).toBe('project');
+      // Naming one is a stored deviation; none is the default and stores nothing.
+      expect(deviationsOnly('vault', { [key]: 'project' }), key).toEqual({ [key]: 'project' });
+      expect(deviationsOnly('vault', { [key]: null }), key).toEqual({});
+    }
   });
 
   it('reads the kinds memories can be about: the person, company and project kinds unless listed (#554)', () => {

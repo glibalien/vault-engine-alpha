@@ -12,8 +12,20 @@ Existing tool mutations require a readable projection before preparation. Propag
 uses its existing regular-file/readability check. The pipeline validates and renders,
 checks a supplied database content hash, detects an exact no-op, then checks a supplied
 version and any disk hash required by that operation. An exact no-op therefore retains
-the live version exception, while a stale database hash still fails. Ordinary updates
-do not acquire a new disk-hash requirement; field-guess saves retain their stricter CAS.
+the live version exception, while a stale database hash still fails. Field-guess saves
+retain their stricter CAS.
+
+An `update-node` or a `batch-mutate` update requires the file on disk to be the one the
+Engine last read or wrote: it hashes to the note's indexed content hash, or to the hash
+the caller supplied (#852, the owner's choice on 2026-12-13; before it, an ordinary update
+had no disk-hash requirement and wrote over a save the watcher had not read yet). The
+refusal is `CONTENT_HASH_MISMATCH` with `details.unread_file_change: true`, and it clears
+once the watcher has read the file. The live write checks under the write lock, after the
+version check; a preview compares the file at the same point, so a stale version is
+reported first in both, and a write that changes nothing is not refused in either (the
+pipeline calls a write a no-op only while the file is the indexed one). A rename or a
+move holds every note whose links it rewrites to the same requirement: the live write
+passes each one's indexed hash, and previews check it with the existing presence check.
 Existing validation-preview payloads are retained for invalid proposals; version guards
 are not evaluated when live validation would stop before them.
 
@@ -27,10 +39,10 @@ path.
 
 | Surface | Preview prerequisites and exceptions |
 | --- | --- |
-| Single `update-node` | Existing-file presence, supplied database hash/version, conversation authority, and field-guess guards when supplied; pipeline no-op ordering is shared. Type membership changes (`add_types` / `remove_types` / `set_types`) use the same guards; leaving a node typeless is a `LAST_TYPE_REMOVAL` warning. |
+| Single `update-node` | Existing-file presence, the file as the Engine last read or wrote it (or as the supplied hash), supplied database hash/version, conversation authority, and field-guess guards when supplied; pipeline no-op ordering is shared. Type membership changes (`add_types` / `remove_types` / `set_types`) use the same guards; leaving a node typeless is a `LAST_TYPE_REMOVAL` warning. |
 | `delete-node` | Supplied version in explicit and implicit confirmation previews; deletion may clean up an indexed node whose file is already missing. |
 | `create-node` | Existing destination checks and their existing preview warning shape; creation has no existing-node presence requirement. |
-| Query-mode update / `batch-mutate` | Existing common preflights and composed database simulation; caller version/hash guards are not accepted in query mode. Nodes created earlier in a batch are not treated as missing existing projections. Later no-op checks use previously simulated projection hashes. Stale operations keep the live skip-and-continue policy and appear as preview warnings. |
+| Query-mode update / `batch-mutate` | Existing common preflights and composed database simulation; caller version/hash guards are not accepted in query mode. A note the call would change whose file is not the one the Engine last read or wrote refuses the whole call, preview and write alike; within a batch preview only a note's first operation compares the file, since its simulated write stands for the file after that. Nodes created earlier in a batch are not treated as missing existing projections. Later no-op checks use previously simulated projection hashes. Stale operations keep the live skip-and-continue policy and appear as preview warnings. |
 | `update-schema` | Live propagation presence checks for projected nodes in rollback-only simulation. Metadata-only schema or claim changes skip node propagation while retaining accurate claim diffs. |
 | `update-global-field` type-change impact preview | Live re-render target set: stored values, explicit-null markers, and nodes whose incompatible values will be discarded. Metadata-only updates retain their short circuit and existing discard confirmation gates remain. |
 | `wiki-write` | Existing-node pipeline guards, including supplied version, and new-target disk conflicts. |

@@ -1,7 +1,7 @@
 import { editorInfoField, editorLivePreviewField, MarkdownRenderChild, type MarkdownFileInfo, type MarkdownPostProcessorContext } from 'obsidian';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { RangeSetBuilder, StateEffect, type EditorState, type StateField } from '@codemirror/state';
+import { Prec, RangeSetBuilder, StateEffect, type EditorState, type Extension, type StateField } from '@codemirror/state';
 import { Decoration, ViewPlugin, WidgetType, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import { TaskChip, TaskChipProvider, isTask } from '@vault/viz-ui';
@@ -93,10 +93,19 @@ const livePreview = (state: EditorState): boolean => obsidianField<boolean>(stat
 /** Draw the chips again: a note, the vault map or the setting changed. */
 const redraw = StateEffect.define<null>();
 
-/** Live Preview: links to tasks in view, except one the cursor is in, are replaced by chips. Only a
- *  wikilink the editor's syntax tree reads as one: never text in code, frontmatter or a comment. */
-export function noteChipsExtension(deps: NoteChipDeps) {
-  return ViewPlugin.fromClass(class {
+/**
+ * Live Preview: links to tasks in view, except one the cursor is in, are replaced by chips. Only a
+ * wikilink the editor's syntax tree reads as one: never text in code, frontmatter or a comment.
+ *
+ * At the highest precedence. Obsidian hides a link's `[[` and `]]` with replacements of its own,
+ * and its `[[` one starts where the chip's does. With Obsidian's first, the editor drew that one
+ * and then nothing for the chip's whenever it redrew the line from there on: the link went blank
+ * once the cursor had visited its line, and a link that became a task after it was first drawn
+ * never got a chip (seen in Obsidian 1.15.1, #814). With the chip's first, it is the one drawn and
+ * the bracket replacements fall inside it.
+ */
+export function noteChipsExtension(deps: NoteChipDeps): Extension {
+  return Prec.highest(ViewPlugin.fromClass(class {
     decorations: DecorationSet;
     private queued = false;
     private destroyed = false;
@@ -147,5 +156,5 @@ export function noteChipsExtension(deps: NoteChipDeps) {
       }
       return builder.finish();
     }
-  }, { decorations: plugin => plugin.decorations });
+  }, { decorations: plugin => plugin.decorations }));
 }

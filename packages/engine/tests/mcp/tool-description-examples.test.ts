@@ -64,7 +64,7 @@ describe('tool description examples: the default vault map', () => {
       '- Open tasks: {"types":["task"],"fields":{"status":{"eq":"open"}}}',
       '- Tasks with multiple statuses: {"types":["task"],"fields":{"status":{"one_of":["open","in-progress"]}}}',
       '- Tasks in project X: {"types":["task"],"references":{"target":"X"}}',
-      '- Overdue tasks: {"types":["task"],"fields":{"due":{"lt":"2026-04-20"},"status":{"ne":"done"}}}',
+      '- Overdue tasks: {"types":["task"],"fields":{"due":{"lt":"$today"},"status":{"ne":"done"}}}',
       '- Tasks with no project: {"types":["task"],"without_joins":[{"target":{"types":["project"]}}]}',
       '- Recently modified notes: {"types":["note"],"modified_since":"2026-04-13"}',
     ].join('\n'));
@@ -155,7 +155,7 @@ describe('tool description examples: renamed kinds, fields and statuses', () => 
     expect(d.queryNodes).toContain('{"types":["action"],"fields":{"state":{"eq":"todo"}},"join_filters":[{"target":{"types":["initiative"],"fields":{"project phase":{"eq":"shipped"}}}}]}');
     expect(d.queryNodes).toContain('- Open tasks: {"types":["action"],"fields":{"state":{"eq":"todo"}}}');
     expect(d.queryNodes).toContain('- Tasks with multiple statuses: {"types":["action"],"fields":{"state":{"one_of":["todo","doing"]}}}');
-    expect(d.queryNodes).toContain('- Overdue tasks: {"types":["action"],"fields":{"deadline":{"lt":"2026-04-20"},"state":{"ne":"finished"}}}');
+    expect(d.queryNodes).toContain('- Overdue tasks: {"types":["action"],"fields":{"deadline":{"lt":"$today"},"state":{"ne":"finished"}}}');
     expect(d.queryNodes).toContain('- Tasks with no project: {"types":["action"],"without_joins":[{"target":{"types":["initiative"]}}]}');
     expect(d.queryNodes).toContain('- Recently modified notes: {"types":["entry"],"modified_since":"2026-04-13"}');
     expect(d.summarizeNodes).toContain('with "initiative" parents, an incoming relation through the field that links "action" nodes to them');
@@ -193,7 +193,7 @@ describe('tool description examples: kinds and fields that are none', () => {
     expect(d.queryNodes).toContain('(e.g. ["<status field>","<due field>"] or ["*"] for all)');
     expect(d.queryNodes).toContain('- Open tasks: {"types":["<task type>"],"fields":{"<status field>":{"eq":"<open status>"}}}');
     expect(d.queryNodes).toContain('- Tasks with multiple statuses: {"types":["<task type>"],"fields":{"<status field>":{"one_of":["<status>","<other status>"]}}}');
-    expect(d.queryNodes).toContain('- Overdue tasks: {"types":["<task type>"],"fields":{"<due field>":{"lt":"2026-04-20"},"<status field>":{"ne":"<done status>"}}}');
+    expect(d.queryNodes).toContain('- Overdue tasks: {"types":["<task type>"],"fields":{"<due field>":{"lt":"$today"},"<status field>":{"ne":"<done status>"}}}');
     expect(d.queryNodes).toContain('- Tasks with no project: {"types":["<task type>"],"without_joins":[{"target":{"types":["<project type>"]}}]}');
     expect(d.queryNodes).toContain('- Recently modified notes: {"types":["<note type>"],"modified_since":"2026-04-13"}');
     expect(d.summarizeNodes).toContain('with "<project type>" parents, an incoming relation through the field that links "<task type>" nodes');

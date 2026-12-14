@@ -16,7 +16,9 @@ interface VizData {
 export function useVizData(spec: VizSpec, paused = false): VizData & { refresh: () => void } {
   const [state, setState] = useState<VizData>({ rows: [], total: 0, ranked: false, loading: true, error: null });
   const [tick, setTick] = useState(0);
-  // The query identity, not the object identity, drives refetches.
+  // The query identity, not the object identity, drives refetches. A day that follows today in the
+  // filter (`$today`) is sent as written and read by Engine each time (#843), so a view left open
+  // past midnight shows the new day at its next poll.
   const specKey = JSON.stringify(vizQueryArgs(spec, useVizVocabulary()));
   const call = useVizCall();
 

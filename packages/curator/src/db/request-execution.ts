@@ -6,7 +6,7 @@ import { MODEL_PROVIDERS } from '@vault/settings-registry';
 import type { WikiReconcileInput, WikiReconcileMapping, WikiReconcileResult } from '../engine.js';
 import type { LlmConfiguration, StructuredCallResult } from '../llm/types.js';
 import type { BundleV1, CaptureTarget, InputItem, OutputReceipt, PreparedReceipt, ProvenanceFlow, StageRequest } from '../provenance-types.js';
-import type { EngineNode, ExistingWiki, Memory } from '../types.js';
+import type { EngineNode, ExistingWiki, Memory, TimelineItem } from '../types.js';
 import type { PeopleBlockContacts } from '../evidence.js';
 
 /** Only non-secret settings that can alter a resumed project's effective calls. */
@@ -109,6 +109,9 @@ export interface ActivePageRequestExecution extends RequestIdentity {
     /** What the page's people blocks show (`peopleBlockContacts`, #631); absent when they show
      *  nobody, and on older checkpoints, whose page had no people blocks. */
     contacts?: PeopleBlockContacts;
+    /** The coming tasks and meetings the home's chart shows (`chartedUpcoming`, #550); absent when
+     *  none, and on older checkpoints, whose home had no chart. */
+    upcoming?: TimelineItem[];
   };
   calls: RequestedCallRecord[];
   captures: RequestedCaptureRecord[];
@@ -293,6 +296,8 @@ const activeSchema = z.object({
     ruleLookups: z.array(z.object({ ids: z.array(memoryId).min(1).max(512),
       memories: z.array(memorySchema).max(512).nullable() }).strict()).max(512).optional(),
     contacts: contactsSchema.optional(),
+    upcoming: z.array(z.object({ id: bounded, title: z.string().max(4096), date: z.string().max(64),
+      type: z.enum(['task', 'meeting']) }).strict()).max(512).optional(),
     // Node facts (#383) froze the gathered facts here until they were retired (#352). A request
     // saved then still parses, so recovery can finish or clear it; the facts are ignored.
     facts: z.unknown().optional(),
@@ -370,6 +375,7 @@ function parseExecution(value: unknown, checkTime: boolean): PageRequestExecutio
     || (active.snapshot.conflicts?.length ?? 0) > limits.itemCount
     || (active.snapshot.contacts ? active.snapshot.contacts.people.length + active.snapshot.contacts.companies.length
       + (active.snapshot.contacts.unlinked?.length ?? 0) : 0) > limits.itemCount
+    || (active.snapshot.upcoming?.length ?? 0) > limits.itemCount
     || (active.snapshot.ruleLookups ?? []).reduce((sum, lookup) => sum + lookup.ids.length, 0) > limits.itemCount
     || ruleMemories.length > limits.itemCount
     || Object.keys(active.snapshot.contextNodes).length > limits.itemCount) budget();
@@ -402,6 +408,7 @@ function parseExecution(value: unknown, checkTime: boolean): PageRequestExecutio
   const components: unknown[] = [active.snapshot.evidenceText, active.snapshot.existingWiki,
     ...active.snapshot.evidenceNodes, ...(active.snapshot.memories ?? []), ...ruleMemories, ...Object.values(active.snapshot.contextNodes),
     ...(active.snapshot.homeAttribution?.omissions ?? []), active.snapshot.rootTitle ?? '', active.snapshot.contacts ?? {},
+    active.snapshot.upcoming ?? [],
     ...active.captures.map(capture => capture.receipt).filter(Boolean),
     ...Object.values(active.snapshot.config).filter(value => typeof value === 'string')];
   if (components.some(component => bytes(component) > limits.componentBytes)) budget();

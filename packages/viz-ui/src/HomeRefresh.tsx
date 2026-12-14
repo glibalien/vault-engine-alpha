@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
+import { isHomeRefreshTerminal } from '@vault/query-core';
 import { useHomeRefresh, type HomeRefreshProps } from './use-home-refresh.js';
+import { BuildSent } from './BuildSent.js';
+import { notStartedYet } from './wiki-build-text.js';
 import { Icon } from './icon.js';
+
+const REBUILD = 'Rebuild page';
 
 /** Rebuild one page or a project wiki's home: a free check, then a paid confirm. The host shows it in a
  *  dialog (#545); closing it doesn't stop a rebuild that has already started. */
@@ -52,9 +57,10 @@ export function HomeRefresh(props: HomeRefreshProps) {
             <dt>Output</dt><dd>up to {preview.model.max_output_tokens} tokens</dd>
           </dl>
         </div>
-        <p className="vp-free"><Icon name="b-circle-check" />This check was free. Nothing has been spent yet.</p>
+        <p className="vp-free"><Icon name="b-circle-check" />{notStartedYet(REBUILD)}</p>
       </>}
     </>}
+    {status && !isHomeRefreshTerminal(status.phase) && <BuildSent queued={status.phase === 'queued'} />}
     {status && <div role="status">
       <p>{status.message}</p>
       <p className="vp-hint">{status.usage ? `Used ${status.usage.input} input and ${status.usage.output} output tokens.` : 'Token usage unavailable'}</p>
@@ -70,7 +76,7 @@ export function HomeRefresh(props: HomeRefreshProps) {
       {state.error && state.submitted && !status && <button disabled={state.busy} onClick={() => void state.confirm()}>Retry same request</button>}
       <button onClick={props.onClose}>{ready && !state.submitted ? 'Cancel' : 'Close'}</button>
       {ready && !state.submitted && <button className="mod-cta" disabled={state.busy} onClick={() => void state.confirm()}>
-        <Icon name="b-coins" />Rebuild page
+        <Icon name="b-coins" />{REBUILD}
       </button>}
     </div>
   </section>;

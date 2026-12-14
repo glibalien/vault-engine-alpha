@@ -191,3 +191,43 @@ describe('connectionVaultMap', () => {
     expect(new VaultMapIndex(() => new Promise<VaultMap>(() => {}), Date.now, seed).current()).toBe(seed);
   });
 });
+
+describe('VaultMapIndex.seed: the map kept across restarts (#814)', () => {
+  const kept: VaultMap = vaultMapFrom({ settingsDir: 'Config', domains: { vault: { effective: { taskType: 'todo' } } } });
+  const fresh: VaultMap = vaultMapFrom({ domains: { vault: { effective: { taskType: 'chore' } } } });
+
+  it('is served until a read lands, which replaces it; a copy offered after that is ignored', async () => {
+    const index = new VaultMapIndex(async () => fresh);
+    const heard = vi.fn();
+    index.subscribe(heard);
+    expect(index.isRead()).toBe(false);
+    expect(index.isFromEngine()).toBe(false);    // still the defaults: not to be written with
+    index.seed(kept);
+    expect(index.current()).toEqual(kept);
+    expect(index.isRead()).toBe(false);          // a copy, not a read
+    expect(index.isFromEngine()).toBe(true);     // but this Engine's
+    expect(heard).toHaveBeenCalledTimes(1);
+    await index.load();
+    expect(index.current()).toEqual(fresh);
+    expect(index.isRead()).toBe(true);
+    index.seed(kept);
+    expect(index.current()).toEqual(fresh);
+  });
+
+  it('stays when Engine cannot be reached', async () => {
+    const index = new VaultMapIndex(async () => { throw new Error('offline'); });
+    index.seed(kept);
+    expect(await index.load()).toEqual(kept);
+    expect(index.isRead()).toBe(false);
+  });
+
+  it('is no longer a read of this Engine after the connection changes', async () => {
+    const index = new VaultMapIndex(vi.fn<() => Promise<VaultMap>>().mockResolvedValueOnce(fresh).mockRejectedValue(new Error('offline')));
+    await index.load();
+    expect(index.isRead()).toBe(true);
+    index.reset();
+    expect(index.isRead()).toBe(false);
+    expect(index.isFromEngine()).toBe(false);
+    expect(index.current()).toEqual(fresh);      // still shown until the new Engine answers
+  });
+});

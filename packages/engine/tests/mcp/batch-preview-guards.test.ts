@@ -139,18 +139,16 @@ describe('batch preview guard parity', () => {
     expect(readFileSync(path, 'utf8')).toBe('Unindexed edit');
   });
 
-  it.each(['first', 'later', 'disk-drift'] as const)('reports a skipped %s stale operation and continues previewing subsequent valid operations', async scenario => {
+  it.each(['first', 'later'] as const)('reports a skipped %s stale operation and continues previewing subsequent valid operations', async scenario => {
     createOriginal();
     const path = join(vaultPath, 'Sequence.md');
-    if (scenario === 'disk-drift') writeFileSync(path, 'Unindexed edit');
     const prefix = scenario === 'later'
       ? [{ op: 'update', params: { file_path: 'Sequence.md', set_body: 'Changed', expected_version: 1 } }]
       : [];
     const operations = [
       ...prefix,
       { op: 'update', params: {
-        file_path: 'Sequence.md', expected_version: 99,
-        set_body: scenario === 'disk-drift' ? 'Original' : 'Different',
+        file_path: 'Sequence.md', expected_version: 99, set_body: 'Different',
       } },
       { op: 'update', params: { file_path: 'Sequence.md', set_body: 'Final' } },
     ];
@@ -173,5 +171,42 @@ describe('batch preview guard parity', () => {
     expect(live.data?.results?.[prefix.length]).toMatchObject({ status: 'stale' });
     expect(live.data?.results?.at(-1)).toMatchObject({ status: 'applied' });
     expect(readFileSync(path, 'utf8')).toContain('Final');
+  });
+
+  // Before #852 the batch below was previewed and applied, and 'Final' replaced the edit the
+  // Engine had not read. A preview and its write now refuse alike, and say the same thing.
+  it.each([
+    ['a stale operation, then a valid one', [
+      { op: 'update', params: { file_path: 'Sequence.md', expected_version: 99, set_body: 'Original' } },
+      { op: 'update', params: { file_path: 'Sequence.md', set_body: 'Final' } },
+    ], false],
+    ['one valid operation', [{ op: 'update', params: { file_path: 'Sequence.md', set_body: 'Final' } }], false],
+    // The version is checked before the file, in a preview as in the write.
+    ['only a stale operation', [{ op: 'update', params: { file_path: 'Sequence.md', expected_version: 99, set_body: 'Different' } }], true],
+  ] as const)('refuses a batch on a note whose file holds an edit the Engine has not read: %s', async (_what, operations, staleOnly) => {
+    createOriginal();
+    const path = join(vaultPath, 'Sequence.md');
+    writeFileSync(path, 'Unindexed edit');
+    const beforeDb = db.serialize();
+    const stored = () => JSON.stringify(db.prepare('SELECT version, content_hash, body FROM nodes').all());
+    const before = stored();
+    const batch = handler();
+
+    const preview = await batch({ operations, dry_run: true });
+    expect(db.serialize()).toEqual(beforeDb);
+    const live = await batch({ operations, dry_run: false });
+
+    expect(readFileSync(path, 'utf8')).toBe('Unindexed edit');
+    expect(stored()).toBe(before);
+    if (staleOnly) {
+      expect(preview.ok).toBe(true);
+      expect(preview.warnings).toContainEqual(expect.objectContaining({ code: 'STALE_NODE', op_index: 0 }));
+      expect(live.data?.results).toMatchObject([{ status: 'stale' }]);
+      return;
+    }
+    for (const answer of [preview, live] as unknown as Array<{ ok: boolean; error?: { code: string; details?: Record<string, unknown> } }>) {
+      expect(answer.ok).toBe(false);
+      expect(answer.error).toMatchObject({ code: 'CONTENT_HASH_MISMATCH', details: { unread_file_change: true, file_path: 'Sequence.md' } });
+    }
   });
 });

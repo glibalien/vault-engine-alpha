@@ -86,7 +86,8 @@ it('says the dialog can close only once the build was sent: not while it reads t
   expect(a.start).not.toHaveBeenCalled();
   expect(document.body.textContent).not.toContain('You can close this');
   await act(async () => { release(status()); });
-  await screen.findByText('Queued. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  await screen.findByText('This usually takes a few minutes, but can take 5–10 minutes or more.');
+  expect(screen.getByText(/^Queued in Curator\. You can close this: it still runs when its turn comes\.$/)).toBeTruthy();
   expect(a.start).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).toContain(whileItRuns('first topic wiki'));
 });
@@ -104,7 +105,7 @@ it('creates with the edited topic and brief, follows the build by its title, and
   fireEvent.change(await screen.findByLabelText('Topic'), { target: { value: '  Owls 2026 ' } });
   fireEvent.change(screen.getByLabelText('Brief'), { target: { value: 'The season, edited.' } });
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  await screen.findByText('Queued. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  await screen.findByText('This usually takes a few minutes, but can take 5–10 minutes or more.');
   expect(document.body.textContent).toContain(whileItRuns('first topic wiki'));
   expect(a.start).toHaveBeenCalledWith({ topic: 'Owls 2026', brief: 'The season, edited.', source: 'vault+web', source_node_ids: ['n1'], paused: true });
   await tick();
@@ -131,7 +132,7 @@ it('needs a name other than the note\'s title, then builds the create arguments 
   fireEvent.change(screen.getByLabelText('Brief'), { target: { value: ' ' } });
   expect(create.disabled).toBe(false);
   fireEvent.click(create);
-  await screen.findByText(/^Queued/);
+  await screen.findByText(/^Queued in Curator/);
   expect(a.start).toHaveBeenCalledWith({ topic: 'Metro Owls', source: 'vault+web', source_node_ids: ['n1'], paused: true });
 });
 
@@ -146,7 +147,7 @@ it('offers adding the note to a matched topic wiki beside creating a new one any
   expect(document.body.textContent).toContain('looks like the subject of the topic wiki "Metro Owls" (paused)');
   expect(screen.getByRole('button', { name: 'Create a new wiki anyway (paid)' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Add this note to "Metro Owls" (paid)' }));
-  await screen.findByText(/^Queued/);
+  await screen.findByText(/^Queued in Curator/);
   expect(a.start).toHaveBeenCalledWith({ topic: 'Metro Owls', add_source_node_ids: ['n1'] });
   await tick();
   await screen.findByText('This note was added to "Metro Owls", and the wiki was rebuilt, for an estimated $0.200.');
@@ -209,7 +210,7 @@ it('says when the first build failed, that the wiki stays paused, and what it sp
   a.status.mockResolvedValue(status({ latest_run: run(1, { outcome: 'error', error: 'web research failed', cost_usd: 0.1 }) }));
   await suggested(a);
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  await screen.findByText(/^Queued/);
+  await screen.findByText(/^Queued in Curator/);
   await tick();
   await screen.findByText(/^The first build failed: web research failed\. It spent an estimated \$0\.100 first\. The wiki is registered and paused/);
   // A resume builds it only while scheduled wiki sweeps are on, so the rebuild on request comes first (#544).
@@ -267,6 +268,6 @@ it('compares a new name with the matched wiki\'s loosely, as the Curator does, s
   fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'Metro Owls coaching' } });
   expect(create.disabled).toBe(false);
   fireEvent.click(create);
-  await screen.findByText(/^Queued/);
+  await screen.findByText(/^Queued in Curator/);
   expect(a.start).toHaveBeenCalledWith(expect.objectContaining({ topic: 'Metro Owls coaching' }));
 });

@@ -386,7 +386,10 @@ editable vault notes:
   context (`peopleField` is rendered early) and transcript notes (`transcriptType` in
   `transcriptDir`). With `transcriptType` none, `materialize-transcript` refuses, and
   `archive-source` archives without making a transcript note (asking for one is
-  refused); the retained transcript stays searchable. See
+  refused); the retained transcript stays searchable. Engine reads nothing by the three
+  task field names that start empty (`taskProjectField`, `taskBlockedByField`,
+  `taskCompletedField`, #814): they are for views and the Obsidian plugin, and Engine only
+  warns when one names a field no note has. See
   [the vault map](../settings-registry/README.md#the-vault-map-vault-domain).
 - `Settings/Models/*.md` — provider, raw model ID, capabilities, enablement, context
   length, and optional pricing for each model. Fireworks discovery enriches visible
@@ -768,6 +771,20 @@ its file shows other than as stored, such as "TBD" typed into a date field, whic
 Engine refuses and stores nothing for: undoing a write or a delete puts that text back
 in the file.
 
+A write through `update-node` or a `batch-mutate` update never replaces a save the Engine
+has not read. The Engine reads a saved file a few seconds after its last change, and a
+tool write renders the whole note from what the Engine holds, so a write made in those
+seconds would put back the note as it was before the save. Such a write is refused with
+`CONTENT_HASH_MISMATCH` (`details.unread_file_change` is true, and `file_path` names the
+note), nothing is written, and the same call goes through a few seconds later. It applies
+to every caller: a board, a chat model, the Curator. In `update-node` query mode and in
+`batch-mutate`, one such note among those the call would change refuses the whole call.
+A rename or a move also rewrites the notes that link to the note, so it is refused while
+one of those holds an unread save, and the refusal names that note.
+A note whose file the Engine cannot read (broken frontmatter, for one) stays refused
+until the file is fixed, because the Engine has nothing newer than the last version it
+could read.
+
 Previews apply the corresponding live operation's optimistic guards without retaining
 writes or undo history. A successful preview does not reserve state: execution checks
 again. Guard ordering, no-op exceptions, and recovery paths are documented in the
@@ -786,6 +803,57 @@ previews without rewriting existing nodes; see [schema change effects](docs/sche
 Data is not silently deleted. Removing a claim or type preserves orphaned field data,
 and an unsafe global-field conversion requires an explicit discard decision while
 retaining a forensic record.
+
+### Defaults on a new note
+
+A field's default is filled in when a note is made, and not afterwards. Which defaults
+depends on how the note is made:
+
+| How the note is made | Defaults filled in |
+| --- | --- |
+| `create-node`, a `batch-mutate` create | Every default its kinds define for a field the caller left out, required or not (#842) |
+| A kind added to an existing note (`add_types`, `set_types`), schema propagation of a new claim | Required fields only |
+| A file the watcher reads | Required fields only, in the database; the watcher never writes a file |
+
+So a task made with a title and nothing else gets its kind's priority and scheduled day as
+well as its required status, and the answer's `coerced_state` marks each as `defaulted`.
+A field given as `null` is left empty whatever its default. A dry run shows the note the
+write would make.
+
+A default may be a date token: `$now`, `$ctime` or `$mtime`, each with an optional
+`:FORMAT` of `YYYY MM DD HH mm ss` (`$now:YYYY-MM-DDTHH:mm`; without one, `YYYY-MM-DD`).
+The Engine writes it from this host's clock. The token rule itself is
+`resolveDefaultToken` in `@vault/contract`: the Obsidian plugin writes task notes into the
+vault itself and reads a default through the same function, so a task made there and one
+made here hold the same fields (`scripts/task-create-parity.test.ts` makes both and
+compares them).
+
+### A task's completed day
+
+The vault map may name a field that holds the day a task was done (`taskCompletedField`,
+none by default). When it does, a tool write that changes a task's status carries that field
+too (#841):
+
+| The status becomes | The completed day |
+| --- | --- |
+| a done status, from any other | today, in the owner's time zone |
+| another done status, on a task that holds a day | kept |
+| any other status, or none | removed, when the task holds one |
+
+- **Which writes.** `update-node` in both modes (in query mode each note is judged by its own
+  state), `batch-mutate` updates and creates, and `create-node` (a task made done gets today).
+  A dry run shows the day the write would set, and undo takes it back with the status.
+- **Only a change of status.** A write that leaves the status as it was stamps nothing, so an
+  old done task with no day is not given today's because something else about it was edited.
+- **Only a task.** A note that is not of the vault map's task kind is left alone, though it may
+  share the status field.
+- **The caller's value stands.** A call that sets the completed-day field itself, to a day or
+  to null, is written as given.
+- **Not a file edit.** A status typed into a note is read by the watcher, which writes no file,
+  so it gets no day. The Obsidian plugin, which writes task notes itself, applies the same rule
+  in its writer: `completedDayChange` in `@vault/contract` is the one implementation both use.
+- A field-guess write (`field_guess_guard`) fills an empty field and touches no other, so it
+  does not apply.
 
 ### Safe reference-list member edits
 
@@ -1686,7 +1754,43 @@ one-hop joins. `join_filters[].target.where` supports the existing target vocabu
 excluding further joins, `full_text` and `full_text_words`. Ranking,
 pagination and projection controls belong outside expressions. `update-node.query`
 rejects `where`, including in targets, in preview and apply. General NOT, nested
-relationship hops and query relative-date operators are outside this feature.
+relationship hops and query relative-date operators are outside this feature (a day
+that follows today is a value, not an operator: see below).
+
+### Days that follow today in a filter
+
+Wherever a filter compares a field with a value (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), the
+value may be a day counted from today in place of a date (#843):
+
+| Written | Read as |
+| --- | --- |
+| `$today` | today |
+| `$today+7d` | seven days from today |
+| `$today-1d` | yesterday |
+
+```json
+{ "types": ["task"], "fields": { "due": { "gte": "$today", "lt": "$today+7d" } } }
+```
+
+- **When and where.** The day is worked out each time the query runs, in the owner's time zone
+  (Curator's `tz` setting, else this host's), once per query, so every `$today` in one query is
+  the same day. A saved board view, a chat model and a bulk update that hold the same filter
+  mean the same day, and none of them works it out itself.
+- **Which tools.** `query-nodes`, at any depth: in `fields`, inside `where`, in a join's
+  target; and `update-node` query mode, which finds its notes with the same query.
+  `summarize-nodes` and rollups do not: they have `date_window`, tied to an explicit
+  `evaluation_context`, and compare any other value as given.
+- **Which day was used.** When a filter held one, the answer names it:
+  `relative_day: { "today": "2026-12-13", "time_zone": "America/New_York" }`, on `query-nodes`
+  and on both of `update-node` query mode's answers. A preview before midnight and a write
+  after it use different days; comparing the two `relative_day` values shows it.
+- **What is refused.** A value plainly meant as a day that is not one of the three forms
+  (`$tomorrow`, `$today+1w`, `$TODAY`) is refused with `INVALID_PARAMS`, naming the forms:
+  compared as text it would match nothing and say nothing. Whole days only, up to four digits.
+- **What is left alone.** Any other text that starts with `$` (`$5 lunch`) is text. `contains`,
+  `one_of`, `includes` and the title and text filters search for what they are given.
+- **Older Engines** compare these as text and return no rows, so a client that sends them
+  needs this Engine or later.
 
 Summaries accept expressions in parent and related-member `filter`; percentage
 `matching_filter` expressions have fields-only leaves. The numerator is evaluated

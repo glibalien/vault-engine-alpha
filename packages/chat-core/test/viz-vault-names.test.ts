@@ -15,7 +15,7 @@ import { interpretSchema } from '../src/viz-interpret.js';
 const RULES_BEFORE_THE_MAP = `- kind: table (compare fields in columns), kanban (cards grouped by a field), list (simple checkbox view), calendar (month grid plotted by a date field). Default to table; use kanban when the request implies grouping, calendar when it centers on dates.
 - title: short human label for the card header, e.g. 'tasks · status != done'.
 - query: query-nodes arguments. types (array) scopes to node types; fields holds per-field operator filters ({"status":{"eq":"open"}} — operators: eq, ne, one_of, exists, contains, gt, gte, lt, lte, includes); query is free-text hybrid search — topical text ONLY, never a substitute for a field filter; also available: path_prefix, title_contains, sort_by (title|file_mtime|indexed_at), sort_order, limit.
-- Dates are ISO YYYY-MM-DD strings; resolve relative phrases ("this week", "overdue") into gte/lte bounds using today's date below.
+- Dates are ISO YYYY-MM-DD strings. For a day that should move with the calendar, write $today, with whole days added or taken off when needed ($today+7d, $today-1d), as the value of eq, ne, gt, gte, lt or lte; the view fills in the real day each time it is read, so it stays right tomorrow. Use it for every relative phrase: due today is {"eq":"$today"}, overdue is {"lt":"$today"}, the next seven days is {"gte":"$today","lt":"$today+7d"}. Write a fixed date only when the request names one (today's date is below).
 - display_fields: the 2-4 fields that matter for this view (8 max).
 - group_by: the field rows are grouped by: a kanban's columns (kanban defaults to status), or a table's or list's sections, one per value (only when asked for; omit it for no sections). date_field: the calendar's date field — required for kind calendar. end_date_field: optional, for items that run from one date to another (a start and an end): the date field where each item ends; the item then shows on every day between.
 - Filter only on fields the chosen type actually has (vocabulary below), and use exact enum spellings.`;
@@ -164,5 +164,19 @@ describe('with none', () => {
 
   it('a kanban without group_by fetches no status field', () => {
     expect(vizArgs({ kind: 'kanban', title: 't', query: {}, display_fields: ['due'] }, NONE).include_fields).toEqual(['due']);
+  });
+});
+
+describe('vizArgs: the completed-day field is not a view\'s business (#841)', () => {
+  const spec = (kind: 'list' | 'kanban' | 'table' | 'calendar', group_by?: string) =>
+    ({ kind, title: 't', query: {}, display_fields: ['due'], ...(group_by ? { group_by } : {}) });
+
+  it('is never fetched: Engine keeps it when a view changes a task\'s status', () => {
+    // A vault map that names the field, handed over whole, as the plugin hands it.
+    const named = { ...DEFAULT_VAULT_NAMES, taskCompletedField: 'completedDate' } as VizVaultNames;
+    expect(vizArgs(spec('list'), named).include_fields).toEqual(['due', 'status']);
+    expect(vizArgs(spec('kanban'), named).include_fields).toEqual(['due', 'status']);
+    expect(vizArgs(spec('kanban', 'priority'), named).include_fields).toEqual(['due', 'priority']);
+    expect(vizArgs(spec('table'), named).include_fields).toEqual(['due', 'status']);
   });
 });

@@ -8,6 +8,7 @@ import { queryFilterShape, pickQueryFilter } from '../query-filter-input.js';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { ok, fail, type Issue } from './errors.js';
 import { buildNodeQuery } from '../query-builder.js';
+import { UnknownRelativeDayError, type RelativeDayUse } from '../../filters/relative-days.js';
 import type { FieldFilter, NodeQueryFilter } from '../query-builder.js';
 import { projectFieldValues, type FieldRow } from '../../fields/project.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
@@ -208,12 +209,13 @@ function queryNodesDescription(n: ExampleNames): string {
     + `\n- Open tasks: ${q(openTasks)}`
     + `\n- Tasks with multiple statuses: ${q({ ...types(n.task), fields: { [n.taskStatus]: { one_of: n.statusPair } } })}`
     + `\n- Tasks in project X: ${q({ ...types(n.task), references: { target: 'X' } })}`
-    + `\n- Overdue tasks: ${q({ ...types(n.task), fields: { [n.due]: { lt: '2026-04-20' }, [n.taskStatus]: { ne: n.done } } })}`
+    + `\n- Overdue tasks: ${q({ ...types(n.task), fields: { [n.due]: { lt: '$today' }, [n.taskStatus]: { ne: n.done } } })}`
     + `\n- Tasks with no project: ${q({ ...types(n.task), without_joins: [{ target: types(n.project) }] })}`
     + `\n- Recently modified notes: ${q({ ...types(n.note), modified_since: '2026-04-13' })}`
     + `\n- Notes created since a date (first indexed then): ${q({ created_since: '2026-04-13' })}`
     + `\n- Notes with one or fewer links in and one or fewer out, with their counts: ${q({ link_counts: { incoming: { lte: 1 }, outgoing: { lte: 1 } }, select: ['id', 'title', 'inlink_count', 'outlink_count', 'unresolved_link_count'], sort_by: 'inlink_count' })}`
-    + `\n- Notes with one or fewer links in OR out: ${q({ where: { any: [{ link_counts: { incoming: { lte: 1 } } }, { link_counts: { outgoing: { lte: 1 } } }] } })}`;
+    + `\n- Notes with one or fewer links in OR out: ${q({ where: { any: [{ link_counts: { incoming: { lte: 1 } } }, { link_counts: { outgoing: { lte: 1 } } }] } })}`
+    + '\nDays that follow today: a field comparison (eq, ne, gt, gte, lt, lte) takes "$today", "$today+7d" or "$today-1d" in place of a date. It is read as that day in the owner\'s time zone each time the query runs, and the answer names the day in relative_day.';
 }
 
 export function registerQueryNodes(
@@ -286,13 +288,17 @@ export function registerQueryNodes(
       try { return db.transaction(() => {
       const classification = createClassificationReadContext(db);
       const dependencies = () => { const values=classification.dependencies(); return values.length ? {classification_dependencies:values} : {}; };
+      // The day a `$today` in the filter was read as (#843), so the caller knows which day it got.
+      let relativeDayUse: RelativeDayUse | null = null;
+      const relativeDay = () => relativeDayUse === null ? {} : { relative_day: relativeDayUse };
       if (canSearch) {
         let candidateIds: string[] | undefined;
 
         if (hasStructuredFilters) {
           const filter: NodeQueryFilter = pickQueryFilter(params);
 
-          const { sql, params: sqlParams } = buildNodeQuery(filter, db, classification);
+          const { sql, params: sqlParams, relativeDay: dayUse } = buildNodeQuery(filter, db, classification);
+          relativeDayUse = dayUse;
           // Fetch all candidate IDs (no LIMIT — hybrid search applies its own ranking)
           const idSql = sql.replace(
             /^SELECT DISTINCT n\.id, n\.file_path, n\.title, n\.body, n\.version/,
@@ -355,13 +361,14 @@ export function registerQueryNodes(
               'match, use the full_text param.',
           });
         }
-        return ok({ nodes, total, ...dependencies() }, warnings);
+        return ok({ nodes, total, ...dependencies(), ...relativeDay() }, warnings);
       }
 
       // Standard structured query path (no query param, or no embedder)
       const filter: NodeQueryFilter = pickQueryFilter(params);
 
-      const { sql, countSql, params: sqlParams } = buildNodeQuery(filter, db, classification);
+      const { sql, countSql, params: sqlParams, relativeDay: dayUse } = buildNodeQuery(filter, db, classification);
+      relativeDayUse = dayUse;
 
       // Count query
       const total = (db.prepare(countSql).get(...sqlParams) as { total: number }).total;
@@ -391,9 +398,10 @@ export function registerQueryNodes(
 
       const warnings: Issue[] = [];
       warnings.push(...queryWarnings(db,pickQueryFilter(params)));
-      return ok({ nodes, total, ...dependencies() }, warnings);
+      return ok({ nodes, total, ...dependencies(), ...relativeDay() }, warnings);
       }).deferred(); } catch(error) {
         if (error instanceof ClassificationError) return fail(error.code,error.message,{details:error.details as Record<string,unknown>});
+        if (error instanceof UnknownRelativeDayError) return fail('INVALID_PARAMS', error.message.replace(/^INVALID_PARAMS: /, ''), { details: { value: error.value } });
         throw error;
       }
     },

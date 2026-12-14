@@ -32,6 +32,8 @@ import { executeDeletion } from '../../pipeline/delete.js';
 import { notifyToolWrite } from '../../settings/hook.js';
 import { captureDeletionReferences, countUnresolvedReferences, type ReferenceKey } from '../../pipeline/delete-references.js';
 import { checkTypesHaveSchemas } from '../../pipeline/check-types.js';
+import { completedDayRule, withCompletedDay } from '../../pipeline/task-completion.js';
+import { assertFileHashIs, indexedContentHash } from '../../pipeline/file-as-indexed.js';
 import { buildFixable } from '../../validation/fixable.js';
 import { typeKeyFieldIssue } from '../../validation/type-key-field.js';
 import { typeKey } from '../../parser/type-key.js';
@@ -123,10 +125,12 @@ export function registerBatchMutate(
     'batch-mutate',
     'Execute multiple mutation operations atomically. All operations succeed or all roll back. Rename is not supported in batch. '
       + `A note's types go in a create op's types and an update op's set_types, add_types or remove_types, never in fields or set_fields: "${typeKey()}" is the frontmatter key that holds them. `
-      + 'Create ops use schema default_directory when directory is omitted — pass override_default_directory: true to place elsewhere. The legacy path alias is deprecated; use directory. Use dry_run: true to preview the entire batch atomically (composed effects via SAVEPOINT-style rollback) without applying. Delete ops report references left unresolved by the final composed state (would_apply unresolved_reference_count; results dangling_references).',
+      + 'Create ops use schema default_directory when directory is omitted — pass override_default_directory: true to place elsewhere. A create op fills in the default of every field left out, as create-node does; null leaves a field empty. The legacy path alias is deprecated; use directory. Use dry_run: true to preview the entire batch atomically (composed effects via SAVEPOINT-style rollback) without applying. Delete ops report references left unresolved by the final composed state (would_apply unresolved_reference_count; results dangling_references). An update of a note saved in an editor moments ago refuses the whole batch until the Engine has read the file (CONTENT_HASH_MISMATCH with details.unread_file_change): send it again a few seconds later.',
     paramsShape,
     async (params, extra) => {
       const caller = toolCaller(extra);
+      // What a status change does to a task's completed day (#841), read once for the batch.
+      const completion = completedDayRule(db);
       const results: Array<{
         op: string;
         op_index: number;
@@ -221,9 +225,10 @@ export function registerBatchMutate(
             if (op === 'create') {
               const title = opParams.title;
               const types = opParams.types ?? [];
-              const fields = opParams.fields ?? {};
+              refuseTypeKeyField(opParams.fields ?? {}, 'batch-create');
+              // A task made done gets its completed day (#841), as create-node gives it.
+              const fields = withCompletedDay(completion, { types, current: null, set: opParams.fields ?? {} });
               const body = opParams.body ?? '';
-              refuseTypeKeyField(fields, 'batch-create');
 
               // Directory param reconciliation: `path` is a deprecated alias for `directory`.
               if (opParams.path !== undefined && opParams.directory !== undefined) {
@@ -284,6 +289,7 @@ export function registerBatchMutate(
                 title,
                 types,
                 fields,
+                defaults: 'all',
                 body,
                 deferLinkRepair: true,
                 ...(dryRun ? { db_only: true } : {}),
@@ -378,6 +384,13 @@ export function registerBatchMutate(
                 }
               }
 
+              // A task's completed day follows its status (#841), by the note's kinds as this op
+              // leaves them: added to the fields the op sets, so it is written and counted as set.
+              const setFields = withCompletedDay(completion, { types: finalTypes, current: currentFields, set: opParams.set_fields });
+              if (setFields !== opParams.set_fields && setFields !== undefined) {
+                for (const [key, value] of Object.entries(setFields)) finalFields[key] = value;
+              }
+
               // Body: set_body and append_body are mutually exclusive
               if (opParams.set_body !== undefined && opParams.append_body !== undefined) {
                 throw new PipelineError('INVALID_PARAMS', 'set_body and append_body are mutually exclusive');
@@ -427,6 +440,16 @@ export function registerBatchMutate(
                 for (const issue of checkTitleSafety(newTitle)) addOpWarning(adaptIssue(issue), i);
               }
 
+              // A save the watcher has not read is refused, not written over (#852): the file
+              // must still be the one the Engine last read or wrote. The write checks it under
+              // the write lock; a preview writes no file, so it compares the file itself, after
+              // the simulated write, where the write would, so a stale version is reported first.
+              // (A write that changes nothing passes either way: the pipeline calls it nothing
+              // only while the file is the indexed one.) Only a note's first operation in a
+              // preview is checked: after it the simulated write stands for the file.
+              const previewAsIndexed = dryRun && !previewCreatedNodeIds.has(node.node_id) && !previewDiskHashes.has(node.node_id)
+                ? { path: projectionPaths.get(node.node_id) ?? node.file_path, hash: indexedContentHash(db, node.node_id) }
+                : null;
               const result = executeMutation(db, writeLock, vaultPath, {
                 source: 'tool',
                 node_id: node.node_id,
@@ -434,7 +457,7 @@ export function registerBatchMutate(
                 title: node.title,
                 types: finalTypes,
                 fields: finalFields,
-                touchedFields: Object.keys(opParams.set_fields ?? {}),
+                touchedFields: Object.keys(setFields ?? {}),
                 body: finalBody,
                 deferLinkRepair: true,
                 ...(dryRun ? {
@@ -442,9 +465,16 @@ export function registerBatchMutate(
                   previewDiskContentHash: previewDiskHashes.get(node.node_id),
                   previewKeyOrder: previewKeyOrders.get(node.node_id),
                   previewContent: previewContents.get(node.node_id),
-                } : {}),
+                } : {
+                  // After an earlier operation of this batch on the same note, the file the
+                  // Engine last wrote is what that operation wrote.
+                  expectedDiskContentHash: indexedContentHash(db, node.node_id),
+                }),
                 expectedVersion: opParams.expected_version,
               }, mutationLogger, operation_id ? { operation_id } : undefined);
+              if (previewAsIndexed !== null) {
+                assertFileHashIs(vaultPath, node.node_id, previewAsIndexed.path, previewAsIndexed.hash);
+              }
 
 
               if (dryRun) recordPreview(result.node_id, result);
@@ -461,6 +491,7 @@ export function registerBatchMutate(
                   previewCreatedNodeIds,
                   renamedFilePath ?? node.file_path,
                   projectionPaths,
+                  previewDiskHashes,
                 );
               }
               if (renamedFilePath || (titleChanged && readReferencePolicyVersion(db) === 2)) {
@@ -737,7 +768,9 @@ export function registerBatchMutate(
           cleanupBackups(backups.map(b => b.backupPath));
 
           if (contentMismatch) {
-            discardEmptyOperation = contentMismatch.currentHash === null;
+            // The batch rolled back, so it wrote nothing and its undo record is dropped: for
+            // a missing file, and since #852 for a file that is not the one the Engine read.
+            discardEmptyOperation = true;
             return buildContentHashMismatchEnvelope(db, contentMismatch);
           }
 

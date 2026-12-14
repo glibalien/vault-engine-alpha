@@ -6,9 +6,11 @@ import { HOME_SECTIONS_TOOL, PAGE_SYNTHESIS_TOOL } from '../src/prompts/page.js'
 import {
   accountTopologySynthesis,
   buildPageEvidenceBlock,
+  rewritePlan,
   synthesizeAcceptedPages,
   synthesizeHomeOverview,
 } from '../src/page-synthesis.js';
+import { DRAWN_CHART_MARK } from '../src/page-charts.js';
 import { StructuredCallFailure } from '../src/llm/types.js';
 import type { StructuredCallRequest, StructuredCallResult, LlmClient } from '../src/llm/types.js';
 import type { EngineNode, ExistingWiki, TokenUsage, TopologyPlan, WikiScopeV1 } from '../src/types.js';
@@ -206,6 +208,66 @@ describe('synthesizeAcceptedPages', () => {
       { headings: PAGE_TEMPLATES['risk-register'].headings, guidance: PAGE_TEMPLATES['risk-register'].guidance },
     ]);
     expect(llm.calls[0]!.system).toContain('Use the template\'s headings as ## sections');
+  });
+
+  it('draws a timeline page\'s chart from the entries it wrote, and none on other kinds (#550)', async () => {
+    const entries = '## Upcoming\n\n- **2026-12-14 (agreed).** Launch review\n\n## Recent\n\n- **2026-11-20 (occurred).** Kickoff';
+    const llm = new SequenceLlm([{ output: { body: `Dated events.\n\n${entries}` }, usage: usage(1) },
+      { output: { body: `## Current risks\n\n- **2026-12-14 (agreed).** Vendor delay\n- **2026-12-15 (agreed).** Data` }, usage: usage(1) }]);
+    const result = await synthesizeAcceptedPages(llm, engine([node('refresh', 'Refresh page', 'Old timeline.')]), {
+      model: 'claude-sonnet-4-6', existingWiki, evidenceNodes: [], generatedAt: new Date('2026-12-01T12:00:00Z'), timeZone: 'UTC',
+      plan: { reviewed_page_ids: ['refresh'], actions: [
+        { op: 'refresh', node_id: 'refresh', scope: scope('timeline'), synthesis_brief: 'Update the timeline.' },
+        { op: 'create', plan_key: 'risks', title: 'Risks', kind: 'risk-register', scope: scope('risks'), synthesis_brief: 'List risks.' },
+      ] },
+    });
+    const [timeline, risks] = result.pages;
+    expect(timeline!.body).toBe([
+      'Dated events.', '', '```mermaid',
+      `${DRAWN_CHART_MARK} drawn from this page's dated entries at each build; edit the entries, not this chart`,
+      'gantt', '  dateFormat YYYY-MM-DD', '  axisFormat %b %d',
+      '  section Upcoming', '  Launch review :active, milestone, 2026-12-14, 0d',
+      '  section Recent', '  Kickoff :done, milestone, 2026-11-20, 0d', '```', '', entries,
+    ].join('\n'));
+    expect(risks!.body).not.toContain('```mermaid');
+  });
+
+  it('draws a stakeholder map\'s relationships and gives them back to its next rewrite (#550)', async () => {
+    const written = '## People\n\n- **Dana Whitfield** — Account lead.\n- **Lee Park** — IT lead.\n- **Priya Raman** — Analyst.\n\n## Relationships\n\n'
+      + '- Lee reports to Dana; Priya covers for Dana.\n\n```relationships\nLee Park | reports to | Dana Whitfield\nPriya Raman | covers for | Dana Whitfield\n```';
+    const llm = new SequenceLlm([{ output: { body: written }, usage: usage(1) }]);
+    const result = await synthesizeAcceptedPages(llm, engine([]), {
+      model: 'claude-sonnet-4-6', existingWiki, evidenceNodes: [],
+      plan: { reviewed_page_ids: [], actions: [
+        { op: 'create', plan_key: 'people', title: 'People', kind: 'stakeholder-map', scope: scope('people'), synthesis_brief: 'Map the people.' },
+      ] },
+    });
+    const body = result.pages[0]!.body;
+    expect(body).not.toContain('```relationships');
+    expect(body).toContain('## Relationships\n\n```mermaid\n');
+    expect(body).toContain('  n1 -->|"reports to"| n2');
+    const plan = rewritePlan(node('people', 'People', `<!-- ve:managed:Summary -->\n${body}\n<!-- /ve:managed:Summary -->`),
+      { builtAt: '2026-12-01T00:00:00Z', notes: {} }, [{ ...node('n1', 'Note', 'New.'), types: ['note'] }], [], new Set(['people']), null);
+    expect(plan?.pageBlock).toContain('```relationships\nLee Park | reports to | Dana Whitfield\nPriya Raman | covers for | Dana Whitfield\n```');
+    expect(plan?.pageBlock).not.toContain(DRAWN_CHART_MARK);
+  });
+
+  it('keeps a drawn chart out of the page the writer reads (#550)', async () => {
+    const llm = new SequenceLlm([{ output: { body: '## Upcoming\n\n- New meeting' }, usage: usage(1) }]);
+    const chart = `\`\`\`mermaid\n${DRAWN_CHART_MARK} drawn\ngantt\n  A :milestone, 2026-12-14, 0d\n\`\`\``;
+    await synthesizeAcceptedPages(llm, engine([node('refresh', 'Refresh page', [
+      '<!-- ve:managed:Summary -->', 'Dated events.', '', chart, '', '## Upcoming', '', '- **2026-12-14 (agreed).** A',
+      '<!-- /ve:managed:Summary -->',
+    ].join('\n'))]), {
+      model: 'claude-sonnet-4-6', existingWiki, evidenceNodes: [],
+      plan: { reviewed_page_ids: ['refresh'], actions: [{ op: 'refresh', node_id: 'refresh', scope: scope('timeline'), synthesis_brief: 'Update the timeline.' }] },
+    });
+    expect(JSON.parse(llm.calls[0]!.user).current_target.body).toBe('Dated events.\n\n## Upcoming\n\n- **2026-12-14 (agreed).** A');
+    const current = node('refresh', 'Refresh page', `<!-- ve:managed:Summary -->\nDated events.\n\n${chart}\n\n## Upcoming\n\n- A\n<!-- /ve:managed:Summary -->`);
+    const plan = rewritePlan(current, { builtAt: '2026-12-01T00:00:00Z', notes: {} }, [{ ...node('n1', 'Note', 'New.'), types: ['note'] }],
+      [], new Set(['refresh']), null);
+    expect(plan?.pageBlock).toContain('Dated events.\n\n## Upcoming');
+    expect(plan?.pageBlock).not.toContain(DRAWN_CHART_MARK);
   });
 
   it('uses narrative and owner notes as refresh context without control markers or old logs', async () => {
@@ -513,6 +575,20 @@ describe('synthesizeHomeOverview', () => {
     expect(home.sections.now).toBe('See [[Alex - Sam Enterprise "Demo"]].');
     expect(home.sections.focus).toBe('- [ ] **Follow up** — From [[Alex - Sam Enterprise "Demo"|the demo]].');
     expect(home.validatedSections.focus).toBe(home.sections.focus);
+  });
+
+  it('draws the coming meetings and due dates after Now, outside the validated model output (#550)', async () => {
+    const llm = new SequenceLlm([{ output: { now: 'On track.', focus: [{ title: 'Focus' }], open_threads: [{ title: 'Open' }], log_entry: 'Log' }, usage: usage(1) }]);
+    const home = await synthesizeHomeOverview(llm, { model: 'test', evidence: '', pageIndex: [], generatedAt: new Date('2026-12-01T12:00:00Z'), timeZone: 'UTC',
+      upcoming: [
+        { id: 'a', title: 'Weekly sync', date: '2026-12-02', type: 'meeting' },
+        { id: 'b', title: 'Send deck', date: '2026-12-03', type: 'task' },
+        { id: 'c', title: 'Old', date: '2026-11-03', type: 'task' },
+      ] });
+    expect(home.sections.now.startsWith('On track.\n\n```mermaid\n')).toBe(true);
+    expect(home.sections.now).toContain('  Weekly sync :milestone, 2026-12-02, 0d');
+    expect(home.sections.now).not.toContain('Old');
+    expect(home.validatedSections.now).toBe('On track.');
   });
 
   it('retains billed home usage when section validation rejects the result', async () => {

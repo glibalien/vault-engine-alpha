@@ -16,6 +16,7 @@ import type { SummaryRequest, SummaryData } from "./summary-types.js";
  * M3: updateNode / renameNode / getNode are now wired.
  */
 import { makeCall, type CallFn } from "./call.js";
+import { afterUnreadSave, type Sleep } from "./unread-save.js";
 import type {
   Envelope, QueryArgs, QueryNodesData, Schema,
   UpdateDryRunData, UpdateCommitData, RenameData, CurrentNode,
@@ -118,8 +119,11 @@ export function typesInUse(rows: readonly TypeCatalogRow[]): TypeSummary[] {
     .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
 }
 
-export function makeClient(callServerTool: CallFn): Client {
+export function makeClient(callServerTool: CallFn, options: { sleep?: Sleep } = {}): Client {
   const call = makeCall(callServerTool);
+  // A write to a note saved a moment ago waits for the Engine to read the save (#852).
+  const write = <T>(name: string, args: Record<string, unknown>): Promise<Envelope<T>> =>
+    afterUnreadSave(() => call<T>(name, args), options.sleep);
 
   return {
     findAffectedOutputs: (args) => call<ProvenanceImpactData>("find-affected-outputs", args as unknown as Record<string, unknown>),
@@ -132,12 +136,12 @@ export function makeClient(callServerTool: CallFn): Client {
     describeSchema: (name, include) => call<Schema>("describe-schema", { name, ...(include ? { include } : {}) }),
     describeGlobalField: (name) => call<Record<string, unknown>>("describe-global-field", { name }),
     listFieldValues: (field) => call<{ values: string[] }>("list-field-values", { field }),
-    updateNode: (args) => call<UpdateDryRunData | UpdateCommitData>("update-node", args as Record<string, unknown>),
+    updateNode: (args) => write<UpdateDryRunData | UpdateCommitData>("update-node", args as Record<string, unknown>),
     // A title edit is update-node set_title (the engine retired rename-node).
-    renameNode: ({ new_title, ...rest }) => call<RenameData>("update-node", { ...rest, set_title: new_title }),
+    renameNode: ({ new_title, ...rest }) => write<RenameData>("update-node", { ...rest, set_title: new_title }),
     // reference_edit previews by default; this call is the commit.
-    editReferenceMember: (args) => call<ReferenceEditCommitData>("update-node", { ...args, dry_run: false }),
-    previewReferenceMember: (args) => call<ReferenceEditPreviewData>("update-node", { ...args, dry_run: true }),
+    editReferenceMember: (args) => write<ReferenceEditCommitData>("update-node", { ...args, dry_run: false }),
+    previewReferenceMember: (args) => write<ReferenceEditPreviewData>("update-node", { ...args, dry_run: true }),
     getNode: (args) => call<CurrentNode>("get-node", args as Record<string, unknown>),
     undoOperations: ({ operation_ids, dry_run = false }) => call<unknown>("undo-operations", { operation_ids, dry_run }),
     listMemories: (args) => call<MemoryList>("list-memories", args as Record<string, unknown>),
@@ -147,6 +151,6 @@ export function makeClient(callServerTool: CallFn): Client {
       const env = await call<TypeCatalogRow[]>("list-schemas", {});
       return env.ok ? { ...env, data: typesInUse(env.data) } : env;
     },
-    batchMutate: (args) => call<BatchDryRunData | BatchCommitData>("batch-mutate", args as unknown as Record<string, unknown>),
+    batchMutate: (args) => write<BatchDryRunData | BatchCommitData>("batch-mutate", args as unknown as Record<string, unknown>),
   };
 }

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { sanitizeQueryArgs, sanitizeVizInput, createPresentVizTool, deriveVizTitle, synthesizeVizSpec, PRESENT_VIZ_SCHEMA } from '../src/viz-emit.js';
+import { describe, expect, it, vi } from 'vitest';
+import { sanitizeQueryArgs, sanitizeVizInput, createPresentVizTool, deriveVizTitle, synthesizeVizSpec, vizArgs, PRESENT_VIZ_SCHEMA, type VizSpec } from '../src/viz-emit.js';
+import { boardProvider } from '../src/context/providers.js';
 import { interpretSchema } from '../src/viz-interpret.js';
 
 describe('unique display fields', () => {
@@ -280,5 +281,38 @@ describe('createPresentVizTool', () => {
     expect(fail.ok).toBe(false);
     const bad = (await tool.execute!({ kind: 'pie' }, { toolCallId: 't2', messages: [] })) as Record<string, unknown>;
     expect(bad.ok).toBe(false);
+  });
+});
+
+describe('days that follow today are Engine\'s to read (#843)', () => {
+  const spec = { kind: 'list', title: 'Due soon', display_fields: ['due'], query: { types: ['task'], fields: { due: { gte: '$today', lt: '$today+7d' } } } };
+  const envelope = (body: unknown) => ({ content: [{ type: 'text', text: JSON.stringify(body) }] });
+  const run = (tool: unknown, input: unknown) =>
+    (tool as { execute(input: unknown, options: unknown): Promise<Record<string, unknown>> }).execute(input, { toolCallId: 't', messages: [] });
+
+  it('keeps them as written in a view, and sends them as written', async () => {
+    const sanitized = sanitizeVizInput(spec);
+    expect(sanitized).toMatchObject({ spec: { query: spec.query } });
+    expect(vizArgs((sanitized as { spec: VizSpec }).spec).fields).toEqual(spec.query.fields);
+    const call = vi.fn(async (_name: string, _args: Record<string, unknown>) => envelope({ ok: true, data: { nodes: [], total: 0 }, warnings: [] }));
+    expect(await run(createPresentVizTool(call as never), spec)).toMatchObject({ ok: true, data: { presented: 'list', count: 0 } });
+    expect(call.mock.calls.map(([name, args]) => [name, args['fields']])).toEqual([['query-nodes', spec.query.fields]]);
+  });
+
+  it('hands the model Engine\'s refusal of a day it cannot read, so it can write the view again', async () => {
+    const misspelt = { ...spec, query: { types: ['task'], fields: { due: { lt: '$tomorrow' } } } };
+    // The view is not judged here: no second copy of the rule.
+    expect(sanitizeVizInput(misspelt)).toMatchObject({ spec: { query: misspelt.query } });
+    const refusal = { ok: false, error: { code: 'INVALID_PARAMS', message: '"$tomorrow" is not a day this filter can read.' }, warnings: [] };
+    const call = vi.fn(async () => envelope(refusal));
+    expect(await run(createPresentVizTool(call as never), misspelt)).toMatchObject(refusal);
+  });
+
+  it('reads a board\'s view into chat context with the days as saved', async () => {
+    const call = vi.fn(async (name: string, _args: Record<string, unknown>) => name === 'get-board'
+      ? envelope({ ok: true, data: { cards: [{ spec }] }, warnings: [] })
+      : envelope({ ok: true, data: { nodes: [], total: 0 }, warnings: [] }));
+    await boardProvider.build({ call: call as never, manifest: { activeBoardId: 'b1' }, state: { doc: false, board: true, nodes: [] }, estimateTokens: text => text.length });
+    expect(call.mock.calls.filter(([name]) => name === 'query-nodes').map(([, args]) => args['fields'])).toEqual([spec.query.fields]);
   });
 });

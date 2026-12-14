@@ -20,6 +20,7 @@
  *     where value === original (a clean ISO date / plain number) commits silently.
  */
 import type { Envelope, UpdateDryRunData } from "./types.js";
+import { isUnreadSave } from "./unread-save.js";
 
 export type Decision =
   | { decision: "commit"; reasons: string[] }
@@ -39,6 +40,12 @@ export function decideUpdate(editedField: string, env: Envelope<UpdateDryRunData
   // ---- Hard failures (ok:false) ----------------------------------------
   if (!env.ok) {
     if (env.error.code === "STALE_NODE") return { decision: "stale", reasons: [env.error.message] };
+    // The note's file still holds a save the Engine has not read, after the client's waits
+    // (#852). Nothing is wrong with the value: keep the editor open with the Engine's message,
+    // so the same edit can be sent again, rather than offer a confirm that would be refused too.
+    if (isUnreadSave(env)) {
+      return { decision: "inline-error", reasons: [env.error.message], error: { ...env.error, field: editedField } };
+    }
     const f = errorField(env);
     if (f && f === editedField) {
       return { decision: "inline-error", reasons: [env.error.message], error: { ...env.error, field: f } };

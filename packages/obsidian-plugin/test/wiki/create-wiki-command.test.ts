@@ -51,7 +51,7 @@ async function loaded(over: { offers?: boolean; curatorToken?: string; active?: 
     },
     settings: { engineUrl: 'http://fixture/mcp', token: '', curatorUrl: 'https://curator/mcp', curatorToken: over.curatorToken ?? 'curator-token' },
     inspectionConnection: { url: '', token: '' }, inspectionTarget: new LastMarkdownTarget(),
-    loadSettings: vi.fn(async () => {}), registerTaskChips: vi.fn(),
+    loadSettings: vi.fn(async () => {}), registerTaskChips: vi.fn(), registerTasks: vi.fn(),
     registerEvent: vi.fn(), register: vi.fn(), registerView: vi.fn(), registerMarkdownPostProcessor: vi.fn(),
     addCommand, addRibbonIcon: vi.fn(), addSettingTab: vi.fn(),
     projectWikis,

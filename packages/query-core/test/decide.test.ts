@@ -137,4 +137,18 @@ describe("decideUpdate", () => {
     };
     expect(decideUpdate("status", env).decision).toBe("stale");
   });
+
+  it("keeps the editor open, with the Engine's message, when the note still holds a save the Engine has not read (#852)", () => {
+    const env: Envelope<UpdateDryRunData> = {
+      ok: false,
+      error: { code: "CONTENT_HASH_MISMATCH", message: "holds a change the Engine has not read yet", details: { unread_file_change: true, file_path: "Tasks/Call the buyer.md" } },
+      warnings: [],
+    };
+    expect(decideUpdate("status", env)).toMatchObject({
+      decision: "inline-error", reasons: ["holds a change the Engine has not read yet"], error: { code: "CONTENT_HASH_MISMATCH", field: "status" },
+    });
+    // A note that moved on since the caller read it is not that: it is offered as before.
+    const movedOn: Envelope<UpdateDryRunData> = { ok: false, error: { code: "CONTENT_HASH_MISMATCH", message: "changed on disk" }, warnings: [] };
+    expect(decideUpdate("status", movedOn).decision).toBe("promote");
+  });
 });

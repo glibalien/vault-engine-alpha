@@ -41,6 +41,9 @@ import { loadSchemaContext } from '../../pipeline/schema-context.js';
 import { validateProposedState } from '../../validation/validate.js';
 import { buildFixable } from '../../validation/fixable.js';
 import { buildNodeQuery } from '../query-builder.js';
+import { UnknownRelativeDayError, type RelativeDayUse } from '../../filters/relative-days.js';
+import { completedDayRule, withCompletedDay, type CompletedDayRule } from '../../pipeline/task-completion.js';
+import { assertFileAsIndexed, indexedContentHash } from '../../pipeline/file-as-indexed.js';
 import type { NodeQueryFilter } from '../query-builder.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
 import type { SyncLogger } from '../../sync/sync-logger.js';
@@ -163,7 +166,7 @@ const paramsShape = {
   confirm_large_batch: z.boolean().optional(),
   dry_run: z.boolean().optional(),
   expected_version: z.number().int().min(1).optional(),
-  expected_content_hash: z.string().optional().describe('Write only if the note is still as read: its content_hash in the database, and the file on disk, both still hash to this.'),
+  expected_content_hash: z.string().optional().describe('Write only if the note is still as read: its content_hash in the database, and the file on disk, both still hash to this. Without it the file must still be the one the Engine last read or wrote.'),
   field_guess_guard: fieldGuessGuardSchema.optional(),
   edit_session_id: z.string().optional(),
   // Path operation
@@ -182,9 +185,9 @@ export function registerUpdateNode(
 ): void {
   const registered = server.tool(
     'update-node',
-    'Update a node, or bulk-update nodes via query-mode. Patch semantics for fields (null removes a field). set_body and append_body are mutually exclusive. Types can be changed with set_types (replace all), add_types (append), or remove_types (remove), never with set_fields: '
+    'Update a node, or bulk-update nodes via query-mode. Patch semantics for fields (null removes a field). A task whose status you set to a done status gets today in the vault map\'s completed-day field, and loses it when set to any other status, when the map names that field; set the field yourself in the same call to choose. set_body and append_body are mutually exclusive. Types can be changed with set_types (replace all), add_types (append), or remove_types (remove), never with set_fields: '
       + `"${typeKey()}" is the frontmatter key that holds them, not a field. `
-      + 'All type changes require defined schemas — use list-schemas to see available types. set_title renames the file and rewrites wiki-link references vault-wide. set_directory moves files to a target directory; in single-node mode it can be combined with type, field, body, or title changes. Query mode accepts query filters including without_node_ids, without_titles and without_title_contains for excluding known keepers, supports set_directory for bulk moves, and accepts join_filters/without_joins (same shape as query-nodes) for cross-node filtering. When join filters have targets but unresolved edges exist, a `CROSS_NODE_FILTER_UNRESOLVED` warning surfaces in the envelope `warnings` array. Curator field repair may supply field_guess_guard with both CAS values; Engine then atomically rechecks every offered definition and accepted reference before applying the fields-only patch. Dry-run defaults to true in query mode.',
+      + 'All type changes require defined schemas — use list-schemas to see available types. set_title renames the file and rewrites wiki-link references vault-wide. set_directory moves files to a target directory; in single-node mode it can be combined with type, field, body, or title changes. Query mode accepts query filters including without_node_ids, without_titles and without_title_contains for excluding known keepers, supports set_directory for bulk moves, and accepts join_filters/without_joins (same shape as query-nodes) for cross-node filtering. When join filters have targets but unresolved edges exist, a `CROSS_NODE_FILTER_UNRESOLVED` warning surfaces in the envelope `warnings` array. Curator field repair may supply field_guess_guard with both CAS values; Engine then atomically rechecks every offered definition and accepted reference before applying the fields-only patch. Dry-run defaults to true in query mode. A note saved in an editor moments ago is refused until the Engine has read the file (CONTENT_HASH_MISMATCH with details.unread_file_change, nothing written): make the same call again a few seconds later.',
     paramsShape,
     async (params, extra) => {
       const caller = toolCaller(extra);
@@ -273,7 +276,7 @@ export function registerUpdateNode(
 
       // ── Single-node mode ────────────────────────────────────────────
       const dryRun = params.dry_run ?? false; // default false in single-node mode
-      const { set_title, set_types, set_fields, set_body, append_body, set_directory } = params;
+      const { set_title, set_types, set_fields: givenSetFields, set_body, append_body, set_directory } = params;
 
       if (set_body !== undefined && append_body !== undefined) {
         return fail('INVALID_PARAMS', 'set_body and append_body are mutually exclusive');
@@ -323,6 +326,11 @@ export function registerUpdateNode(
       const currentExplicitNullFields = readExplicitNullFields(db, node.node_id);
 
       const currentBody = (db.prepare('SELECT body FROM nodes WHERE id = ?').get(node.node_id) as { body: string }).body;
+      // The note as it was just read is what this call changes, and the write renders the whole
+      // note from it. So the file must still be the one the Engine last read or wrote (#852): a
+      // save the watcher has not read yet is refused, not written over. A caller that gives
+      // expected_content_hash is held to that hash instead, as before.
+      const asIndexed = indexedContentHash(db, node.node_id);
 
       const finalTitle = set_title ?? node.title;
       const titleChanged = set_title !== undefined && set_title !== node.title;
@@ -404,6 +412,11 @@ export function registerUpdateNode(
         }
       }
 
+      // A task's completed day follows its status (#841): added to the fields this call sets, so
+      // the preview shows it and the write counts it as set. Not for a field-guess write, which
+      // fills a field that held nothing and must touch no other.
+      const set_fields = params.field_guess_guard !== undefined ? givenSetFields
+        : withCompletedDay(completedDayRule(db), { types: finalTypes, current: currentFields, set: givenSetFields });
       const finalFields = createFieldMap(currentFields);
       if (set_fields) {
         for (const [key, value] of Object.entries(set_fields)) {
@@ -483,7 +496,7 @@ export function registerUpdateNode(
               conversationAuthority: params.conversation_authority,
               // The caller's hash guards the file on disk too: a save the watcher has not read
               // yet is a change the caller never saw (#332's link writes).
-              expectedDiskContentHash: params.expected_content_hash,
+              expectedDiskContentHash: params.expected_content_hash ?? asIndexed,
               fieldGuessGuard: params.field_guess_guard,
             });
             // Renames and moves commit through executeRename, whose content write can be a
@@ -611,7 +624,7 @@ export function registerUpdateNode(
               expectedVersion: params.expected_version,
               expectedContentHash: params.expected_content_hash,
               conversationAuthority: params.conversation_authority,
-              expectedDiskContentHash: params.expected_content_hash,
+              expectedDiskContentHash: params.expected_content_hash ?? asIndexed,
               fieldGuessGuard: params.field_guess_guard,
             }, syncLogger, operation_id ? { operation_id } : undefined, fsRollback);
 
@@ -678,7 +691,7 @@ export function registerUpdateNode(
           expectedContentHash: params.expected_content_hash,
           conversationAuthority: params.conversation_authority,
           // The caller's hash guards the file on disk too (see the preview above).
-          expectedDiskContentHash: params.expected_content_hash,
+          expectedDiskContentHash: params.expected_content_hash ?? asIndexed,
           fieldGuessGuard: params.field_guess_guard,
         }, syncLogger, operation_id ? { operation_id } : undefined);
         logFieldsOrphanedByTypeRemoval(db, node.node_id, currentTypes, finalTypes, typeRemovalOrphans);
@@ -723,7 +736,10 @@ export function registerUpdateNode(
           return fail('CONFLICT', err.message, { details: { ...err.state } });
         }
         if (err instanceof ContentHashMismatchError) {
-          discardEmptyOperation = discardEmptyOperation || (ownsOperation && err.currentHash === null);
+          // A refusal before the write committed wrote nothing, so its undo record is dropped:
+          // a missing file, and since #852 a file that is not the one the caller or the Engine
+          // read, which a board meets whenever its user has just saved the note.
+          discardEmptyOperation = discardEmptyOperation || (ownsOperation && (err.currentHash === null || !transactionCommitted));
           return buildContentHashMismatchEnvelope(db, err);
         }
         if (err instanceof StaleNodeError) {
@@ -891,8 +907,19 @@ function handleQueryMode(
   embeddingIndexer?: EmbeddingIndexer,
   caller?: ToolCaller,
 ) {
-  // Build query to find matching nodes
-  const { sql, params } = buildNodeQuery(query, db);
+  // Build query to find matching nodes. A day that follows today in the filter (`$today`, #843)
+  // is read here, once: the preview and the write that follows it name the day they used.
+  let built: ReturnType<typeof buildNodeQuery>;
+  try {
+    built = buildNodeQuery(query, db);
+  } catch (error) {
+    if (error instanceof UnknownRelativeDayError) return fail('INVALID_PARAMS', error.message.replace(/^INVALID_PARAMS: /, ''), { details: { value: error.value } });
+    throw error;
+  }
+  const { sql, params } = built;
+  const relativeDay: { relative_day?: RelativeDayUse } = built.relativeDay === null ? {} : { relative_day: built.relativeDay };
+  // What a status change does to a task's completed day, read once for the whole request.
+  const completion = completedDayRule(db);
   const matchedNodes = db.prepare(sql).all(...params) as Array<{
     id: string; file_path: string; title: string; body: string;
   }>;
@@ -928,7 +955,7 @@ function handleQueryMode(
     for (const node of matchedNodes) {
       const state = loadNodeState(db, node.id);
       const newTypes = computeNewTypes(state.types, ops);
-      const newFields = computeNewFields(state.fields, ops);
+      const newFields = computeNewFields(state.fields, opsForNode(completion, ops, newTypes, state.fields));
       const destination = computeNewPath(node.file_path, node.title, ops);
       const moved = destination !== null;
       if (!hasChanges(
@@ -954,6 +981,9 @@ function handleQueryMode(
         node_id: node.id,
         file_path: node.file_path,
       });
+      // And it must be the file the Engine last read or wrote (#852): one note holding a save the
+      // watcher has not read refuses the request before anything is written, as a missing file does.
+      assertFileAsIndexed(db, vaultPath, node.id, node.file_path);
       const move = computeNewPath(node.file_path, node.title, ops);
       if (move) {
         assertRenameReferenceFilesPresent(db, vaultPath, node.id, node.title, node.title, undefined, move.newFilePath);
@@ -967,7 +997,7 @@ function handleQueryMode(
   }
 
   if (dryRun) {
-    return handleDryRun(db, vaultPath, matchedNodes, ops, batchId, joinWarning);
+    return handleDryRun(db, vaultPath, matchedNodes, ops, batchId, joinWarning, relativeDay, completion);
   }
 
   // ── Undo operation setup (query mode) ──────────────────────────────
@@ -995,6 +1025,8 @@ function handleQueryMode(
       operation_id,
       pendingEmbedEnqueues,
       fsRollback,
+      relativeDay,
+      completion,
     ))();
     committed = true;
     for (const nodeId of pendingEmbedEnqueues) {
@@ -1013,7 +1045,8 @@ function handleQueryMode(
       }
     }
     if (err instanceof ContentHashMismatchError) {
-      discardEmptyOperation = err.currentHash === null;
+      // Nothing committed, so the undo record is dropped (as for a missing file).
+      discardEmptyOperation = err.currentHash === null || !committed;
       return buildContentHashMismatchEnvelope(db, err);
     }
     throw err;
@@ -1070,6 +1103,19 @@ function buildAddTypeConflictWarning(count: number): Issue | undefined {
     message: `${count} (node, type) combination(s) in add_types were already present — no-op for those.`,
     details: { count },
   };
+}
+
+/**
+ * A bulk update's operations as they apply to one note (#841): its `set_fields` with the completed
+ * day a status change brings to a task. Each note is judged by its own state, so one call that
+ * sets a status can give one task today's day, leave a second its earlier one, and leave a note
+ * that is no task alone. The same object comes back for a note nothing follows for.
+ */
+function opsForNode(
+  rule: CompletedDayRule | null, ops: QueryModeOps, types: readonly string[], current: Readonly<Record<string, unknown>>,
+): QueryModeOps {
+  const set_fields = withCompletedDay(rule, { types, current, set: ops.set_fields });
+  return set_fields === ops.set_fields ? ops : { ...ops, set_fields };
 }
 
 function computeNewFields(currentFields: Record<string, unknown>, ops: QueryModeOps): Record<string, unknown> {
@@ -1145,6 +1191,10 @@ function handleDryRun(
   ops: QueryModeOps,
   batchId: string,
   joinWarning?: Issue,
+  /** `{ relative_day }` when the query read a `$today`, to name it in the answer (#843). */
+  relativeDay: { relative_day?: RelativeDayUse } = {},
+  /** The completed-day rule for this request (#841); null when the vault names no such field. */
+  completion: CompletedDayRule | null = null,
 ) {
   const preview: Array<{
     node_id: string;
@@ -1173,7 +1223,8 @@ function handleDryRun(
     } = loadNodeState(db, node.id);
     alreadyPresentAddTypes += countAlreadyPresentAddTypes(currentTypes, ops.add_types);
     const newTypes = computeNewTypes(currentTypes, ops);
-    const newFields = computeNewFields(currentFields, ops);
+    const nodeOps = opsForNode(completion, ops, newTypes, currentFields);
+    const newFields = computeNewFields(currentFields, nodeOps);
 
     const moveResult = computeNewPath(node.file_path, node.title, ops);
     const moved = moveResult !== null;
@@ -1192,7 +1243,7 @@ function handleDryRun(
     const explicitNullOverlay = overlayExplicitNullFields(
       newFields,
       explicitNullFields,
-      Object.keys(ops.set_fields ?? {}),
+      Object.keys(nodeOps.set_fields ?? {}),
     );
     const validation = validateProposedState(
       explicitNullOverlay.fields,
@@ -1216,8 +1267,8 @@ function handleDryRun(
       const typesAdded = newTypes.filter(t => !currentTypes.includes(t));
       const typesRemoved = currentTypes.filter(t => !newTypes.includes(t));
       const fieldsSet = createFieldMap<{ from: unknown; to: unknown }>();
-      if (ops.set_fields) {
-        for (const [key, value] of Object.entries(ops.set_fields)) {
+      if (nodeOps.set_fields) {
+        for (const [key, value] of Object.entries(nodeOps.set_fields)) {
           if (currentFields[key] !== value) {
             fieldsSet[key] = { from: currentFields[key] ?? null, to: value };
           }
@@ -1256,6 +1307,7 @@ function handleDryRun(
       would_skip: wouldSkip,
       would_fail: wouldFail,
       preview,
+      ...relativeDay,
     },
     warnings,
   );
@@ -1272,6 +1324,10 @@ function handleExecution(
   operation_id?: string,
   pendingEmbedEnqueues?: Set<string>,
   fsRollback?: { push(undo: () => void): void },
+  /** `{ relative_day }` when the query read a `$today`, to name it in the answer (#843). */
+  relativeDay: { relative_day?: RelativeDayUse } = {},
+  /** The completed-day rule for this request (#841); null when the vault names no such field. */
+  completion: CompletedDayRule | null = null,
 ) {
   let updated = 0;
   let skipped = 0;
@@ -1293,7 +1349,8 @@ function handleExecution(
     } = loadNodeState(db, node.id);
     alreadyPresentAddTypes += countAlreadyPresentAddTypes(currentTypes, ops.add_types);
     const newTypes = computeNewTypes(currentTypes, ops);
-    const newFields = computeNewFields(currentFields, ops);
+    const nodeOps = opsForNode(completion, ops, newTypes, currentFields);
+    const newFields = computeNewFields(currentFields, nodeOps);
     const moveResult = computeNewPath(node.file_path, node.title, ops);
     const moved = moveResult !== null;
 
@@ -1306,7 +1363,7 @@ function handleExecution(
     const explicitNullOverlay = overlayExplicitNullFields(
       newFields,
       explicitNullFields,
-      Object.keys(ops.set_fields ?? {}),
+      Object.keys(nodeOps.set_fields ?? {}),
     );
     const validation = validateProposedState(
       explicitNullOverlay.fields,
@@ -1361,8 +1418,10 @@ function handleExecution(
           title: node.title,
           types: newTypes,
           fields: newFields,
-          touchedFields: Object.keys(ops.set_fields ?? {}),
+          touchedFields: Object.keys(nodeOps.set_fields ?? {}),
           body: currentBody,
+          // Still the file the Engine last read or wrote, checked again under the write lock (#852).
+          expectedDiskContentHash: indexedContentHash(db, node.id),
         }, syncLogger, operation_id ? { operation_id } : undefined,
         moved ? { push: undo => moveUndos.push(undo) } : fsRollback);
         if (moved) {
@@ -1429,6 +1488,7 @@ function handleExecution(
     errors,
     // The batch's one undo operation, for undo-operations.
     ...(operation_id ? { operation_id } : {}),
+    ...relativeDay,
   }, warnings);
 }
 

@@ -61,6 +61,7 @@ describe('the default vocabulary', () => {
       projectActiveStatuses: ['open', 'in-progress'], projectDoneStatuses: ['done'], projectBlockedStatuses: ['blocked'],
       projectBacklogStatuses: ['backlog'], projectIgnoredStatuses: ['dropped'],
       dueField: 'due', dateField: 'date', scheduledField: 'scheduled', priorityField: 'priority',
+      taskProjectField: null, taskBlockedByField: null, taskCompletedField: null,
     });
   });
 });
@@ -68,6 +69,28 @@ describe('the default vocabulary', () => {
 describe('vizQueryArgs', () => {
   const kanban: VizSpec = { kind: 'kanban', title: '', query: { types: ['task'] }, display_fields: ['priority'] };
   const calendar: VizSpec = { kind: 'calendar', title: '', query: {}, display_fields: [] };
+
+  it('never fetches the completed-day field: Engine keeps it when a view changes a task\'s status (#841)', () => {
+    const named: ViewVocabulary = { ...DEFAULT_VIEW_VOCABULARY, taskCompletedField: 'completedDate' };
+    const list: VizSpec = { kind: 'list', title: '', query: {}, display_fields: ['due'] };
+    expect(vizQueryArgs(list, named).include_fields).toEqual(['due', 'status']);
+    expect(vizQueryArgs(kanban, named).include_fields).toEqual(['priority', 'status']);
+    expect(vizQueryArgs({ ...kanban, group_by: 'status' }, named).include_fields).toEqual(['priority', 'status']);
+    // A view that shows it asks for it like any other field.
+    expect(vizQueryArgs({ ...list, display_fields: ['completedDate'] }, named).include_fields).toEqual(['completedDate', 'status']);
+  });
+
+  it('sends a day that follows today as the view holds it: Engine reads it (#814, #843)', () => {
+    const today: VizSpec = { kind: 'list', title: '', query: { types: ['task'], fields: { scheduled: { gte: '$today', lt: '$today+8d' } },
+      where: { any: [{ fields: { due: { lt: '$today+1d' } } }, { fields: { due: { exists: false } } }] }, limit: 200 }, display_fields: [] };
+    expect(vizQueryArgs(today, DEFAULT_VIEW_VOCABULARY)).toEqual({
+      types: ['task'], fields: { scheduled: { gte: '$today', lt: '$today+8d' } },
+      where: { any: [{ fields: { due: { lt: '$today+1d' } } }, { fields: { due: { exists: false } } }] },
+      include_fields: ['status'], limit: 200,
+    });
+    // No date of this device's is written in: two viewers in two zones send the same query.
+    expect(JSON.stringify(vizQueryArgs(today))).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
 
   it('with the default map, or none passed, fetches what it fetched before the map', () => {
     for (const args of [vizQueryArgs(kanban), vizQueryArgs(kanban, DEFAULT_VIEW_VOCABULARY)]) {

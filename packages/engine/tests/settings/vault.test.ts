@@ -561,6 +561,24 @@ describe('vault settings: names the vault lacks', () => {
     expect(read('Settings/Vault.md')).toContain('- Attachments: `attachments` (VAULT_ATTACHMENT_DIR)');
     expect(read('Settings/Vault.md')).toContain('- Type key: `types`, the frontmatter key that holds a note\'s types (VAULT_TYPE_KEY)');
   });
+
+  it('checks the task project, blocked-by and completed-day fields only once they are named (#814)', () => {
+    const issues = () => service.issues('vault').filter(i => i.code === 'SETTINGS_NOT_IN_VAULT').map(i => i.key);
+    const keys = ['taskProjectField', 'taskBlockedByField', 'taskCompletedField'];
+    // None by default: a vault whose tasks have no such field is not misconfigured.
+    for (const key of keys) expect(issues(), key).not.toContain(key);
+    service.applyPatch('vault', { taskProjectField: 'project', taskBlockedByField: 'blockedBy', taskCompletedField: 'completedDate' });
+    for (const key of keys) expect(issues(), key).toContain(key);
+    // A field the vault has, as a global field, is no longer reported.
+    createGlobalField(db, { name: 'blockedBy', field_type: 'list', list_item_type: 'reference' });
+    createGlobalField(db, { name: 'completedDate', field_type: 'date' });
+    expect(issues()).toContain('taskProjectField');
+    expect(issues()).not.toContain('taskBlockedByField');
+    expect(issues()).not.toContain('taskCompletedField');
+    expect(service.vault()).toMatchObject({ taskProjectField: 'project', taskBlockedByField: 'blockedBy', taskCompletedField: 'completedDate' });
+    service.applyPatch('vault', { taskProjectField: null });
+    expect(issues()).not.toContain('taskProjectField');
+  });
 });
 
 describe('vault settings: a designated type key (#445)', () => {

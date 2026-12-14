@@ -1548,6 +1548,33 @@ warnings ("planner gave no action for N page(s), kept unchanged"). Pages with no
 to keep, and plans with any other fault, still go through up to two repair calls; a repair
 call names the pages still missing an action.
 
+### Charts
+
+Code draws Mermaid gantt charts, which Obsidian renders; the model never writes them:
+
+- **A timeline page** gets one before its first section, read from its own dated entries. An
+  entry counts when it starts with a full date (`2026-03-04`, a span such as `2026-03-04 to
+  2026-03-08` or `2026-03-04/05`, or `March 4, 2026`), bold or not; the first status word in
+  brackets sets its colour (occurred, resolved and other past words grey, agreed and scheduled
+  blue, overdue red, proposed and anything else plain). The chart shows at most 20 entries, those
+  nearest the build's day, under the page's `##` headings. The timeline template asks the writer
+  for `- **YYYY-MM-DD (status).** What happened.`, so new pages chart whole; an entry dated
+  another way (`12/8`, "early December", a date only in a heading) is left off. A page needs two
+  dated entries, and a page with a Mermaid chart of its own gets none.
+- **A stakeholder map** gets a flowchart under its `## Relationships` heading (or at its end).
+  The template asks the writer to end the page with a `relationships` code block, one line per
+  relationship the sources state, `Name | relationship | Name`, at most 12. Code takes the block
+  out and draws the lines whose two names both appear in the page's text; a chart needs two. When
+  the page is rewritten, its writer gets the drawn relationships back as that block, so the
+  unchanged ones carry forward. A `relationships` block on a page of another kind is removed.
+- **A project home** gets one after Now: its coming due dates and meetings from the project's
+  evidence, at most 10, from the build's day on. A topic home gets none.
+
+Each chart's first line is a `%% vault-curator:` comment. A build takes the chart out of
+everything a model reads and draws it again from the text beside it, so an edit to a chart
+lasts until the next build; edit the entries instead. Apps that don't render Mermaid, such as
+the plugin's note views and the Engine's own pages, show the chart as a code block.
+
 Generated pages with recognizable collapsed Markdown tables are rejected, including
 tables without outer pipes. Valid tables and literal examples remain allowed; Curator
 does not silently repair malformed output.

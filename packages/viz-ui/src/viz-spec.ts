@@ -376,10 +376,17 @@ export function specForTypeChange(spec: VizSpec, nextType: string): VizSpec {
  * The grouping field defaults to the vault map's task status field (matching VizCardView's
  * render-time default), so it is always fetched — otherwise a kanban with group_by omitted would
  * never receive the field it buckets on; when the vault has none, nothing extra is fetched. A list
- * also fetches the task status field its checkbox reads, whatever its `group_by`. The shared
- * vizArgs (@vault/chat-core, src/viz-emit.ts) mirrors this.
+ * also fetches the task status field its checkbox reads, whatever its `group_by`.
+ *
+ * A day that follows today in the view's filter (`$today`, `$today+7d`) is sent as written:
+ * Engine reads it, in the owner's time zone, each time the query runs (#843), so a saved "today"
+ * view is about today whenever it is read.
+ *
+ * The shared vizArgs (@vault/chat-core, src/viz-emit.ts) mirrors all of this.
  */
-export function vizQueryArgs(spec: VizSpec, vocabulary: ViewVocabulary = DEFAULT_VIEW_VOCABULARY): QueryArgs & { include_fields: string[]; limit: number } {
+export function vizQueryArgs(
+  spec: VizSpec, vocabulary: ViewVocabulary = DEFAULT_VIEW_VOCABULARY,
+): QueryArgs & { include_fields: string[]; limit: number } {
   const dateFields = spec.kind === 'calendar'
     ? [...(spec.date_field ? [spec.date_field] : calendarDateFields(vocabulary)), ...(spec.end_date_field ? [spec.end_date_field] : [])]
     : [];

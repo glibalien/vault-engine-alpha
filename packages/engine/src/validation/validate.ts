@@ -29,6 +29,13 @@ export interface ValidateOptions {
   fileCtx?: FileContext | null;
   /** Skip default population for missing fields (normalizer path — defaults are creation-only). */
   skipDefaults?: boolean;
+  /**
+   * Fill in the default of every field left out, required or not (#842). A note made through
+   * `create-node` or a `batch-mutate` create asks for this: someone creating a task expects the
+   * priority their task kind defaults to. Every other write fills in required defaults only, as
+   * before. A field given as null is left empty either way.
+   */
+  allDefaults?: boolean;
 }
 
 export type EffectiveFieldValueValidation =
@@ -162,11 +169,13 @@ export function validateProposedState(
   globalFields: Map<string, GlobalFieldDefinition>,
   fileCtxOrOpts?: FileContext | null | ValidateOptions,
 ): ValidationResult {
-  const opts: ValidateOptions = fileCtxOrOpts !== null && fileCtxOrOpts !== undefined && 'skipDefaults' in fileCtxOrOpts
+  // A bare file context is still accepted in place of options: it is told apart by its own key.
+  const opts: ValidateOptions = fileCtxOrOpts !== null && fileCtxOrOpts !== undefined && !('mtimeMs' in fileCtxOrOpts)
     ? fileCtxOrOpts as ValidateOptions
     : { fileCtx: fileCtxOrOpts as FileContext | null | undefined };
   const fileCtx = opts.fileCtx;
   const skipDefaults = opts.skipDefaults ?? false;
+  const allDefaults = opts.allDefaults ?? false;
   const issues: ValidationIssue[] = [];
   const coerced_state = createFieldMap<CoercedValue>();
   const orphan_fields: string[] = [];
@@ -197,7 +206,7 @@ export function validateProposedState(
     }
 
     if (!provided) {
-      if (!skipDefaults && ef.resolved_required && ef.resolved_default_value !== null) {
+      if (!skipDefaults && (ef.resolved_required || allDefaults) && ef.resolved_default_value !== null) {
         const resolved = resolveDefaultValue(ef.resolved_default_value, fileCtx ?? null);
         coerced_state[fieldName] = {
           field: fieldName,
@@ -214,7 +223,8 @@ export function validateProposedState(
           details: buildRequiredMissingDetails(ef.global_field),
         });
       }
-      // Non-required fields without a value: absent is fine, default is just metadata
+      // A non-required field without a value: absent is fine. Its default is filled in only
+      // for a write that asks for every default (`allDefaults`), which a new note's does.
       continue;
     }
 

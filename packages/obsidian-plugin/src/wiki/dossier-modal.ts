@@ -1,4 +1,5 @@
 import { Modal, type App } from 'obsidian';
+import { keepOpenOnClickOutside } from './keep-open.js';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DossierBuild, type NoteKind } from '@vault/viz-ui';
@@ -50,6 +51,7 @@ export class DossierModal extends Modal {
 
   constructor(app: App, private readonly input: DossierModalInput) {
     super(app);
+    keepOpenOnClickOutside(this);
   }
 
   onOpen(): void {

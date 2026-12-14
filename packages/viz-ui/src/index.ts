@@ -64,7 +64,11 @@ export type { ReferenceAutocompleteProps, PickResult } from './ReferenceAutocomp
 export { ReferenceAutocomplete } from './ReferenceAutocomplete.js';
 export { RefValue } from './RefValue.js';
 export { TaskChip, TaskChipProvider, TaskChipLinks, useTaskChipSource, type TaskChipSource } from './TaskChip.js';
-export { taskChipState, isTask, priorityTone, todayKey, dueLabel, type TaskFacts, type TaskChipState, type PriorityTone } from './task-chip-state.js';
+export {
+  taskChipState, isTask, isOpenTask, priorityTone, todayKey, dueLabel, dayLabel, dayWord, shiftDay,
+  fieldLinks, linkName, openBlockers,
+  type TaskFacts, type TaskChipState, type PriorityTone,
+} from './task-chip-state.js';
 export { TypeLockChip } from './TypeLockChip.js';
 export { VizSettings, VizSettingsPanel } from './VizSettings.js';
 export { VizToolbar, KIND_LABEL, KIND_TOOLBAR_ICON, activeFilterCount } from './VizToolbar.js';

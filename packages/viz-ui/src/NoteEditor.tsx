@@ -7,6 +7,10 @@ import { useVizCellEdit, type CommitReceipt } from './use-viz-cell-edit.js';
 import { cellEditorFor, ReferenceListCellEditor } from './cell-editors/index.js';
 import { CellErrorMsg, PromotePill, StaleReloadBar } from './CellConfirm.js';
 import { RefValue } from './RefValue.js';
+import { Icon } from './icon.js';
+import { fieldIcon, StatusPill } from './VizTable.js';
+import { isStatus } from './viz-state.js';
+import { useStatusScale } from './viz-client-context.js';
 import type { VizRow } from './viz-spec.js';
 import type { PreviewRef } from './preview-ref.js';
 
@@ -29,6 +33,9 @@ import type { PreviewRef } from './preview-ref.js';
  *   returned; an undo the Engine refuses (the note changed since) says so and keeps the button.
  * - **Always fresh:** it reads the note itself and reads it again after every change. A failed call
  *   (a dropped connection) is said and leaves everything usable.
+ * - **The card look:** it is drawn as a query-nodes card (`.viz`): the title row with the note's kinds,
+ *   a Bases toolbar (Edit · Preview … Save), then the properties as Bases property rows (each field's
+ *   type glyph, a status as the table's pill) and the body flush beneath them.
  */
 export interface NoteEditorTarget {
   node_id?: string;
@@ -80,6 +87,7 @@ function NoteFields({ node, fields, values, onCommitted, onReload, onOpenPreview
   onOpenPreview?: (ref: PreviewRef) => void;
 }) {
   const client = useVizClient();
+  const scale = useStatusScale();
   const cellEdit = useVizCellEdit(client, onCommitted);
   const row: VizRow = { id: node.id, title: node.title ?? '', file_path: node.file_path, types: node.types, fields: values, version: node.version };
 
@@ -114,17 +122,22 @@ function NoteFields({ node, fields, values, onCommitted, onReload, onOpenPreview
     } else if (pending && cellEdit.pending) {
       content = <PromotePill pending={cellEdit.pending} onConfirm={() => void cellEdit.confirmPending()} onCancel={() => cellEdit.cancelEdit()} />;
     } else {
+      const text = fieldText(raw);
       content = (
         <button type="button" className="vz-note-editor-value" onClick={() => cellEdit.beginEdit(node.id, name)} aria-label={`Edit ${field.label ?? name}`}>
           {isReferenceField(field) || isReferenceListField(field)
             ? <RefValue raw={raw} isRef onOpenPreview={onOpenPreview} className="" />
-            : fieldText(raw) || <span className="vz-note-editor-muted">empty</span>}
+            : isStatus(text, scale) ? <StatusPill value={text} />
+            : text || <span className="vz-note-editor-muted">Empty</span>}
         </button>
       );
     }
     return (
       <div key={name} className={`vz-note-editor-field${cellEdit.isFlashing(node.id, name) ? ' is-saved' : ''}`}>
-        <dt>{field.label ?? name}{field.required ? ' *' : ''}</dt>
+        <dt>
+          <Icon name={fieldIcon(field)} className="vz-note-editor-icon" />
+          <span className="vz-note-editor-key">{field.label ?? name}{field.required ? <span className="vz-note-editor-req"> *</span> : ''}</span>
+        </dt>
         <dd>
           {content}
           {error && <CellErrorMsg error={error} />}
@@ -240,8 +253,8 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
     [node, schemas, values],
   );
 
-  if (loadError) return <div className="vz-note-editor"><div className="vz-note-editor-error" role="alert">{loadError}</div></div>;
-  if (!node) return <div className="vz-note-editor"><div className="vz-note-editor-muted">Loading…</div></div>;
+  if (loadError) return <div className="viz viz--card vz-note-editor"><div className="viz-error" role="alert">{loadError}</div></div>;
+  if (!node) return <div className="viz viz--card vz-note-editor"><div className="viz-loading">Loading note…</div></div>;
 
   const dirty = draft !== (baseBody.current ?? '');
 
@@ -302,55 +315,68 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
   };
 
   return (
-    <div className="vz-note-editor">
-      <header className="vz-note-editor-head">
-        <h2>{node.title ?? node.file_path}</h2>
-        {node.types.length > 0 && <span className="vz-note-editor-types">{node.types.join(' · ')}</span>}
-        {undo && client.undoOperations && (
-          <button type="button" className="vz-note-editor-undo" onClick={() => void undoLast()}>Undo {undo.what}</button>
-        )}
-      </header>
-      {notice && <div className="vz-note-editor-notice" role="status">{notice}</div>}
-      {error && <div className="vz-note-editor-error" role="alert">{error}</div>}
-      <NoteFields
-        key={`${node.id}@${node.version}`}
-        node={node}
-        fields={fields}
-        values={values}
-        onCommitted={onCommitted}
-        onReload={() => void load()}
-        onOpenPreview={onOpenPreview}
-      />
-      <section className="vz-note-editor-body">
-        <div className="vz-note-editor-body-bar">
-          <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>Edit</button>
-          <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>Preview</button>
-          <span className="vz-note-editor-spacer" />
-          <button type="button" className="vz-note-editor-save" disabled={!dirty || saving || conflict} onClick={() => void saveBody()}>
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-        {conflict && (
-          <div className="vz-note-editor-conflict" role="alert">
-            This note's text changed since you started editing it, so yours can't be saved over it.
-            <button type="button" onClick={() => void reloadAfterConflict()}>Reload the latest</button>
-            <span className="vz-note-editor-muted">Your text is kept below to copy back in.</span>
-          </div>
-        )}
-        {preview
-          ? <div className="vz-md vz-note-editor-preview"><VaultMarkdown text={draft} onOpenPreview={onOpenPreview} /></div>
-          : <textarea className="vz-note-editor-text" aria-label="Note body" value={draft} onChange={e => { typeDraft(e.target.value); setNotice(null); }} />}
-        {kept !== null && (
-          <div className="vz-note-editor-kept">
-            <div className="vz-note-editor-body-bar">
-              <span>Your unsaved text</span>
-              <span className="vz-note-editor-spacer" />
-              <button type="button" onClick={() => setKept(null)}>Dismiss</button>
+    <div className="viz viz--card vz-note-editor">
+      <div className="viz-head">
+        <span className="vt">
+          <span className="q">{node.title ?? node.file_path}</span>
+          {node.types.length > 0 && <span className="vsub">{node.types.join(' + ')}</span>}
+        </span>
+        <span className="vactions">
+          {notice
+            ? <span className="viz-live" role="status"><span className="viz-live-dot" />{notice}</span>
+            : dirty && <span className="viz-live"><span className="viz-live-dot is-unsaved" />Unsaved</span>}
+          {undo && client.undoOperations && (
+            <button type="button" className="viz-btn" onClick={() => void undoLast()}><Icon name="b-undo" />Undo {undo.what}</button>
+          )}
+        </span>
+      </div>
+      <div className="viz-toolbar" role="toolbar" aria-label="Note options">
+        <button type="button" className={`viz-tb-btn${preview ? '' : ' on'}`} aria-pressed={!preview} onClick={() => setPreview(false)}>
+          <Icon name="b-pencil" /><span className="viz-tb-label">Edit</span>
+        </button>
+        <button type="button" className={`viz-tb-btn${preview ? ' on' : ''}`} aria-pressed={preview} onClick={() => setPreview(true)}>
+          <Icon name="b-eye" /><span className="viz-tb-label">Preview</span>
+        </button>
+        <span className="viz-tb-spacer" />
+        <button type="button" className="vz-note-editor-save" disabled={!dirty || saving || conflict} onClick={() => void saveBody()}>
+          {saving && <span className="viz-spin" aria-hidden="true" />}
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      {error && <div className="vz-note-editor-strip" role="alert">{error}</div>}
+      <div className="viz-main">
+        <NoteFields
+          key={`${node.id}@${node.version}`}
+          node={node}
+          fields={fields}
+          values={values}
+          onCommitted={onCommitted}
+          onReload={() => void load()}
+          onOpenPreview={onOpenPreview}
+        />
+        <section className="vz-note-editor-body">
+          {conflict && (
+            <div className="vz-note-editor-strip" role="alert">
+              <span>This note's text changed since you started editing it, so yours can't be saved over it.</span>
+              <button type="button" onClick={() => void reloadAfterConflict()}>Reload the latest</button>
+              <span className="vz-note-editor-muted">Your text is kept below to copy back in.</span>
             </div>
-            <pre>{kept}</pre>
-          </div>
-        )}
-      </section>
+          )}
+          {preview
+            ? <div className="vz-md vz-note-editor-preview">{draft.trim() ? <VaultMarkdown text={draft} onOpenPreview={onOpenPreview} /> : <span className="vz-note-editor-muted">Nothing written yet</span>}</div>
+            : <textarea className="vz-note-editor-text" aria-label="Note body" placeholder="Start writing…" value={draft} onChange={e => { typeDraft(e.target.value); setNotice(null); }} />}
+          {kept !== null && (
+            <div className="vz-note-editor-kept">
+              <div className="vz-note-editor-kept-bar">
+                <span>Your unsaved text</span>
+                <span className="viz-tb-spacer" />
+                <button type="button" className="viz-tb-btn" onClick={() => setKept(null)}>Dismiss</button>
+              </div>
+              <pre>{kept}</pre>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

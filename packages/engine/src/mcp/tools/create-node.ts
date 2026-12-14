@@ -13,6 +13,7 @@ import { ok, fail, adaptIssue, failTypeKeyField } from './errors.js';
 import { memoryNoteEditRefusal } from './resolve-identity.js';
 import { toolCaller } from '../../auth/client-label.js';
 import { typeKeyFieldIssue } from '../../validation/type-key-field.js';
+import { completedDayRule, withCompletedDay } from '../../pipeline/task-completion.js';
 import { typeKey } from '../../parser/type-key.js';
 import { exampleNamesFor, type ExampleNames } from '../example-names.js';
 import { checkTitleSafety, checkBodyFrontmatter, sanitizeFilename, type ToolIssue } from './title-warnings.js';
@@ -63,10 +64,14 @@ export function registerCreateNode(
     'Create a new node and write it to disk. Every type in types must have a defined schema — call list-schemas to see available types. '
       + generalNoteAdvice(exampleNamesFor(db))
       + 'File location is derived from the type\'s schema (default_directory + filename_template). To override the schema directory, pass directory with override_default_directory: true. Use dry_run: true to validate types and fields before generating long body content — this catches errors without wasting work. '
+      + 'A field you leave out gets its kind\'s default when it has one, required or not (coerced_state marks it "defaulted"); pass null for a field to leave it empty. '
       + `Put the note's types in types, never in fields: "${typeKey()}" is the frontmatter key that holds them.`,
     paramsShape,
     async (params, extra) => {
-      const { title, types = [], fields = {}, body = '', directory, override_default_directory = false, dry_run: dryRun = false, conversation_authority } = params;
+      const { title, types = [], fields: givenFields = {}, body = '', directory, override_default_directory = false, dry_run: dryRun = false, conversation_authority } = params;
+      // A task made done gets its completed day (#841), as a status change would give it: added
+      // to the fields here, so the preview shows it too. A day the caller gives stands.
+      const fields = withCompletedDay(completedDayRule(db), { types, current: null, set: givenFields });
 
       // The type key is never a field (#480): refused, dry run included, before anything else.
       const typeKeyRefusal = typeKeyFieldIssue(fields, 'create-node');
@@ -135,7 +140,8 @@ export function registerCreateNode(
           throw err;
         }
         const { claimsByType, globalFields } = loadSchemaContext(db, types);
-        const validation = validateProposedState(fields, types, claimsByType, globalFields);
+        // Every default, as the write below fills them (#842): the preview shows the note it would make.
+        const validation = validateProposedState(fields, types, claimsByType, globalFields, { allDefaults: true });
         const conflict = existing
           ? `File path "${filePath}" already exists (node: ${existing.title})`
           : diskConflict ? `File "${filePath}" already exists on disk` : undefined;
@@ -181,6 +187,7 @@ export function registerCreateNode(
           title,
           types,
           fields,
+          defaults: 'all',
           body,
           conversationAuthority: conversation_authority,
         }, syncLogger, { operation_id });

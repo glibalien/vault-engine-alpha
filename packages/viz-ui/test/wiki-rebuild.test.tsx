@@ -30,8 +30,10 @@ it('checks for free and starts nothing until confirmed, saying what it costs and
   await screen.findByRole('button', { name: 'Rebuild wiki' });
   expect(a.start).not.toHaveBeenCalled();
   const text = document.body.textContent ?? '';
-  for (const part of ['plan-model', 'page-model', 'home-model', '$0.250', '$2.00 of $3.00 left', 'Nothing has changed', 'Scheduled builds are off for this wiki'])
+  for (const part of ['plan-model', 'page-model', 'home-model', '$0.250', '$2.00 of $3.00 left', 'Nothing has changed', 'Scheduled builds are off for this wiki',
+    'Nothing has started yet. This check was free; press “Rebuild wiki” to start.'])
     expect(text).toContain(part);
+  expect(text).not.toContain('You can close this');
 });
 
 it('starts once on confirm, follows the build and shows its result', async () => {
@@ -45,11 +47,15 @@ it('starts once on confirm, follows the build and shows its result', async () =>
   await screen.findByText(/Rebuilding/);
   await tick();
   await screen.findByText('Rebuilding. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  // Said first, once the start is in: closing is safe.
+  expect(screen.getByText(/^Started\. You can close this: it keeps running in Curator\.$/)).toBeTruthy();
+  expect(document.body.textContent).not.toContain('Nothing has started yet');
   // What to expect, once, while it runs (#764).
   expect(screen.getByText(whileItRuns('wiki'))).toBeTruthy();
   await tick();
   await screen.findByText(/rebuilt, for an estimated \$0.500/);
   expect(screen.queryByText(whileItRuns('wiki'))).toBeNull();
+  expect(screen.queryByText(/You can close this/)).toBeNull();
   expect(a.start).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Show the new build' }));
   expect(onShowLatest).toHaveBeenCalled();
@@ -67,7 +73,8 @@ it('says when another wiki\'s build would hold it up, then that it is queued beh
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
   await screen.findByText(/Rebuilding/);
   await tick();
-  await screen.findByText('Queued: it starts when “Other Project” finishes.');
+  await screen.findByText('It starts when “Other Project” finishes.');
+  expect(screen.getByText(/^Queued in Curator\. You can close this: it still runs when its turn comes\.$/)).toBeTruthy();
 });
 
 it('says nothing about the lane when it is free or busy with this wiki', async () => {

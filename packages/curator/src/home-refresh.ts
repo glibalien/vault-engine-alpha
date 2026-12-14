@@ -177,7 +177,7 @@ async function run(original: CoreDeps, id: string): Promise<void> {
         },
       }, prepared.homeBudget.timeZone);
     const homeInput = { ...prepared.homeBudget, generatedAt, evidence: prepared.text, pageIndex,
-      wikiContext: { policyVersion: 1 as const, ...homePolicy } };
+      wikiContext: { policyVersion: 1 as const, ...homePolicy }, ...(prepared.timeline ? { upcoming: prepared.timeline } : {}) };
     const preview = await llm.previewStructuredCall({ ...buildHomeRequest(homeInput), malformedOutputPolicy: 'fail-closed-redacted' });
     if (measureBundle(capturedBundle(preview, prepared.provenance, HOME_BUDGET_ASSEMBLY), prepared.homeBudget.limits)) throw new Error('CAPTURE_LOST');
     await capture.preflight(preview);

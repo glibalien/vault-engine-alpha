@@ -55,6 +55,17 @@ if (result.ok) {
 `makeClient()` is the one MCP chokepoint. UI flows consume the typed `Client` instead
 of calling tool names directly.
 
+A write to an existing note (`updateNode`, `renameNode`, the reference member calls and
+`batchMutate`, previews included) waits for the Engine to read a save. The Engine refuses
+to update a note whose file holds a save it has not read yet (`CONTENT_HASH_MISMATCH`
+with `details.unread_file_change`), and it reads a saved file within about five seconds,
+so the client sends the same call again after 1.5, 2 and 2.5 seconds
+(`afterUnreadSave`, `UNREAD_SAVE_WAITS_MS`) and returns the last answer as it is. After
+the wait a call that named the version it read usually comes back `STALE_NODE`, since
+reading the save moved the version: that goes to the caller's own stale handling.
+`decideUpdate` keeps a cell's editor open with the Engine's message when the refusal
+outlasts the waits. `makeClient(call, { sleep })` takes the wait as a function, for tests.
+
 ## Query ownership
 
 Incoming `query-nodes` arguments are split into three kinds of state:
@@ -201,6 +212,7 @@ expression types, including fields-only percentage matching.
 | `src/client.ts` / `src/call.ts` | Typed MCP wrapper |
 | `src/schema.ts` | Widget and field helpers |
 | `src/owned-args.ts` / `src/filters.ts` | Query ownership, round trips, and filter logic |
+| `src/relative-days.ts` | Days that follow today in a filter (`$today`, `$today+7d`, `$today-1d`): recognised so the date editor leaves them alone, and labelled in words on a chip. Engine turns them into dates (`query-nodes`, #843); nothing here does |
 | `src/decide*.ts` | Dry-run interpretation for edits and creates |
 | `src/state.ts` | Initial state and type-lock resolution |
 | `src/flows/` | Reusable operation-specific orchestration helpers |

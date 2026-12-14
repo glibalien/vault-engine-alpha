@@ -6,6 +6,7 @@ import { judgeRule, parseRuleRuling, resolveJudgeModel, RULE_JUDGE_SYSTEM_PROMPT
 import { StructuredCallFailure } from '../../src/llm/types.js';
 import type { ModelCatalogEntry } from '@vault/settings-registry';
 import { PAGE_TEMPLATES } from '../../src/page-templates.js';
+import { withPageChart, withTimelineChart } from '../../src/page-charts.js';
 import type { LlmClient, StructuredCallRequest } from '../../src/llm/types.js';
 import type { ResolvedWikiOutputPolicy } from '../../src/wiki-output-policy.js';
 
@@ -22,6 +23,21 @@ const EXAMPLES: Record<string, { good: string; bad: string }> = {
   'report-date-is-not-event-date': {
     good: '## Recent\n- **September 18** — The team discussed splitting the pilot into two phases (reported September 21); the decision is open.',
     bad: '## Recent\n- On September 21 the team discussed splitting the pilot timeline.',
+  },
+  'timeline-entries-are-charted': {
+    good: withTimelineChart('## Upcoming\n\n- **2026-11-02 (agreed).** Go-live.\n\n## Recent\n\n- **2026-10-09 (occurred).** Security review passed.\n'
+      + '\n## Earlier\n\n- **2026-09-14 to 2026-10-30 (agreed).** Pilot period.', '2026-10-20'),
+    bad: '## Upcoming\n\n- **Nov 2**: Go-live (agreed).\n\n## Recent\n\n- **10/9**: Security review passed.\n\n## Earlier\n\n- **9/14–10/30**: Pilot period.',
+  },
+  'stakeholder-relationships-charted': {
+    good: withPageChart('## People\n\n- Dana Whitfield\n- Lee Park\n- Priya Raman\n- Sam Ortiz\n\n## Relationships\n\n- As charted.\n\n'
+      + '```relationships\nLee Park | reports to | Sam Ortiz\nPriya Raman | covers for | Dana Whitfield\n```', 'stakeholder-map', '2026-10-20'),
+    bad: '## People\n\n- Dana Whitfield\n- Lee Park\n\n## Relationships\n\n- Lee reports to Sam.',
+  },
+  'stakeholder-rewrite-keeps-relationships': {
+    good: withPageChart('## People\n\n- Dana Whitfield\n- Priya Raman\n- Lee Park\n- Mia Chen\n\n## Relationships\n\n- As charted.\n\n'
+      + '```relationships\nPriya Raman | covers for | Dana Whitfield\nLee Park | reports to | Mia Chen\n```', 'stakeholder-map', '2026-10-20'),
+    bad: '## People\n\n- Dana Whitfield\n- Lee Park\n\n## Relationships\n\n- Lee reports to Mia Chen.',
   },
   'done-is-not-delivered': {
     good: '## Now\nThe revised deck is finished and the task is closed; Acme has not acknowledged it yet.',

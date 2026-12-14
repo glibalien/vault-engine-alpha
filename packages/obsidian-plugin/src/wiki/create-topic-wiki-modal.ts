@@ -1,4 +1,5 @@
 import { Modal, type App } from 'obsidian';
+import { keepOpenOnClickOutside } from './keep-open.js';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { TopicWikiCreate } from '@vault/viz-ui';
@@ -46,6 +47,7 @@ export class CreateTopicWikiModal extends Modal {
 
   constructor(app: App, private readonly input: CreateTopicWikiModalInput) {
     super(app);
+    keepOpenOnClickOutside(this);
   }
 
   onOpen(): void {

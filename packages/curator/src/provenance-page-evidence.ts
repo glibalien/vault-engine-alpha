@@ -95,7 +95,7 @@ export function pageEvidenceWithMemories(nodes: readonly EngineNode[], ids: read
 /** A wiki page as a writer sees it: its narrative, without the rules section code writes (#474 idea 4). */
 export function pageContextNode(node: EngineNode, cap: number | null): { id: string; title: string; body: string } {
   return { id: node.id, title: node.title ?? node.file_path ?? node.id,
-    body: truncate(withoutRulesSection(pageNarrativeContext(node.body ?? '')), cap) };
+    body: truncate(withoutRulesSection(pageNarrativeContext(node.body ?? '', true)), cap) };
 }
 
 /** Canonical JSON fields contain escaped strings: attribute their encoded bytes,

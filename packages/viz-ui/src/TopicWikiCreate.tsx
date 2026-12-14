@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { TopicProposal, TopicWikiMatch } from '@vault/query-core';
 import { useTopicWikiCreate, type TopicWikiCreateProps, type TopicWikiEnd, type TopicWikiTarget } from './use-topic-wiki-create.js';
 import { budgetLine, BUILD_TIME, plainWikiDetail, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { BuildSent } from './BuildSent.js';
 
 /** Scheduled sweeps refresh a wiki only while Curator's wikiReconciliationMode is live (its default is
  *  off), so resuming one promises no build without saying so (#544). */
@@ -105,11 +106,11 @@ export function TopicWikiCreate(props: TopicWikiCreateProps) {
       </div>
     </div>}
     {phase === 'starting' && <p role="status">Starting…</p>}
-    {phase === 'running' && <p role="status">{waitingInLane(status, target!.title)
-      ? 'Queued: it starts when the curation ahead of it finishes.'
+    {phase === 'running' && <BuildSent queued={!status?.in_progress || waitingInLane(status, target!.title)}>{waitingInLane(status, target!.title)
+      ? 'It starts when the curation ahead of it finishes.'
       : status?.in_progress
         ? `${target!.action === 'create' ? 'Building' : 'Rebuilding'} "${target!.title}". ${BUILD_TIME.wiki}`
-        : `Queued. ${BUILD_TIME.wiki}`}</p>}
+        : BUILD_TIME.wiki}</BuildSent>}
     {(phase === 'unconfirmed' || (phase === 'running' && error)) && <button onClick={() => void state.retryStatus()}>Check status now</button>}
     {phase === 'finished' && <div role="status">
       <p>{outcome(ended, target)}</p>

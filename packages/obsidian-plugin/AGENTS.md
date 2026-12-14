@@ -13,8 +13,38 @@ package map; this file keeps the critical client boundaries in context.
 ## Thin-client boundaries
 
 - Engine remains authoritative for vault nodes, settings, models, conversations, boards,
-  usage, and every governed mutation. Never write vault Markdown or Engine SQLite
-  directly from the plugin.
+  usage, and every governed mutation. Never write Engine SQLite from the plugin. Vault
+  Markdown is written in one case only, the root `AGENTS.md` exception for task tools: task
+  notes, made, edited and renamed inside Obsidian so tasks work without Engine. All of it
+  goes through one module, `src/tasks/task-writer.ts`: chips, the task dialog and "Convert
+  line to task" call it and never Obsidian's file API themselves. The one edit of a note
+  that is not a task is the link `src/tasks/convert-line.ts` puts where a converted line
+  was, in the editor the user is typing in. `test/writes.test.ts` fails on a vault write
+  anywhere else, and the writer refuses a note that is not a task at the moment it writes, so
+  a chip or a dialog left open over a note that stopped being a task changes nothing. Anything else that changes a note goes through Engine's tools; a second
+  writer, or a write to a note that is not a task, is a change to the root rule and the
+  owner's to decide.
+- Where a task change is written follows what the surface reads (the owner's line, #840): what
+  reads the note writes the note, what reads Engine writes through Engine. The editor (a chip
+  in a note, in Live Preview or Reading view) and its side tools (the task panel, the task
+  dialog, "Convert line to task") read the notes and write them. A pane that shows Engine's
+  data (Boards, chat, and any new one) writes through Engine: it takes its chips as
+  `taskChips.throughEngine(engineNoteWriter(conn.call), …)` with its own vault map, never
+  `taskChips` itself. That write reads the note from Engine, checks the file is the text Engine
+  holds and still shows what the chip showed, and names the version and content hash it read,
+  because `update-node` writes the whole note from what Engine holds.
+  `test/writes.test.ts` holds both halves. A new surface gets its side from what it reads;
+  a pane fed by Engine that writes Markdown is the owner's to decide.
+- The plugin does not decide what data means. A task note it writes has to be complete,
+  because Engine's watcher reads files and never writes them, so a rule about what a note
+  holds (what a default's date token means, #842; what a status change does to a task's
+  completed day, #841, in `src/tasks/task-writer.ts` and nowhere else) is applied here by
+  importing the function Engine applies it with, from `@vault/contract`. Never write a second copy of an Engine rule
+  in the plugin: add the rule to the contract package and have Engine use it too.
+- `data.json` also holds the plugin's last read of Engine's vault map, type key and task
+  kind's schema (`src/engine/last-known.ts`), so the vault's own names are in use before
+  Engine answers and while it can't be reached. It is a copy: replaced whenever a read
+  lands, dropped when the Engine address changes, never edited or treated as settings.
 - Communicate with Engine and Curator only through their public HTTP/MCP surfaces. Never
   import source from either deployable package.
 - Keep host-agnostic behavior in the existing shared packages. The plugin owns Obsidian

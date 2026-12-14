@@ -140,6 +140,28 @@ export class VaultSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName('Fuller task chips')
+      .setDesc('Also show a task\'s scheduled day and a mark while a task it is blocked by is still to do, and write Today, Tomorrow and Yesterday for those days. Applies to chips in notes, chat and Boards. The blocked mark needs the vault map to name your blocked-by field.')
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.taskChipDetails).onChange(async (v) => {
+          this.plugin.settings.taskChipDetails = v;
+          await this.plugin.saveSettings();
+          this.plugin.redrawNoteChips();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName('Task tools')
+      .setDesc('Adds the commands "Convert line to task", "Create task", "Edit task", "Open task panel" and "Create the Tasks board", and to a task chip\'s menu: Edit task, and its due and scheduled days. A task gets your task kind\'s folder, fields and defaults. The panel lists the tasks of the note you are editing, and for a task what it waits on. Task notes are written inside Obsidian, so all of that works without Engine once the plugin has connected to it one time. "Create the Tasks board" saves a starter board of task views (Today, Upcoming, Overdue and more) and needs Engine. Bind hotkeys under Hotkeys.')
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.taskTools).onChange(async (v) => {
+          this.plugin.settings.taskTools = v;
+          await this.plugin.saveSettings();
+          if (v) this.plugin.taskSchema.refresh();
+        }),
+      );
+
+    new Setting(containerEl)
       .setName('Test connection')
       .setDesc('Calls vault-stats and reports the node count.')
       .addButton((b) =>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WikiCreateApi, WikiRebuildApi, WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
 import { baselineRun, POLL_MS } from './use-wiki-rebuild.js';
-import { createRefusal } from './wiki-build-text.js';
+import { createRefusal, plainWikiDetail } from './wiki-build-text.js';
 
 export type WikiCreateProps = {
   api: WikiCreateApi;
@@ -16,7 +16,8 @@ export type WikiCreateProps = {
   /** Open the wiki's home page. */
   onOpenWiki?: () => void;
   /** Whole-wiki builds (curate-project-wiki with force, as the inspector's rebuild uses). With it, a
-   *  first build that a pause from before the create stopped is offered as Build it now (#544). */
+   *  first build that a pause from before the create stopped (#544) runs right after the create, on
+   *  the same confirm: the panel says so before it, and the wiki stays paused. */
   rebuild?: WikiRebuildApi;
 };
 
@@ -45,6 +46,10 @@ export type WikiCreateEnd =
   | { kind: 'not_started'; outcome: string; detail: string | null };
 
 const NO_SIGN_YET = 'No sign of it yet: no build is running and none is recorded. Check again shortly. To try again, close this window and run the command again.';
+const BUILD_UNCONFIRMED = 'The wiki was created, but Curator didn\'t confirm its first build started. Check its status before trying again.';
+
+/** The Curator answered the first build at once because a pause from before this create still holds. */
+export const pausedFirstBuild = (outcome: string, detail: string | null): boolean => outcome === 'skipped' && detail === 'paused';
 
 /** A project wiki's create panel. The check is free; creating registers the wiki and queues its
  *  first build, which the Curator tracks by project, so the panel follows it by status. A paid
@@ -134,12 +139,33 @@ export function useWikiCreate(props: WikiCreateProps) {
           setPhase('exists'); return;
         case 'registered': markRegistered(); setEnded({ kind: 'registered' }); setPhase('finished'); return;
         case 'not_started':
-          markRegistered(); setEnded({ kind: 'not_started', outcome: started.outcome, detail: started.detail }); setPhase('finished'); return;
+          markRegistered();
+          if (props.rebuild && pausedFirstBuild(started.outcome, started.detail)) { await buildPaused(props.rebuild, turn); return; }
+          setEnded({ kind: 'not_started', outcome: started.outcome, detail: started.detail }); setPhase('finished'); return;
         case 'queued': case 'in_progress': markRegistered(); setPhase('running'); return;
       }
     } catch {
       if (turn !== epoch.current) return;
       setError('Couldn\'t confirm it started. Check its status before trying again.');
+      setPhase('unconfirmed');
+    }
+  };
+
+  /** The forced first build of a wiki a pause kept from building: the one the create's confirm promised.
+   *  A paid start, so a lost reply is settled by reading status, never by sending it again. */
+  const buildPaused = async (rebuild: WikiRebuildApi, turn: number): Promise<void> => {
+    try {
+      const built = await rebuild.start(project);
+      if (turn !== epoch.current) return;
+      if (built.status === 'refused') {
+        setBlocked(`The wiki is registered, but its first build didn't start: ${plainWikiDetail(project, built.detail)}`);
+        setPhase('blocked');
+        return;
+      }
+      setPhase('running');
+    } catch {
+      if (turn !== epoch.current) return;
+      setError(BUILD_UNCONFIRMED);
       setPhase('unconfirmed');
     }
   };

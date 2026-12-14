@@ -20,6 +20,7 @@ import { makeBoardClient } from '@vault/board-core';
 import { makeBuildContext } from './build-context.js';
 import type { ChatContextHolder } from './context-state.js';
 import { hasProviderKey, providerKeys } from '../settings.js';
+import { engineNoteWriter } from '../chips/engine-write.js';
 import type VaultEnginePlugin from '../main.js';
 
 export const VIEW_TYPE_CHAT = 'vault-chat-view';
@@ -189,9 +190,14 @@ export class ChatView extends ItemView {
 
       const conversationClient = makeConversationClient(conn.call);
       const docScope = makeDocScope(this.plugin.app, conn.call);
-      // Links to tasks, in replies and in views, are task chips (#564), from the plugin's one source.
+      // Links to tasks, in replies and in views, are task chips (#564). This pane shows Engine's
+      // data, so a chip's change goes through Engine (#840); it is the user's own action, so it
+      // goes over the plain connection, without the mark a call chosen by the chat model carries.
       this.root.render(
-        createElement(TaskChipProvider, { source: this.plugin.taskChips ?? null,
+        createElement(TaskChipProvider, { source: this.plugin.taskChips?.throughEngine(
+          engineNoteWriter(conn.call),
+          () => { const map = vaultMap.current(); return { vocabulary: map.vault, timeZone: map.timeZone }; },
+        ) ?? null,
           children: createElement(TaskChipLinks, {
             children: createElement(VaultVizProvider, { call: conn.call, vaultMap,
               children: createElement(ChatPane, { client: conversationClient, transport, docScope, boardClient, boardSync: this.plugin.boardSync, contextHolder, newBoardName, onOpenPreview, searchNodes, resolveNodes, settingsClient, keys, onModelRefChange, generateTitle }) }),

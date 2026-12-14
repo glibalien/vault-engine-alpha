@@ -85,3 +85,45 @@ it('reads a note\'s types as Engine and the Analyzer do, one reading for every k
   expect(noteTypes([{ a: 1 }, null, ['a', 'b']])).toEqual([]);
   expect(noteTypes(undefined)).toEqual([]);
 });
+
+it('uses a stored key until Engine answers, still asks, and hears when it is another (#814)', async () => {
+  const changed = vi.fn();
+  const key = new EngineTypeKey(vi.fn(async () => 'kind'), Date.now, changed);
+  expect(key.isFromEngine()).toBe(false);        // the default: not to be written with
+  key.seed('category');
+  expect(key.isKnown()).toBe(false);
+  expect(key.isFromEngine()).toBe(true);
+  expect(key.current()).toBe('category');
+  await flush();
+  expect(key.current()).toBe('kind');
+  expect(key.isKnown()).toBe(true);
+  expect(changed).toHaveBeenCalledWith('kind');
+  key.seed('category');
+  expect(key.current()).toBe('kind');            // a read has landed: the copy is older
+});
+
+it('keeps a stored key when Engine cannot be reached, and says nothing when the read agrees', async () => {
+  const offline = new EngineTypeKey(async () => { throw new Error('down'); });
+  offline.seed('kind');
+  offline.current();
+  await flush();
+  expect(offline.current()).toBe('kind');
+  const changed = vi.fn();
+  const same = new EngineTypeKey(async () => 'kind', Date.now, changed);
+  same.seed('kind');
+  same.seed(' ');
+  same.current();
+  await flush();
+  expect(same.current()).toBe('kind');
+  expect(changed).not.toHaveBeenCalled();
+  same.reset();
+  expect(same.isFromEngine()).toBe(false);       // another Engine now
+});
+
+it("is not this Engine's until it has answered, when nothing was stored", async () => {
+  const key = new EngineTypeKey(async () => 'types');
+  expect(key.current()).toBe('types');
+  expect(key.isFromEngine()).toBe(false);
+  await flush();
+  expect(key.isFromEngine()).toBe(true);
+});

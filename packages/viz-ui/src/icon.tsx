@@ -108,7 +108,8 @@ export function Icon({ name, className, style }: { name: IconName; className?: s
       className={className}
       style={style}
       aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: markup }}
+      // No whitespace between the elements: it never draws, but it would join the text of the label the icon sits in.
+      dangerouslySetInnerHTML={{ __html: markup.replace(/>\s+</g, '><') }}
     />
   );
 }

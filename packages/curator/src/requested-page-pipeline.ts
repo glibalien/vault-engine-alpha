@@ -9,7 +9,7 @@ import { PageRuleError } from './page-rules.js';
 import type { MemoryConflict } from './wiki-memories.js';
 import type { PeopleBlockContacts } from './evidence.js';
 import type { CaptureTarget } from './provenance-types.js';
-import type { EngineNode, Memory } from './types.js';
+import type { EngineNode, Memory, TimelineItem } from './types.js';
 import type { Config } from './config.js';
 import type { Engine } from './engine.js';
 import { StructuredCallFailure, type LlmClient } from './llm/types.js';
@@ -67,6 +67,9 @@ export type RequestedPipelineInput = {
   readonly homeSystem?: string;
   /** Render home Focus items as next-action checkboxes (default); topic wikis have no tasks. */
   readonly homeFocusTasks?: boolean;
+  /** A project's dated tasks and meetings; the home draws those still to come as a chart, as a full
+   *  build does (#550). A durable request saves the ones it draws. */
+  readonly upcoming?: readonly TimelineItem[];
 };
 
 export type RequestedPipelineResult = {
@@ -289,6 +292,7 @@ async function executeRequestedPagePipeline(input: RequestedPipelineInput): Prom
     maxTokens: policy?.home.maxTokens ?? input.config.homeMaxTokens,
     ...(policy ? { wikiContext: wikiStageContext(policy.home) } : {}),
     ...(input.homeFocusTasks === undefined ? {} : { focusTasks: input.homeFocusTasks }),
+    ...(input.upcoming ? { upcoming: input.upcoming } : {}),
   });
   const provenance = await homeCapture?.stage(home.sections, home.validatedSections);
   if (homeCapture && homeCheckpoints) await homeCheckpoints.afterStage();

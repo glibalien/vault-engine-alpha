@@ -1196,7 +1196,10 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
   font-size: 0.92em; white-space: nowrap;
 }
 .vz-chip-check { margin: 0; width: 13px; height: 13px; flex-shrink: 0; cursor: pointer; accent-color: var(--accent, var(--interactive-accent)); }
+/* A block, not Obsidian's centred flex button: a title too long for its place is cut at its end,
+   with an ellipsis, not at both ends. */
 .vz-chip-title {
+  display: inline-block; height: auto; box-shadow: none;
   border: 0; background: transparent; padding: 0; font: inherit; cursor: pointer; text-align: left;
   color: var(--link, var(--text-accent)); min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
@@ -1209,28 +1212,79 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vz-chip-priority-urgent { background: var(--color-red, #e5534b); }
 .vz-chip-due { font-size: 0.88em; color: var(--text-dim, var(--text-muted)); }
 .vz-chip-due.overdue { color: var(--danger, var(--text-error, #e5534b)); font-weight: 600; }
+/* Fuller chips (#814): the scheduled day beside the due day, and a mark while the task is blocked. */
+.vz-chip-scheduled { font-size: 0.88em; color: var(--text-dim, var(--text-muted)); }
+.vz-chip-blocked {
+  font-size: 0.8em; padding: 0 5px; border-radius: 999px; line-height: 1.5;
+  color: var(--st-blocked, var(--color-orange, #d9822b));
+  border: 1px solid currentColor;
+}
 
-/* ---- NoteEditor (#802): one note, editable in place ---- */
-.vz-note-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px; color: var(--text); font-size: 13px; }
-.vz-note-editor-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.vz-note-editor-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.vz-note-editor-types { color: var(--text-muted); font-size: 12px; }
-.vz-note-editor-undo { margin-left: auto; }
-.vz-note-editor-muted { color: var(--text-muted); }
-.vz-note-editor-notice { color: var(--text-muted); font-size: 12px; }
-.vz-note-editor-error { color: var(--st-blocked); }
-.vz-note-editor-fields { display: grid; grid-template-columns: minmax(90px, max-content) 1fr; gap: 4px 12px; margin: 0; }
+/* ---- NoteEditor (#802): one note, editable in place ----
+   Drawn as a query-nodes card (.viz): title row, Bases toolbar (Edit · Preview … Save), then the
+   properties as Bases property rows and the body flush beneath them. Tokens only. */
+.vz-note-editor .viz-live-dot.is-unsaved { background: var(--st-progress); }
+.vz-note-editor .viz-btn { flex-shrink: 0; }
+/* Save is the one filled accent element on the surface; resting (nothing to save) it is a ghost. */
+.vz-note-editor-save {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; margin: 0 0 0 4px;
+  border: 0; border-radius: var(--r-sm); background: var(--accent); color: var(--accent-ink); box-shadow: none;
+  font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background var(--fast), color var(--fast);
+}
+.vz-note-editor-save:hover:not(:disabled) { background: var(--accent-bright); }
+.vz-note-editor-save:disabled { background: transparent; color: var(--text-faint); cursor: default; }
+.vz-note-editor-save .viz-spin { border-color: color-mix(in srgb, var(--accent-ink) 40%, transparent); border-top-color: var(--accent-ink); }
+.vz-note-editor-muted { color: var(--text-faint); }
+/* Strips under a hairline, as the card's stale strip, in plain language at reading size. */
+.vz-note-editor-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+  font-size: 12px; line-height: 1.45; color: var(--danger);
+}
+.vz-note-editor-strip button {
+  padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--accent);
+  font: inherit; text-decoration: underline; cursor: pointer;
+}
+.vz-note-editor-strip .vz-note-editor-muted { color: var(--text-dim); }
+/* Properties: Bases property rows — type glyph and name, then the value, which edits in place. */
+.vz-note-editor-fields {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 8px;
+  margin: 0; padding: 6px 8px; border-bottom: 1px solid var(--border);
+}
 .vz-note-editor-field { display: contents; }
-.vz-note-editor-field dt { color: var(--text-muted); padding: 4px 0; }
-.vz-note-editor-field dd { margin: 0; min-width: 0; }
-.vz-note-editor-field.is-saved dd { background: color-mix(in srgb, var(--accent) 12%, transparent); transition: background var(--fast); }
-.vz-note-editor-value { width: 100%; min-height: 26px; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: text; }
-.vz-note-editor-value:hover { border-color: var(--border); }
-.vz-note-editor-body { display: flex; flex-direction: column; gap: 6px; }
-.vz-note-editor-body-bar { display: flex; align-items: center; gap: 6px; }
-.vz-note-editor-body-bar button[aria-pressed="true"] { font-weight: 600; }
-.vz-note-editor-spacer { flex: 1; }
-.vz-note-editor-text { min-height: 220px; resize: vertical; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: inherit; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; }
-.vz-note-editor-preview { min-height: 220px; padding: 8px; border: 1px solid var(--border); border-radius: 4px; }
-.vz-note-editor-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--st-blocked); border-radius: 4px; }
-.vz-note-editor-kept pre { margin: 0; padding: 8px; max-height: 200px; overflow: auto; border: 1px dashed var(--border); border-radius: 4px; white-space: pre-wrap; font-size: 12px; }
+.vz-note-editor-field dt {
+  display: flex; align-items: center; gap: 6px; min-width: 110px; max-width: 200px; height: 28px; padding: 0 6px;
+  color: var(--text-dim); white-space: nowrap;
+}
+.vz-note-editor-icon { width: 14px; height: 14px; flex: none; color: var(--text-faint); }
+.vz-note-editor-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vz-note-editor-req { color: var(--text-faint); }
+.vz-note-editor-field dd { position: relative; margin: 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; border-radius: var(--r-sm); }
+.vz-note-editor-field.is-saved dd { background: var(--accent-dim); transition: background var(--fast); }
+.vz-note-editor-value {
+  display: flex; align-items: center; width: 100%; min-height: 28px; padding: 3px 8px; box-sizing: border-box;
+  border: 0; border-radius: var(--r-sm); background: transparent; box-shadow: none;
+  color: var(--text); font: inherit; font-size: 13px; text-align: left; overflow-wrap: anywhere; cursor: text;
+  transition: background var(--fast);
+}
+.vz-note-editor-value:hover { background: var(--hover); }
+.vz-note-editor-field dd .cell-edit-wrap { min-width: 0; width: 100%; }
+.vz-note-editor-field dd .cell-error-msg { padding: 0 8px 4px; }
+/* The body, flush in the card: written in the interface face, as Obsidian's editor does. */
+.vz-note-editor-body { display: flex; flex-direction: column; min-width: 0; }
+.vz-note-editor-text {
+  display: block; width: 100%; min-height: 220px; box-sizing: border-box; resize: vertical; margin: 0; padding: 12px 14px;
+  border: 0; outline: none; box-shadow: none; background: transparent; color: var(--text);
+  font-family: var(--font-ui); font-size: 13px; line-height: 1.6;
+}
+.vz-note-editor-text::placeholder { color: var(--text-faint); }
+.vz-note-editor-preview { min-height: 220px; padding: 12px 14px; box-sizing: border-box; }
+.vz-note-editor-kept { border-top: 1px solid var(--border); }
+.vz-note-editor-kept-bar { display: flex; align-items: center; min-height: 40px; padding: 0 8px 0 14px; font-size: 12px; color: var(--text-dim); }
+.vz-note-editor-kept pre {
+  margin: 0 14px 12px; padding: 8px 10px; max-height: 200px; overflow: auto;
+  border-radius: var(--r-md); background: var(--panel-2); color: var(--text);
+  white-space: pre-wrap; font-family: var(--font-ui); font-size: 12.5px; line-height: 1.5;
+}

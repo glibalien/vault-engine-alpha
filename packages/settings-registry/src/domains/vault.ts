@@ -29,6 +29,9 @@ export interface VaultSettings {
   taskActiveStatuses: string[]; taskDoneStatuses: string[]; taskBlockedStatuses: string[];
   taskBacklogStatuses: string[]; taskIgnoredStatuses: string[];
   taskTickStatus: string; taskUntickStatus: string;
+  // More task fields (#814). Each is none (null) until the vault names it: a vault's tasks need not
+  // have any of them, so nothing reads or writes one by a default name.
+  taskProjectField: string | null; taskBlockedByField: string | null; taskCompletedField: string | null;
   // Folders. The settings and attachments folders are set at install (VAULT_SETTINGS_DIR,
   // VAULT_ATTACHMENT_DIR) and reported by get-settings, not stored here.
   wikiDir: string; topicDir: string | null; transcriptDir: string;
@@ -40,6 +43,10 @@ const D = 'vault' as const;
 const NONE = 'Empty = none:';
 const name = (key: VaultKey, dflt: string, description: string): SettingDescriptor =>
   ({ key, domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: dflt, reload: 'next-use',
+     description: `${description} ${NONE} ${offText(key)}` });
+/** A field name with no default: none until the vault names it. */
+const unset = (key: VaultKey, description: string): SettingDescriptor =>
+  ({ key, domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: null, reload: 'next-use',
      description: `${description} ${NONE} ${offText(key)}` });
 const list = (key: VaultKey, dflt: string[], description: string): SettingDescriptor =>
   ({ key, domain: D, type: { kind: 'string-list' }, default: dflt, reload: 'next-use', description });
@@ -71,6 +78,7 @@ export const VAULT_KIND_KEYS: readonly VaultKey[] = [
 export const VAULT_FIELD_KEYS: readonly VaultKey[] = [
   'dueField', 'dateField', 'peopleField', 'companyField', 'priorityField', 'scheduledField',
   'wikiFlagField', 'projectStatusField', 'taskStatusField',
+  'taskProjectField', 'taskBlockedByField', 'taskCompletedField',
 ];
 
 /**
@@ -122,6 +130,10 @@ export const VAULT_DESCRIPTORS: SettingDescriptor[] = [
   list('taskIgnoredStatuses', ['dropped'], 'Task statuses left out of wiki task groups.'),
   value('taskTickStatus', 'done', 'Status value written when a task is ticked off in a list.'),
   value('taskUntickStatus', 'open', 'Status value written when a ticked task is unticked.'),
+  // --- More task fields (#814): none until named ---
+  unset('taskProjectField', 'Field linking a task to its project, or to the task it is part of. The Obsidian plugin\'s task panel lists a note\'s tasks by it.'),
+  unset('taskBlockedByField', 'Field listing the tasks that must be done before this one. A task chip\'s blocked mark and the task panel read it.'),
+  unset('taskCompletedField', 'Field holding the day a task was completed. Ticking a task writes today there, and unticking it removes the day.'),
   // --- Folders ---
   folder('wikiDir', 'Wikis', 'Folder where Engine writes wiki pages, and where Curator keeps its monthly journal note.'),
   { key: 'topicDir', domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: null, reload: 'next-use',
