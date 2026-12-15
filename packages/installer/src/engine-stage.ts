@@ -4,12 +4,11 @@ import { parseEnvFile, renderEnvFile } from './env-file.js';
 import type { Host } from './host.js';
 import type { Prompter } from './prompter.js';
 import { Secret } from './secret.js';
-import { envDialect, plannedManager } from './service-manager.js';
+import { envDialect, plannedManager, plannedUnits, type PlannedServices } from './service-manager.js';
 import { ServiceError, type ServiceBackend } from './services.js';
 import { saveState, type InstallState } from './state.js';
 import { count } from './text.js';
 import { CURATOR_TOKEN, INSTALLER_TOKEN, mintEngineToken } from './tokens.js';
-import { ENGINE_UNIT } from './units.js';
 
 /** Variables Engine reads only on its first start; it warns about them on every later one. */
 const SEED_ONLY = ['VAULT_EXCLUDE_DIRS', 'EXTRACTION_ENABLED'];
@@ -49,8 +48,9 @@ export async function runEngineStage(deps: EngineStageDeps, state: InstallState,
   state.stages.engine ??= { started_at: deps.now().toISOString(), completed_at: null };
   await saveState(path, state);
 
-  await backend.start(ENGINE_UNIT);
-  await waitUntilAnswering(deps, port, { ...ENGINE_SERVICE, notes: plannedNotes(plan) });
+  const engine = engineService(plan.services);
+  await backend.start(engine.unit);
+  await waitUntilAnswering(deps, port, { ...engine, notes: plannedNotes(plan) });
 
   const call = await connectAsInstaller(deps, plan);
 
@@ -78,7 +78,7 @@ export async function runEngineStage(deps: EngineStageDeps, state: InstallState,
   await saveState(path, state);
 }
 
-/** The service a wait is for: Engine by default. */
+/** The service a wait is for. */
 export interface AnsweringService {
   unit: string;
   name: string;
@@ -87,7 +87,10 @@ export interface AnsweringService {
   /** Notes it indexes before it answers, for an expected time. */
   notes?: number;
 }
-const ENGINE_SERVICE: AnsweringService = { unit: ENGINE_UNIT, name: 'Engine', first: 'it indexes the vault first' };
+
+export function engineService(services: PlannedServices): AnsweringService {
+  return { unit: plannedUnits(services).engine, name: 'Engine', first: 'it indexes the vault first' };
+}
 
 /** Polls between reads of the service's log for progress: about 5 seconds. */
 const LOG_EVERY_POLLS = 5;
@@ -104,7 +107,7 @@ const PROGRESS_LOG_LINES = 200;
 export async function waitUntilAnswering(
   deps: Pick<EngineStageDeps, 'host' | 'prompter' | 'backend' | 'readyTimeoutMs' | 'pollMs'>,
   port: number,
-  service: AnsweringService = ENGINE_SERVICE,
+  service: AnsweringService,
 ): Promise<void> {
   const { host, prompter, backend } = deps;
   const { unit, name } = service;

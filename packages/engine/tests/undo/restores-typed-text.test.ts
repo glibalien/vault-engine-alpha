@@ -160,25 +160,40 @@ describe('typed text in forms that do not stand alone as lines', () => {
 });
 
 describe('an edit the watcher has not read', () => {
-  it('is not overwritten by text the snapshot kept', async () => {
+  // Since #855 an undo is refused while a note it would write holds a save the Engine has not
+  // read: before, the restore went ahead and rendered over it (keeping only the snapshot's text
+  // out of it, #672). Now the save is kept whole, and the undo goes through once it is read.
+  async function refusedUndo(operationId: string): Promise<void> {
+    const result = await call('undo-operations', { operation_ids: [operationId], dry_run: false }) as { ok: boolean; error?: { code: string; details?: Record<string, unknown> } };
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({ code: 'CONTENT_HASH_MISMATCH', details: { unread_file_change: true } });
+  }
+
+  it('is refused, and the edit stays as typed, text the snapshot kept included', async () => {
     const id = typed(KICKOFF, WITH_TBD);
     const written = await call('update-node', { node_id: id, set_fields: { size: 4 } });
     // Typed in the editor after the operation, not yet read.
     const edited = file(KICKOFF).replace('date: TBD # ask Dana', 'date: when legal agrees');
     writeFileSync(join(vaultPath, KICKOFF), edited, 'utf-8');
-    await undo(written.data.operation_id);
-    expect(file(KICKOFF)).toContain('date: when legal agrees\n');
-    expect(file(KICKOFF)).not.toContain('TBD');
+    await refusedUndo(written.data.operation_id);
+    expect(file(KICKOFF)).toBe(edited);
   });
 
-  it('keeps the restore from putting old text back over a field it changes', async () => {
+  it('is refused over a field it changes, and goes through once the edit is read', async () => {
     const id = typed(KICKOFF, WITH_TBD);
     const written = await call('update-node', { node_id: id, set_fields: { date: '2021-03-04' } });
-    writeFileSync(join(vaultPath, KICKOFF), file(KICKOFF).replace('Agenda.', 'Agenda, edited.'), 'utf-8');
-    await undo(written.data.operation_id);
-    // Rendered from the restored state, as before #656: no stored date, and no old text over an unread edit.
-    expect(file(KICKOFF)).not.toContain('TBD');
-    expect(storedDate(id)).toBeNull();
+    const edited = file(KICKOFF).replace('Agenda.', 'Agenda, edited.');
+    writeFileSync(join(vaultPath, KICKOFF), edited, 'utf-8');
+    await refusedUndo(written.data.operation_id);
+    expect(file(KICKOFF)).toBe(edited);
+    expect(storedDate(id)).toBe('2021-03-04');
+
+    processFileChange(join(vaultPath, KICKOFF), KICKOFF, db, writeLock, vaultPath);
+    const after = await call('undo-operations', {
+      operation_ids: [written.data.operation_id], dry_run: false, resolve_conflicts: [{ node_id: id, action: 'revert' }],
+    });
+    expect(after.ok).toBe(true);
+    expect(indexedHash(id)).toBe(sha256(file(KICKOFF)));
   });
 });
 

@@ -23,7 +23,7 @@ export class EngineView extends ItemView {
   }
 
   getDisplayText(): string {
-    return 'Vault Engine';
+    return 'Remembrancer';
   }
 
   getIcon(): string {

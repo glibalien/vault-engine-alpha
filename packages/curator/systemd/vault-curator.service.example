@@ -3,7 +3,7 @@
 # schedule + the on-demand curate-project-wiki tool. Replaces the old oneshot
 # service + vault-curator.timer (now retired — see vault-curator.timer.example).
 [Unit]
-Description=Vault Curator — long-lived MCP server + scheduler
+Description=Remembrancer Curator — long-lived MCP server + scheduler
 After=network-online.target vault-engine-new.service
 Wants=network-online.target
 

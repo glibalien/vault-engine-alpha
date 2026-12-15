@@ -32,8 +32,9 @@ const notices = (): string[] => (Notice as unknown as { messages: string[] }).me
 
 it('makes one Tasks board when the command is run twice before the first has saved (#814)', async () => {
   const activateView = vi.fn(async () => {});
+  const boardSync = { show: vi.fn() };
   const plugin = Object.assign(Object.create(VaultEnginePlugin.prototype), {
-    settings: { engineUrl: 'https://engine/mcp', token: 't' }, creatingTasksBoard: false, activateView,
+    settings: { engineUrl: 'https://engine/mcp', token: 't' }, creatingTasksBoard: false, activateView, boardSync,
   }) as unknown as { createTasksBoard(): Promise<void> };
   const first = plugin.createTasksBoard();
   await flush();
@@ -44,10 +45,14 @@ it('makes one Tasks board when the command is run twice before the first has sav
   expect(call.mock.calls.filter(([tool]) => tool.name === 'save-board')).toHaveLength(1);
   expect(boards.map(b => b.name)).toEqual(['Tasks']);
   expect(activateView).toHaveBeenCalledTimes(1);
-  expect(notices().at(-1)).toBe('Made the board “Tasks” with 5 views. Pick it in the Boards pane.');
-  // Once it has landed, running it again finds the board and makes no other.
+  expect(notices().at(-1)).toBe('Made the board “Tasks” with 5 views.');
+  // The pane shows the board it made (#847), asked before the pane is opened.
+  expect(boardSync.show).toHaveBeenCalledWith('b0');
+  expect(boardSync.show.mock.invocationCallOrder[0]).toBeLessThan(activateView.mock.invocationCallOrder[0]!);
+  // Once it has landed, running it again finds the board, makes no other, and shows that one.
   await plugin.createTasksBoard();
   expect(call.mock.calls.filter(([tool]) => tool.name === 'save-board')).toHaveLength(1);
-  expect(notices().at(-1)).toBe('A board named “Tasks” is there already. Pick it in the Boards pane.');
+  expect(notices().at(-1)).toBe('A board named “Tasks” is there already.');
+  expect(boardSync.show).toHaveBeenLastCalledWith('b0');
   expect(conn.close).toHaveBeenCalledTimes(2);
 });

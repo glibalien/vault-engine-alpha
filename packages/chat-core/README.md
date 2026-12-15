@@ -1,6 +1,6 @@
 # @vault/chat-core
 
-`@vault/chat-core` is the host-agnostic model loop shared by Vault Engine chat
+`@vault/chat-core` is the host-agnostic model loop shared by Remembrancer chat
 surfaces and the replay benchmark. It owns provider dispatch, Engine-tool wrapping,
 tool tiering, context assembly, visualization and board interpretation, title flows,
 usage mapping, and the streaming AI SDK loop.

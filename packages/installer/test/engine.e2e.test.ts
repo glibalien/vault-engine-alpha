@@ -15,7 +15,7 @@ import { SETUP_MODE_QUESTION } from '../src/quick.js';
 import { Secret } from '../src/secret.js';
 import { createProcessBackend } from '../src/services.js';
 import { loadState } from '../src/state.js';
-import { CURATOR_UNIT } from '../src/units.js';
+import { SERVICE_UNITS } from '../src/units.js';
 import { fm, makeTree, realFilesystemHost, removeTrees, REPO_ROOT, SOURCE_ANALYZER } from './helpers.js';
 
 const stops: Array<() => Promise<void>> = [];
@@ -51,7 +51,7 @@ async function installWithEngine(files: Record<string, string>, answers: Record<
   await writeFile(answersPath, JSON.stringify({ version: 1, ...answers, vault: { path: vault, ...(answers.vault as object) } }));
   const system = createSystemHost();
   const backend = createProcessBackend({
-    command: unit => unit === CURATOR_UNIT
+    command: unit => unit === SERVICE_UNITS.curator
       ? { executable: process.execPath, args: ['--import', 'tsx', join(REPO_ROOT, 'packages', 'curator', 'src', 'server.ts')], cwd: REPO_ROOT }
       : {
           executable: process.execPath,
@@ -59,7 +59,7 @@ async function installWithEngine(files: Record<string, string>, answers: Record<
           cwd: REPO_ROOT,
         },
     env: async unit => ({
-      ...Object.fromEntries(parseEnvFile(await readFile(join(dataDir, unit === CURATOR_UNIT ? 'curator.env' : 'engine.env'), 'utf8'))),
+      ...Object.fromEntries(parseEnvFile(await readFile(join(dataDir, unit === SERVICE_UNITS.curator ? 'curator.env' : 'engine.env'), 'utf8'))),
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: home,
       VAULT_ENGINE_MODELS_OFFLINE: '1',
@@ -183,7 +183,7 @@ describe('install with a running Engine', () => {
     });
 
     expect({ code, stderr: output.stderr }).toEqual({ code: EXIT_OK, stderr: '' });
-    expect(output.stdout).toContain(`✓ Vault Engine is running    http://localhost:${enginePort}/mcp`);
+    expect(output.stdout).toContain(`✓ Engine is running    http://localhost:${enginePort}/mcp`);
     expect(output.stdout).toContain('✓ Your notes are organized and your settings are saved');
     expect(output.stdout).toContain('The installation is complete and verified.');
     expect(output.stdout).toMatch(/Indexed \d+ notes/);
@@ -269,7 +269,7 @@ describe('install with a running Engine', () => {
     // Curator started last and, through curator-status, read the approved settings from Engine.
     expect(output.stdout).toContain('Daily cap: $1.00; wiki mode: live.');
     expect(output.stdout).toMatch(/Next sweep: \d{4}-\d{2}-\d{2}T/);
-    expect(output.stdout).toContain('✓ Vault Curator is running   http://localhost:');
+    expect(output.stdout).toContain('✓ Curator is running   http://localhost:');
     expect(state?.stages.curator?.completed_at).not.toBeNull();
 
     // Verification against the real services: every check passes, except that search may
@@ -283,7 +283,7 @@ describe('install with a running Engine', () => {
     // The handoff added the Obsidian plugin, connected: its own tokens from each service's
     // script work against the running services, the Curator one with the scope its wiki
     // commands need. Only data.json (0600) holds them; Obsidian's own settings are untouched.
-    const pluginDir = join(vault, '.obsidian', 'plugins', 'vault-engine');
+    const pluginDir = join(vault, '.obsidian', 'plugins', 'remembrancer');
     expect((await readdir(pluginDir)).sort()).toEqual(['data.json', 'main.js', 'manifest.json', 'styles.css']);
     expect((await readdir(join(vault, '.obsidian'))).sort()).toEqual(['app.json', 'plugins']);
     expect((await stat(join(pluginDir, 'data.json'))).mode & 0o777).toBe(0o600);
@@ -304,8 +304,8 @@ describe('install with a running Engine', () => {
       expect(await readFile(join(dataDir, 'installer', 'state.json'), 'utf8')).not.toContain(secret);
     }
     expect(state?.stages.handoff?.obsidian_plugin).toBe('installed');
-    expect(output.stdout).toContain(`Obsidian: the Vault Engine plugin is in ${pluginDir}, connected to Engine and Curator.`);
-    expect(output.stdout).toContain(`claude mcp add --transport http --scope user vault-engine http://localhost:${enginePort}/mcp`);
+    expect(output.stdout).toContain(`Obsidian: the Remembrancer plugin is in ${pluginDir}, connected to Engine and Curator.`);
+    expect(output.stdout).toContain(`claude mcp add --transport http --scope user remembrancer-engine http://localhost:${enginePort}/mcp`);
     // One loose note is too few to lead with sorting: the project wiki comes first, then one line.
     expect(output.stdout).toContain('\nStart a wiki for one of your projects.');
     expect(output.stdout).toContain('1 of your 2 notes has no kind. To sort it, ask Claude Code: "What is still unorganized in my vault?"');
@@ -370,6 +370,7 @@ describe('install with a running Engine', () => {
       projectActiveStatuses: [], projectDoneStatuses: [], taskActiveStatuses: [], taskDoneStatuses: [],
       // The notes have none of the other fields, so each is none rather than Engine's default name.
       dueField: null, dateField: null, peopleField: null, companyField: null, priorityField: null, scheduledField: null,
+      taskProjectField: null, taskBlockedByField: null, taskCompletedField: null,
       wikiDir: 'Wikis', topicDir: null,
     });
     const note = await readFile(join(vault, 'Settings', 'Vault.md'), 'utf8');
@@ -405,7 +406,7 @@ describe('install with a running Engine', () => {
     expect(output.stdout).toContain('The installation is complete and verified.');
     const call = engineClient(url, new Secret(await installerToken()));
     const action = await call<{ fields: Array<{ name: string }> }>('describe-schema', { name: 'action item' });
-    expect(action.fields.map(field => field.name).sort()).toEqual(['due', 'project', 'state']);
+    expect(action.fields.map(field => field.name).sort()).toEqual(['blocked by', 'completed', 'due', 'project', 'state']);
     expect(await call('describe-global-field', { name: 'state' })).toMatchObject({ field_type: 'enum' });
     expect(await call('describe-global-field', { name: 'project' })).toMatchObject({ reference_target: 'initiative' });
     const initiative = await call<{ fields: Array<{ name: string }> }>('describe-schema', { name: 'initiative' });
@@ -576,7 +577,7 @@ describe('install with a running Engine', () => {
       // Quick setup, then install; attachment extraction stays off.
       confirm: async question => {
         confirmed.push(question.message);
-        return question.message === SETUP_MODE_QUESTION.message || question.message === 'Ready? Install Vault with this plan?';
+        return question.message === SETUP_MODE_QUESTION.message || question.message === 'Ready? Install Remembrancer with this plan?';
       },
       multiselect: async question => { asked.push(question.id); return question.initialValues; },
       secret: async question => { asked.push(question.id); return question.id === 'providers.anthropic' ? { source: 'env', name: 'TEST_ANTHROPIC' } : null; },
@@ -595,7 +596,7 @@ describe('install with a running Engine', () => {
     expect(outros.at(-1)).toContain('The installation is complete and verified.');
     expect(asked).toEqual(['vault.path', 'providers', 'providers.anthropic']);
     // The short review's details question (#437) comes before the approval.
-    expect(confirmed.slice(0, 3)).toEqual([SETUP_MODE_QUESTION.message, 'Show every file and command?', 'Ready? Install Vault with this plan?']);
+    expect(confirmed.slice(0, 3)).toEqual([SETUP_MODE_QUESTION.message, 'Show every file and command?', 'Ready? Install Remembrancer with this plan?']);
     const call = engineClient(url, new Secret(await installerToken()));
     const schemas = (await call<Array<{ name: string; has_schema: boolean }>>('list-schemas')).filter(schema => schema.has_schema);
     // The plan created only the kinds the notes state (Curator adds its journal kind itself

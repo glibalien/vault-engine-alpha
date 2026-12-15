@@ -68,7 +68,7 @@ async function askMode(prompter: Prompter, files: VaultFiles): Promise<BackupMod
     if (mode !== 'skip') return mode;
     const typed = await prompter.text({
       id: 'backup.mode',
-      message: `Vault will edit your notes, so a copy is strongly advised. To continue without one, type "${SKIP_CONFIRMATION}":`,
+      message: `Remembrancer will edit your notes, so a copy is strongly advised. To continue without one, type "${SKIP_CONFIRMATION}":`,
       allowEmpty: true,
     });
     if (typed.trim().toLowerCase() === SKIP_CONFIRMATION) return 'skip';

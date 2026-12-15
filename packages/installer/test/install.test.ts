@@ -176,8 +176,8 @@ describe('vault-installer install on macOS', () => {
     );
 
     expect({ code, stderr: run.output.stderr }).toEqual({ code: EXIT_OK, stderr: '' });
-    expect(await readdir(join(dataDir, 'installer', 'units'))).toEqual(['vault-curator.plist', 'vault-engine.plist']);
-    expect(await readFile(join(dataDir, 'installer', 'units', 'vault-engine.plist'), 'utf8'))
+    expect(await readdir(join(dataDir, 'installer', 'units'))).toEqual(['remembrancer-curator.plist', 'remembrancer-engine.plist']);
+    expect(await readFile(join(dataDir, 'installer', 'units', 'remembrancer-engine.plist'), 'utf8'))
       .toContain(`<string>--env-file=${join(dataDir, 'engine.env')}</string>`);
     // launchd reads no env file: Node does, so each must read the same through Node's parser,
     // including curator.env's ENGINE_TOKEN, added after Engine started.
@@ -191,9 +191,9 @@ describe('vault-installer install on macOS', () => {
       expect(JSON.parse(stdout)).toEqual(written);
     }
     expect(Object.keys(Object.fromEntries(parseEnvFile(await readFile(join(dataDir, 'curator.env'), 'utf8'))))).toContain('ENGINE_TOKEN');
-    expect(engine.starts).toEqual(['vault-engine.service', 'vault-curator.service']);
+    expect(engine.starts).toEqual(['remembrancer-engine.service', 'remembrancer-curator.service']);
     const guide = await readFile(join(dataDir, 'PUBLIC-ACCESS.md'), 'utf8');
-    expect(guide).toContain('Restart: `launchctl kickstart -k gui/$(id -u)/vault-engine && launchctl kickstart -k gui/$(id -u)/vault-curator`.');
+    expect(guide).toContain('Restart: `launchctl kickstart -k gui/$(id -u)/remembrancer-engine && launchctl kickstart -k gui/$(id -u)/remembrancer-curator`.');
     expect(guide).not.toContain('sudo');
   });
 });
@@ -205,7 +205,7 @@ describe('vault-installer install', () => {
     const result = await install();
 
     expect(result.code).toBe(EXIT_OK);
-    expect(result.stdout).toContain('✓ Vault Engine is running    http://localhost:3334/mcp');
+    expect(result.stdout).toContain('✓ Engine is running    http://localhost:3334/mcp');
     expect(result.stdout).toContain('Backup of your notes: ');
     const engine = parseEnvFile(await readFile(join(dataDir, 'engine.env'), 'utf8'));
     const curator = parseEnvFile(await readFile(join(dataDir, 'curator.env'), 'utf8'));
@@ -241,10 +241,10 @@ describe('vault-installer install', () => {
     // Engine started first, then Curator once the settings were applied. The installer's
     // Engine token was minted first, then Curator's, then read-only ones on Curator for its
     // stage and for verification.
-    expect(services.starts).toEqual(['vault-engine.service', 'vault-curator.service']);
+    expect(services.starts).toEqual(['remembrancer-engine.service', 'remembrancer-curator.service']);
     expect(services.minted).toHaveLength(4);
     expect(services.scripts[2]).toMatch(/packages\/curator\/scripts\/issue-service-token\.ts --name installer --ttl-days 1 --scope curate:read$/);
-    expect(result.stdout).toContain('✓ Vault Curator is running   http://localhost:3335/mcp');
+    expect(result.stdout).toContain('✓ Curator is running   http://localhost:3335/mcp');
     expect(result.stdout).toContain('✓ Models: 6 model settings resolve to enabled, priced models with keys; off: engine.visionModel');
     expect(result.stdout).not.toMatch(/^✗ /m);
     // The handoff revoked the installer's tokens on both services and removed the saved one.
@@ -267,8 +267,8 @@ describe('vault-installer install', () => {
     for (const file of ['engine.env', 'curator.env', 'installer/state.json']) {
       expect(await mode(join(dataDir, file))).toBe(0o600);
     }
-    expect(await readdir(join(dataDir, 'installer', 'units'))).toEqual(['vault-curator.service', 'vault-engine.service']);
-    expect(await readFile(join(dataDir, 'installer', 'units', 'vault-engine.service'), 'utf8'))
+    expect(await readdir(join(dataDir, 'installer', 'units'))).toEqual(['remembrancer-curator.service', 'remembrancer-engine.service']);
+    expect(await readFile(join(dataDir, 'installer', 'units', 'remembrancer-engine.service'), 'utf8'))
       .toContain(`EnvironmentFile=${join(dataDir, 'engine.env')}\n`);
 
     // Adoption created the vault's type (and no note type), typed Alpha over MCP, and kept
@@ -285,8 +285,8 @@ describe('vault-installer install', () => {
     expect(Object.keys(state.stages.configure?.files ?? {}).sort()).toEqual([
       join(dataDir, 'curator.env'),
       join(dataDir, 'engine.env'),
-      join(dataDir, 'installer', 'units', 'vault-curator.service'),
-      join(dataDir, 'installer', 'units', 'vault-engine.service'),
+      join(dataDir, 'installer', 'units', 'remembrancer-curator.service'),
+      join(dataDir, 'installer', 'units', 'remembrancer-engine.service'),
     ]);
     expect(state.stages.backup).toMatchObject({
       directory: join(dataDir, 'installer', 'backups', '20261026T120000Z'),
@@ -357,7 +357,7 @@ describe('vault-installer install', () => {
     const result = await install();
 
     expect(result.code).toBe(EXIT_BLOCKED);
-    expect(result.stdout).toContain(`Run the commands above to install and start vault-engine.service. Then run \`${INSTALL_SCRIPT} install --data-dir ${dataDir}\` again.`);
+    expect(result.stdout).toContain(`Run the commands above to install and start remembrancer-engine.service. Then run \`${INSTALL_SCRIPT} install --data-dir ${dataDir}\` again.`);
   });
 
   it('changes nothing headlessly without --yes', async () => {
@@ -383,7 +383,7 @@ describe('vault-installer install', () => {
     expect(engine.get('DEEPGRAM_API_KEY')).toBe(KEYS.TEST_DEEPGRAM);
     await expect(readFile(join(dataDir, 'installer', 'pending-keys.env'), 'utf8')).rejects.toThrow(/ENOENT/);
     expect(services.tools.settings.get('engine')).toMatchObject({ visionProvider: 'gemini', extractionEnabled: true });
-    expect(services.restarts).toEqual(['vault-engine.service']);
+    expect(services.restarts).toEqual(['remembrancer-engine.service']);
     const state = await readState(dataDir);
     expect(state.stages.settings).toMatchObject({ extraction: 'approved', engine_restarted: true });
     // configure's record follows engine.env, so a later drift check compares its current content.
@@ -462,7 +462,7 @@ describe('vault-installer install', () => {
     const usage = await runCli(['install', '--data-dir', freshDataDir, '--yes'], nothingToContinue.io, deps());
 
     expect(withoutFlag.code).toBe(EXIT_OK);
-    expect(withoutFlag.stdout).toContain('✓ Vault Engine is running    http://localhost:3334/mcp');
+    expect(withoutFlag.stdout).toContain('✓ Engine is running    http://localhost:3334/mcp');
     expect((await readState(dataDir)).stages.backup?.completed_at).toBe('2026-10-27T08:00:00.000Z');
     // The removed answers file is not needed either.
     expect((await install(true, '2026-10-28T08:00:00Z')).code).toBe(EXIT_OK);
@@ -584,14 +584,14 @@ describe('vault-installer install', () => {
     expect((await readdir(dataDir, { recursive: true })).sort()).toEqual(['curator.env', 'installer', 'installer/units']);
   });
 
-  it('refuses a folder Vault Engine already manages', async () => {
+  it('refuses a folder Remembrancer already manages', async () => {
     const { vault, dataDir, install } = await fixture();
     await mkdir(join(vault, '.vault-engine'));
 
     const result = await install();
 
     expect(result.code).toBe(EXIT_BLOCKED);
-    expect(result.stdout).toContain('Vault Engine has used this folder before.');
+    expect(result.stdout).toContain('Remembrancer has used this folder before.');
     await expect(stat(dataDir)).rejects.toThrow();
   });
 
@@ -629,11 +629,11 @@ describe('vault-installer install', () => {
       SETUP_MODE_QUESTION.message, MAP_QUESTION.message,
       // No key is ticked, so the key tick-list (#436) offers to go back.
       'Go back to the list and tick one?',
-      'Show every file and command?', 'Ready? Install Vault with this plan?',
+      'Show every file and command?', 'Ready? Install Remembrancer with this plan?',
     ]);
     expect(confirms.slice(-2)).toEqual([
       { message: 'Show every file and command?', initialValue: false },
-      { message: 'Ready? Install Vault with this plan?', initialValue: false },
+      { message: 'Ready? Install Remembrancer with this plan?', initialValue: false },
     ]);
     // The summary first, then today's detail boxes, then the approval question.
     expect(titles.slice(titles.indexOf('The plan in short'))).toEqual([
@@ -700,7 +700,7 @@ function quickInteractive(vault: string, confirms: Record<string, boolean[]>, se
   return { prompter, asked, confirmed, notes, outro, infos };
 }
 
-const APPROVE = 'Ready? Install Vault with this plan?';
+const APPROVE = 'Ready? Install Remembrancer with this plan?';
 const EXTRACT = 'Start reading your attachments now? This uses paid AI calls.';
 /** The short review's question (#437), asked before each approval. */
 const DETAILS = 'Show every file and command?';

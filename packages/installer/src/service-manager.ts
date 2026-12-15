@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import type { EnvDialect } from './env-file.js';
 import { shellCommand } from './text.js';
-import { UNIT_DIR } from './units.js';
+import { FORMER_SERVICE_UNITS, UNIT_DIR, type ServiceUnits } from './units.js';
 
 /**
  * What runs the services: systemd system units on Linux, launchd agents in the user's
  * `~/Library/LaunchAgents` on macOS. Services are named by their systemd unit everywhere
- * (`vault-engine.service`); launchd's names come from it.
+ * (`remembrancer-engine.service`); launchd's names come from it.
  */
 export type ServiceManager = 'systemd' | 'launchd';
 
@@ -24,6 +24,14 @@ export function launchdLabel(unit: string): string {
   return unit.replace(/\.service$/, '');
 }
 
+/**
+ * The name the finish step registers a service under in an AI client: its unit name without
+ * `.service`, so an install made under the former names keeps the one its client already has.
+ */
+export function mcpServerName(unit: string): string {
+  return launchdLabel(unit);
+}
+
 /** The service definition's file name, staged and installed. */
 export function serviceFileName(manager: ServiceManager, unit: string): string {
   return manager === 'launchd' ? `${launchdLabel(unit)}.plist` : unit;
@@ -34,10 +42,23 @@ export function envDialect(manager: ServiceManager): EnvDialect {
   return manager === 'launchd' ? 'node' : 'systemd';
 }
 
-/** The plan's service settings; plans saved before macOS support are systemd's. */
+/**
+ * The plan's service settings. Plans saved before macOS support are systemd's, and plans
+ * saved before the product was renamed use the former service names.
+ */
 export interface PlannedServices {
   service_manager?: ServiceManager | undefined;
   service_dir?: string | undefined;
+  engine_unit?: string | undefined;
+  curator_unit?: string | undefined;
+}
+
+/** The names this plan's services have. */
+export function plannedUnits(services: PlannedServices): ServiceUnits {
+  return {
+    engine: services.engine_unit ?? FORMER_SERVICE_UNITS.engine,
+    curator: services.curator_unit ?? FORMER_SERVICE_UNITS.curator,
+  };
 }
 
 export function plannedManager(services: PlannedServices): ServiceManager {

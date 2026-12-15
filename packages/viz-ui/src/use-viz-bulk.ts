@@ -72,6 +72,8 @@ export interface BulkOutcomeState {
   /** Link plans: rows the commit left alone, and rows it couldn't change. */
   unchanged?: number;
   failed?: number;
+  /** Link plans: the titles of the rows the Engine refused, in the order tried (#857). */
+  failedTitles?: string[];
   /** Link plans whose commit stopped on a failed request: that row may or may not have changed,
    *  the rows after it were not attempted, and `error` says why. */
   uncertain?: number;
@@ -504,7 +506,7 @@ export function useVizBulk(
     // already skipped at dry-run time, so this just keeps parity).
     const selectedRows = rowsRef.current
       .filter((r) => selected.has(r.id) && typeof r.version === "number")
-      .map((r) => ({ id: r.id, version: r.version as number }));
+      .map((r) => ({ id: r.id, version: r.version as number, title: r.title }));
 
     if (selectedRows.length === 0) {
       inFlightRef.current = false;
@@ -535,7 +537,10 @@ export function useVizBulk(
           }
           if (!env.ok) {
             if (env.error.code === "STALE_NODE") outcome.stale++;
-            else outcome.failed = (outcome.failed ?? 0) + 1;
+            else {
+              outcome.failed = (outcome.failed ?? 0) + 1;
+              (outcome.failedTitles ??= []).push(r.title);
+            }
           } else if (env.data.reference_edit.changed) {
             outcome.applied++;
           } else {

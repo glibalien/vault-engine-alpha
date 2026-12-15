@@ -92,6 +92,7 @@ describe('curator MCP server (real factory)', () => {
     });
     await client.connect(transport);
     try {
+      expect(client.getServerVersion()?.name).toBe('remembrancer-curator');
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name);
       expect(names).toContain('curate-project-wiki');

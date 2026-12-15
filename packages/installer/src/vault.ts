@@ -84,7 +84,7 @@ export async function runVaultStage(deps: VaultStageDeps): Promise<VaultPlan> {
     host.freeDiskBytes(path),
   ]);
   if (managedByEngine) {
-    warnings.push('This folder already has a .vault-engine/ directory, so Vault Engine has used it before. This installer version plans fresh installs only.');
+    warnings.push('This folder already has a .vault-engine/ directory, so Remembrancer has used it before. This installer version plans fresh installs only.');
   }
   if (syncService) {
     warnings.push(`This folder is synced by ${syncService}. Engine keeps a live SQLite database and a large search-model cache in .vault-engine/, and sync clients can corrupt the database; installing keeps both outside the vault.`);
@@ -340,13 +340,13 @@ function homeRelative(path: string, homeDir: string): string {
 async function checkoutOverlap(host: Host, vault: string, repoRoot: string): Promise<string | null> {
   const checkout = await existingRealPath(host, repoRoot);
   if (vault === checkout) {
-    return 'This folder is the Vault Engine code checkout, not a notes folder. Choose the folder that holds your notes.';
+    return 'This folder is the Remembrancer code checkout, not a notes folder. Choose the folder that holds your notes.';
   }
   if (isWithin(vault, checkout)) {
-    return `This folder is inside the Vault Engine code checkout ${checkout}, not a notes folder. Choose the folder that holds your notes.`;
+    return `This folder is inside the Remembrancer code checkout ${checkout}, not a notes folder. Choose the folder that holds your notes.`;
   }
   if (isWithin(checkout, vault)) {
-    return `The Vault Engine code checkout ${checkout} is inside this folder, and Engine would index its documentation and test notes as yours. Choose your notes folder, or move the checkout out of it.`;
+    return `The Remembrancer code checkout ${checkout} is inside this folder, and Engine would index its documentation and test notes as yours. Choose your notes folder, or move the checkout out of it.`;
   }
   return null;
 }
@@ -378,7 +378,7 @@ async function askExclusions(prompter: Prompter, discovery: DiscoverReport): Pro
   for (;;) {
     const chosen = await prompter.multiselect({
       id: 'vault.exclude',
-      message: 'Any folders Vault should ignore? Tick them with Space. (Templates are ticked for you.)',
+      message: 'Any folders Remembrancer should ignore? Tick them with Space. (Templates are ticked for you.)',
       options: topLevel.map(folder => ({
         value: folder.path,
         label: folder.path,
@@ -417,7 +417,7 @@ const SETTINGS_FOLDER: ServiceFolder = {
   alternative: ALTERNATIVE_SETTINGS_DIR,
   exists: 'Engine keeps its own settings notes in a folder of that name.',
   excluded: 'Engine needs another folder for its settings notes.',
-  message: 'Vault keeps its settings as notes. Which folder should they go in?',
+  message: 'Remembrancer keeps its settings as notes. Which folder should they go in?',
   rejectExcluded: 'Engine cannot keep its settings there.',
 };
 
@@ -425,7 +425,7 @@ const WIKI_FOLDER: ServiceFolder = {
   id: 'vault.wiki_dir',
   folder: DEFAULT_WIKI_DIR,
   alternative: ALTERNATIVE_WIKI_DIR,
-  exists: `Engine writes wiki pages, and Vault Curator its journal, to a folder of that name. Answer ${DEFAULT_WIKI_DIR} to put them next to what is there.`,
+  exists: `Engine writes wiki pages, and Curator its journal, to a folder of that name. Answer ${DEFAULT_WIKI_DIR} to put them next to what is there.`,
   excluded: 'Engine needs another folder for wiki pages.',
   message: 'Which folder should wiki pages go in?',
   rejectExcluded: 'Engine would not see the wiki pages there.',
@@ -435,8 +435,8 @@ const TOPIC_FOLDER: ServiceFolder = {
   id: 'vault.topic_dir',
   folder: DEFAULT_TOPIC_DIR,
   alternative: ALTERNATIVE_TOPIC_DIR,
-  exists: `Vault Curator keeps the topic notes its topic wikis are built on in a folder of that name. Answer ${DEFAULT_TOPIC_DIR} to put them next to what is there.`,
-  excluded: 'Vault Curator needs another folder for topic notes.',
+  exists: `Curator keeps the topic notes its topic wikis are built on in a folder of that name. Answer ${DEFAULT_TOPIC_DIR} to put them next to what is there.`,
+  excluded: 'Curator needs another folder for topic notes.',
   message: 'Which folder should Curator\'s topic notes go in?',
   rejectExcluded: 'Engine would not see the topic notes there.',
 };

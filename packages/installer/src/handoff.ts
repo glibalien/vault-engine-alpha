@@ -5,7 +5,9 @@ import type { Host } from './host.js';
 import { installerCommand } from './layout.js';
 import {
   buildPlugin,
+  FORMER_OBSIDIAN_PLUGIN_ID,
   installObsidianPlugin,
+  OBSIDIAN_PLUGIN_ID,
   obsidianPluginDir,
   pluginPackageDir,
   pluginUrls,
@@ -14,7 +16,8 @@ import {
 import { withSpinner, type Prompter } from './prompter.js';
 import { engineTokenCommand, publicAccessGuide } from './public-access.js';
 import { dollars } from './review.js';
-import { SORTING_COMMAND, SORTING_REQUEST, unsortedNotes, unsortedWords, type UnsortedNotes } from './sorting.js';
+import { mcpServerName, plannedUnits } from './service-manager.js';
+import { SORTING_REQUEST, sortingCommand, unsortedNotes, unsortedWords, type UnsortedNotes } from './sorting.js';
 import { saveState, type InstallState } from './state.js';
 import { shellCommand } from './text.js';
 import { INSTALLER_TOKEN, revokeCuratorTokens, revokeEngineTokens } from './tokens.js';
@@ -49,7 +52,9 @@ export async function runHandoffStage(deps: HandoffDeps, state: InstallState, pa
   const handoff = state.stages.handoff;
   handoff.completed_at = deps.now().toISOString();
   await saveState(path, state);
-  deps.prompter.note(connectSomething(plan, handoff.obsidian_plugin).join('\n'), 'Connect something');
+  const formerPlugin = plan.vault ? obsidianPluginDir(plan.vault.path, FORMER_OBSIDIAN_PLUGIN_ID) : null;
+  const beside = formerPlugin !== null && await deps.host.pathExists(formerPlugin) ? formerPlugin : null;
+  deps.prompter.note(connectSomething(plan, handoff.obsidian_plugin, beside).join('\n'), 'Connect something');
   const status = installerCommand(deps.host, 'status', plan.data_dir);
   // Verification's own search check: anything but a pass means the index is not ready.
   const searchReady = state.stages.verify?.checks.find(check => check.id === 'search')?.status === 'pass';
@@ -70,7 +75,7 @@ export async function revokeInstallerTokens(host: Host, plan: InstallState['plan
 }
 
 /**
- * In an Obsidian vault, add the Vault Engine plugin, connected, when the user agrees (the
+ * In an Obsidian vault, add the plugin, connected, when the user agrees (the
  * answers file decides headless; no by default). A plugin folder already there is replaced
  * only when an interactive user says so. The choice is saved before the folder is
  * written, so a rerun after an interruption finishes it without asking again.
@@ -84,6 +89,8 @@ async function connectObsidian(deps: HandoffDeps, state: InstallState, path: str
     await saveState(path, state);
   }
   if (handoff.obsidian_plugin !== 'installing') return;
+  handoff.obsidian_plugin_id = OBSIDIAN_PLUGIN_ID;
+  await saveState(path, state);
 
   const { host, prompter } = deps;
   // Built every time, never taken as found: a bundle an earlier build left in the checkout
@@ -109,14 +116,14 @@ async function choosePlugin(deps: HandoffDeps, plan: InstallState['plan'], dir: 
   if (await host.pathExists(dir)) {
     if (!prompter.interactive) return 'kept';
     const replace = await prompter.confirm({
-      message: `A Vault Engine plugin is already in ${dir}. Replace it with this version and connect it to this Engine? Its other settings are kept.`,
+      message: `This plugin is already in ${dir}. Replace it with this version and connect it to this Engine? Its other settings are kept.`,
       initialValue: false,
     });
     return replace ? 'installing' : 'kept';
   }
   if (wanted) return 'installing';
   const add = await prompter.confirm({
-    message: 'Add the Vault Engine plugin to this Obsidian vault, already connected to Engine?',
+    message: 'Add the Remembrancer plugin to this Obsidian vault, already connected to Engine?',
     initialValue: true,
   });
   return add ? 'installing' : 'declined';
@@ -132,15 +139,17 @@ export function ownerPasswordCommand(envFile: string): string {
  * signs in to each service with OAuth at its `localhost` address (the issuer the install
  * configured), with the service's owner password.
  */
-function connectSomething(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined): string[] {
+function connectSomething(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined, formerPlugin: string | null): string[] {
   const engine = `http://localhost:${plan.services.engine_port}/mcp`;
   const curator = plan.curator ? `http://localhost:${plan.services.curator_port}/mcp` : null;
+  const units = plannedUnits(plan.services);
+  const [engineName, curatorName] = [mcpServerName(units.engine), mcpServerName(units.curator)];
   return [
-    ...obsidianLines(plan, plugin),
+    ...obsidianLines(plan, plugin, formerPlugin),
     'An AI client on this computer: Claude Code signs in to each service with its owner password. Paste:',
-    `  claude mcp add --transport http --scope user vault-engine ${engine}`,
-    '  claude mcp login vault-engine',
-    ...(curator ? [`  claude mcp add --transport http --scope user vault-curator ${curator}`, '  claude mcp login vault-curator'] : []),
+    `  claude mcp add --transport http --scope user ${engineName} ${engine}`,
+    `  claude mcp login ${engineName}`,
+    ...(curator ? [`  claude mcp add --transport http --scope user ${curatorName} ${curator}`, `  claude mcp login ${curatorName}`] : []),
     `Each login opens a sign-in page in your browser (inside Claude Code, /mcp does the same). The owner password${curator ? 's are' : ' is'} what this shows:`,
     `  ${ownerPasswordCommand(engineEnvPath(plan.data_dir))}${curator ? '    # Engine' : ''}`,
     ...(curator ? [`  ${ownerPasswordCommand(curatorEnvPath(plan.data_dir))}    # Curator`] : []),
@@ -148,24 +157,26 @@ function connectSomething(plan: InstallState['plan'], plugin: ObsidianPluginOutc
   ];
 }
 
-function obsidianLines(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined): string[] {
+/** `formerPlugin`: the folder of a plugin added under the former id, which cannot run beside this one. */
+function obsidianLines(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined, formerPlugin: string | null): string[] {
   if (!plan.vault?.obsidian || plugin === undefined) return [];
   const dir = obsidianPluginDir(plan.vault.path);
   const readme = join(pluginPackageDir(plan.repo_root), 'README.md');
   switch (plugin) {
     case 'installed':
       return [
-        `Obsidian: the Vault Engine plugin is in ${dir}, connected to Engine${plan.curator ? ' and Curator' : ''}.`,
-        '  In Obsidian, open Settings → Community plugins. Turn on community plugins if it asks, then turn on Vault Engine.',
+        `Obsidian: the Remembrancer plugin is in ${dir}, connected to Engine${plan.curator ? ' and Curator' : ''}.`,
+        ...(formerPlugin ? [`  An earlier version is in ${formerPlugin}, under its former name, Vault Engine. Turn that one off first: the two cannot run together.`] : []),
+        '  In Obsidian, open Settings → Community plugins. Turn on community plugins if it asks, then turn on Remembrancer.',
         '  If Obsidian was already open, reload the installed plugins first (or restart Obsidian).',
-        '  To check the connection, run "Vault Engine: Ping engine (vault-stats)" from the command palette.',
-        '  Chat in Obsidian also needs a model key, in Settings → Vault Engine.',
+        '  To check the connection, run "Remembrancer: Ping engine (vault-stats)" from the command palette.',
+        '  Chat in Obsidian also needs a model key, in Settings → Remembrancer.',
         `  The plugin's tokens are in ${join(dir, 'data.json')}, which only you can read. Anything that syncs .obsidian copies them.`,
         '',
       ];
     case 'kept':
       return [
-        `Obsidian: a Vault Engine plugin was already in ${dir}, so it was left as it is.`,
+        `Obsidian: the plugin was already in ${dir}, so it was left as it is.`,
         `  To connect it, set its Engine URL to ${pluginUrls(plan).engineUrl} and its Bearer token to the token this prints once:`,
         `  ${engineTokenCommand(plan, 'obsidian')}`,
         '',
@@ -177,7 +188,7 @@ function obsidianLines(plan: InstallState['plan'], plugin: ObsidianPluginOutcome
       ];
     case 'declined':
     case 'installing':
-      return [`Obsidian: the Vault Engine plugin was not added. ${readme} says how to add it.`, ''];
+      return [`Obsidian: the Remembrancer plugin was not added. ${readme} says how to add it.`, ''];
   }
 }
 
@@ -206,25 +217,25 @@ export function firstThingToTry(
   if (plan.curator && project?.type && project.from === 'vault') {
     suggestion.push(
       `Start a wiki for one of your projects. Ask Claude Code: "Create a project wiki for <one of your ${project.type} notes>."`,
-      ...(pluginInstalled ? [`Or, in Obsidian, open one of your ${project.type} notes and run "Vault Engine: Create project wiki".`] : []),
+      ...(pluginInstalled ? [`Or, in Obsidian, open one of your ${project.type} notes and run "Remembrancer: Create project wiki".`] : []),
       ...cost,
     );
   } else if (plan.curator) {
     suggestion.push(
       'Start a wiki about a topic. Ask Claude Code: "Make a topic wiki about <a subject your notes cover>."',
-      ...(pluginInstalled ? ['Or, in Obsidian, open a note and run "Vault Engine: Create topic wiki from this note".'] : []),
+      ...(pluginInstalled ? ['Or, in Obsidian, open a note and run "Remembrancer: Create topic wiki from this note".'] : []),
       ...cost,
     );
   } else {
     suggestion.push(
       'Search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."',
-      ...(pluginInstalled ? ['Or, in Obsidian, run "Vault Engine: Search vault" from the command palette.'] : []),
+      ...(pluginInstalled ? ['Or, in Obsidian, run "Remembrancer: Search vault" from the command palette.'] : []),
     );
   }
   const lines: string[] = [];
   if (unsorted?.leads) {
     const [first = '', ...rest] = suggestion;
-    lines.push(...sortingFirst(unsorted, search), '', `Then ${first.charAt(0).toLowerCase()}${first.slice(1)}`, ...rest);
+    lines.push(...sortingFirst(unsorted, search, sortingCommand(mcpServerName(plannedUnits(plan.services).engine))), '', `Then ${first.charAt(0).toLowerCase()}${first.slice(1)}`, ...rest);
   } else {
     lines.push(...suggestion);
     if (unsorted) lines.push('', `${unsortedWords(unsorted)}. To sort ${unsorted.untyped === 1 ? 'it' : 'them'}, ask Claude Code: "${SORTING_REQUEST}"`);
@@ -234,18 +245,18 @@ export function firstThingToTry(
     `Which type of note is a project, task, meeting, person, or company is set in ${settingsNote} in your notes folder. Change it there, or ask an assistant connected to Engine to change it.`,
   );
   if (plan.vault?.obsidian && map && map.kinds.task.type === null) {
-    lines.push(`No task kind is set, so the Vault Engine plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in ${settingsNote}.`);
+    lines.push(`No task kind is set, so the Remembrancer plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in ${settingsNote}.`);
   }
   return lines;
 }
 
 /** Sorting as the first thing to try: the count, the request that starts it, and what it does. */
-function sortingFirst(unsorted: UnsortedNotes, search: { status: string; searchReady: boolean }): string[] {
+function sortingFirst(unsorted: UnsortedNotes, search: { status: string; searchReady: boolean }, command: string): string[] {
   return [
     `${unsortedWords(unsorted)} yet, so start by sorting them. Ask Claude Code: "${SORTING_REQUEST}"`,
-    `Or type ${SORTING_COMMAND} there, which starts the same session.`,
+    `Or type ${command} there, which starts the same session.`,
     'It lists what is left to sort, largest first, and works through it with you: it groups similar notes, proposes a kind for each group, and changes nothing until you agree.',
-    'Vault makes no paid calls for this, and each change can be undone for a day.',
+    'Remembrancer makes no paid calls for this, and each change can be undone for a day.',
     ...(search.searchReady
       ? []
       : [`Grouping similar notes needs the search index, which was not ready when this install was checked: \`${search.status}\` shows when it is, and then what the notes with no kind have in common.`]),

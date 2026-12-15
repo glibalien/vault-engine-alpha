@@ -1,6 +1,6 @@
 # @vault/chat-ui
 
-`@vault/chat-ui` is the shared React presentation library for Vault Engine chat
+`@vault/chat-ui` is the shared React presentation library for Remembrancer chat
 surfaces. It renders message threads, Markdown, wikilinks, Engine tool traces, the
 composer, model selection, context controls, and conversation navigation.
 

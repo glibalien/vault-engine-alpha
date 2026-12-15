@@ -19,7 +19,8 @@ import { fakeHost, makeTree, removeTrees, replayPrompter } from './helpers.js';
 afterEach(removeTrees);
 
 const SPEC: ServiceSpec = {
-  unit: 'vault-engine.service',
+  unit: 'remembrancer-engine.service',
+  engineUnit: 'remembrancer-engine.service',
   user: 'sam',
   nodePath: '/srv/sam/.local/share/mise/installs/node/24.11.0/bin/node',
   repoRoot: '/srv/sam/vault-suite',
@@ -36,7 +37,7 @@ describe('launchd agents', () => {
       '<plist version="1.0">',
       '<dict>',
       '\t<key>Label</key>',
-      '\t<string>vault-engine</string>',
+      '\t<string>remembrancer-engine</string>',
       '\t<key>ProgramArguments</key>',
       '\t<array>',
       '\t\t<string>/srv/sam/.local/share/mise/installs/node/24.11.0/bin/node</string>',
@@ -63,9 +64,9 @@ describe('launchd agents', () => {
       '\t<key>Umask</key>',
       '\t<integer>63</integer>',
       '\t<key>StandardOutPath</key>',
-      '\t<string>/srv/sam/vault-suite-data/logs/vault-engine.log</string>',
+      '\t<string>/srv/sam/vault-suite-data/logs/remembrancer-engine.log</string>',
       '\t<key>StandardErrorPath</key>',
-      '\t<string>/srv/sam/vault-suite-data/logs/vault-engine.log</string>',
+      '\t<string>/srv/sam/vault-suite-data/logs/remembrancer-engine.log</string>',
       '</dict>',
       '</plist>',
       '',
@@ -73,15 +74,15 @@ describe('launchd agents', () => {
   });
 
   it('runs Curator with its own env file, label, and log', () => {
-    const plist = renderCuratorPlist({ ...SPEC, unit: 'vault-curator.service', port: 3335 });
+    const plist = renderCuratorPlist({ ...SPEC, unit: 'remembrancer-curator.service', port: 3335 });
 
-    expect(plist).toContain('<string>vault-curator</string>');
+    expect(plist).toContain('<string>remembrancer-curator</string>');
     expect(plist).toContain([
       '\t\t<string>--env-file=/srv/sam/vault-suite-data/curator.env</string>',
       '\t\t<string>/srv/sam/vault-suite/packages/curator/dist/server.js</string>',
       '\t</array>',
     ].join('\n'));
-    expect(plist).toContain('<string>/srv/sam/vault-suite-data/logs/vault-curator.log</string>');
+    expect(plist).toContain('<string>/srv/sam/vault-suite-data/logs/remembrancer-curator.log</string>');
     expect(plist).toContain('\t<key>ExitTimeOut</key>\n\t<integer>15</integer>');
   });
 
@@ -96,9 +97,9 @@ describe('launchd agents', () => {
 describe('parseLaunchctlPrint', () => {
   it('reads the service\'s own state, ignoring nested blocks', () => {
     const output = [
-      'gui/501/vault-engine = {',
+      'gui/501/remembrancer-engine = {',
       '\tactive count = 1',
-      '\tpath = /srv/sam/Library/LaunchAgents/vault-engine.plist',
+      '\tpath = /srv/sam/Library/LaunchAgents/remembrancer-engine.plist',
       '\ttype = LaunchAgent',
       '\tstate = running',
       '',
@@ -183,8 +184,8 @@ async function mac(options: { loaded?: Record<string, string>; failBootstrap?: n
       return ok();
     },
   });
-  const agent = join(home, 'Library', 'LaunchAgents', 'vault-engine.plist');
-  const staged = join(stagingDir, 'vault-engine.plist');
+  const agent = join(home, 'Library', 'LaunchAgents', 'remembrancer-engine.plist');
+  const staged = join(stagingDir, 'remembrancer-engine.plist');
   const backend = (prompter = createScriptedPrompter({ version: 1, vault: { path: '/v' } }, () => {})) =>
     createLaunchdBackend({ host, prompter, stagingDir, dataDir, wait: async () => {} });
   const launchctl = () => calls.filter(call => call[0] === 'launchctl' && call[1] !== 'print').map(call => call.slice(1).join(' '));
@@ -199,17 +200,17 @@ describe('launchd backend', () => {
     const shown: string[] = [];
     prompter.info = message => { shown.push(message); };
 
-    await m.backend(prompter).start('vault-engine.service');
+    await m.backend(prompter).start('remembrancer-engine.service');
 
     expect(await readFile(m.agent, 'utf8')).toBe('<plist>engine</plist>\n');
     expect((await stat(m.agent)).mode & 0o777).toBe(0o644);
     expect(m.launchctl()).toEqual([
-      'enable gui/501/vault-engine',
+      'enable gui/501/remembrancer-engine',
       `bootstrap gui/501 ${m.agent}`,
     ]);
     expect(shown).toEqual([
       `Running: cp ${m.staged} ${m.agent}`,
-      'Running: launchctl enable gui/501/vault-engine',
+      'Running: launchctl enable gui/501/remembrancer-engine',
       `Running: launchctl bootstrap gui/501 ${m.agent}`,
     ]);
     expect(m.calls.some(call => call[0] === 'sudo')).toBe(false);
@@ -217,29 +218,29 @@ describe('launchd backend', () => {
   });
 
   it('leaves a loaded, running agent with the staged content alone', async () => {
-    const m = await mac({ loaded: { 'vault-engine': '\tstate = running\n\tpid = 7\n\truns = 1\n' } });
+    const m = await mac({ loaded: { 'remembrancer-engine': '\tstate = running\n\tpid = 7\n\truns = 1\n' } });
     await writeFile(m.staged, 'same\n');
     await mkdir(join(m.home, 'Library', 'LaunchAgents'), { recursive: true });
     await writeFile(m.agent, 'same\n');
 
-    await m.backend().start('vault-engine.service');
+    await m.backend().start('remembrancer-engine.service');
 
     expect(m.launchctl()).toEqual([]);
   });
 
   it('unloads an agent the user agreed to replace before loading the new one', async () => {
-    const m = await mac({ loaded: { 'vault-engine': '\tstate = running\n' } });
+    const m = await mac({ loaded: { 'remembrancer-engine': '\tstate = running\n' } });
     await writeFile(m.staged, 'new\n');
     await mkdir(join(m.home, 'Library', 'LaunchAgents'), { recursive: true });
     await writeFile(m.agent, 'old\n');
     const { prompter } = replayPrompter({}, [true]);
 
-    await m.backend(prompter).start('vault-engine.service');
+    await m.backend(prompter).start('remembrancer-engine.service');
 
     expect(await readFile(m.agent, 'utf8')).toBe('new\n');
     expect(m.launchctl()).toEqual([
-      'bootout gui/501/vault-engine',
-      'enable gui/501/vault-engine',
+      'bootout gui/501/remembrancer-engine',
+      'enable gui/501/remembrancer-engine',
       `bootstrap gui/501 ${m.agent}`,
     ]);
   });
@@ -250,7 +251,7 @@ describe('launchd backend', () => {
     await mkdir(join(m.home, 'Library', 'LaunchAgents'), { recursive: true });
     await writeFile(m.agent, 'edited by hand\n');
 
-    await expect(m.backend().start('vault-engine.service')).rejects.toThrow(/was changed after the installer wrote it/);
+    await expect(m.backend().start('remembrancer-engine.service')).rejects.toThrow(/was changed after the installer wrote it/);
     expect(await readFile(m.agent, 'utf8')).toBe('edited by hand\n');
   });
 
@@ -258,7 +259,7 @@ describe('launchd backend', () => {
     const m = await mac({ failBootstrap: 2 });
     await writeFile(m.staged, 'agent\n');
 
-    await m.backend().start('vault-engine.service');
+    await m.backend().start('remembrancer-engine.service');
 
     expect(m.launchctl().filter(call => call.startsWith('bootstrap'))).toHaveLength(3);
   });
@@ -267,53 +268,53 @@ describe('launchd backend', () => {
     const m = await mac({ failBootstrap: 10 });
     await writeFile(m.staged, 'agent\n');
 
-    await expect(m.backend().start('vault-engine.service')).rejects.toThrow(ServiceError);
-    await expect(m.backend().start('vault-engine.service')).rejects.toThrow(/Input\/output error/);
+    await expect(m.backend().start('remembrancer-engine.service')).rejects.toThrow(ServiceError);
+    await expect(m.backend().start('remembrancer-engine.service')).rejects.toThrow(/Input\/output error/);
   });
 
   it('starts a loaded agent that exited, and restarts with kickstart -k, moving the log aside each time', async () => {
-    const m = await mac({ loaded: { 'vault-engine': '\tstate = not running\n\tlast exit code = 0\n' } });
+    const m = await mac({ loaded: { 'remembrancer-engine': '\tstate = not running\n\tlast exit code = 0\n' } });
     await writeFile(m.staged, 'same\n');
     await mkdir(join(m.home, 'Library', 'LaunchAgents'), { recursive: true });
     await writeFile(m.agent, 'same\n');
-    const log = serviceLogPath(m.dataDir, 'vault-engine.service');
+    const log = serviceLogPath(m.dataDir, 'remembrancer-engine.service');
     await mkdir(join(m.dataDir, 'logs'), { recursive: true });
     await writeFile(log, 'the old process\n');
     const backend = m.backend();
 
-    await backend.start('vault-engine.service');
+    await backend.start('remembrancer-engine.service');
     expect(await readFile(`${log}.1`, 'utf8')).toBe('the old process\n');
     await writeFile(log, 'line 1\nline 2\nline 3\n');
-    expect(await backend.recentLogs('vault-engine.service', { lines: 2 })).toBe('line 2\nline 3');
+    expect(await backend.recentLogs('remembrancer-engine.service', { lines: 2 })).toBe('line 2\nline 3');
 
-    await backend.restart('vault-engine.service');
+    await backend.restart('remembrancer-engine.service');
     expect(await readFile(`${log}.1`, 'utf8')).toBe('line 1\nline 2\nline 3\n');
-    expect(await backend.recentLogs('vault-engine.service')).toBe('');
-    expect(m.launchctl()).toEqual(['kickstart gui/501/vault-engine', 'kickstart -k gui/501/vault-engine']);
-    expect(backend.logCommand('vault-engine.service')).toBe(`tail -n 100 ${log}`);
+    expect(await backend.recentLogs('remembrancer-engine.service')).toBe('');
+    expect(m.launchctl()).toEqual(['kickstart gui/501/remembrancer-engine', 'kickstart -k gui/501/remembrancer-engine']);
+    expect(backend.logCommand('remembrancer-engine.service')).toBe(`tail -n 100 ${log}`);
   });
 
   it('reports health and start time from launchctl and ps', async () => {
     const m = await mac({
       loaded: {
-        'vault-engine': '\tstate = running\n\tpid = 4242\n\truns = 3\n\tlast exit code = 1\n',
-        'vault-curator': '\tstate = not running\n\truns = 1\n\tlast exit code = 0\n',
+        'remembrancer-engine': '\tstate = running\n\tpid = 4242\n\truns = 3\n\tlast exit code = 1\n',
+        'remembrancer-curator': '\tstate = not running\n\truns = 1\n\tlast exit code = 0\n',
       },
     });
     const backend = m.backend();
 
-    expect(await backend.health('vault-engine.service')).toEqual({ stopped: false, restarts: 2, detail: 'running, restarted 2 times' });
+    expect(await backend.health('remembrancer-engine.service')).toEqual({ stopped: false, restarts: 2, detail: 'running, restarted 2 times' });
     // launchd starts a service again after an error, not after a clean exit.
-    expect(await backend.health('vault-curator.service')).toEqual({ stopped: true, restarts: 0, detail: 'not running, last exit code 0' });
+    expect(await backend.health('remembrancer-curator.service')).toEqual({ stopped: true, restarts: 0, detail: 'not running, last exit code 0' });
     expect(await backend.health('missing.service')).toMatchObject({ stopped: true, detail: 'not loaded in launchd' });
-    expect((await backend.startedAt('vault-engine.service'))?.getFullYear()).toBe(2026);
+    expect((await backend.startedAt('remembrancer-engine.service'))?.getFullYear()).toBe(2026);
     expect(m.calls).toContainEqual(['ps', '-o', 'lstart=', '-p', '4242']);
-    expect(await backend.startedAt('vault-curator.service')).toBeNull();
+    expect(await backend.startedAt('remembrancer-curator.service')).toBeNull();
   });
 
   it('removes agents as the user: unloads a loaded one, then deletes the files', async () => {
-    const m = await mac({ loaded: { 'vault-engine': '\tstate = running\n' } });
-    const curatorAgent = join(m.home, 'Library', 'LaunchAgents', 'vault-curator.plist');
+    const m = await mac({ loaded: { 'remembrancer-engine': '\tstate = running\n' } });
+    const curatorAgent = join(m.home, 'Library', 'LaunchAgents', 'remembrancer-curator.plist');
     await mkdir(join(m.home, 'Library', 'LaunchAgents'), { recursive: true });
     await writeFile(m.agent, 'engine\n');
     await writeFile(curatorAgent, 'curator\n');
@@ -322,12 +323,12 @@ describe('launchd backend', () => {
     prompter.info = message => { shown.push(message); };
 
     await removeLaunchAgents(m.host, prompter, [
-      { unit: 'vault-curator.service', path: curatorAgent },
-      { unit: 'vault-engine.service', path: m.agent },
+      { unit: 'remembrancer-curator.service', path: curatorAgent },
+      { unit: 'remembrancer-engine.service', path: m.agent },
     ]);
 
-    expect(m.launchctl()).toEqual(['bootout gui/501/vault-engine']);
-    expect(shown).toEqual(['Running: launchctl bootout gui/501/vault-engine', `Running: rm ${curatorAgent} ${m.agent}`]);
+    expect(m.launchctl()).toEqual(['bootout gui/501/remembrancer-engine']);
+    expect(shown).toEqual(['Running: launchctl bootout gui/501/remembrancer-engine', `Running: rm ${curatorAgent} ${m.agent}`]);
     expect(await m.host.readText(m.agent)).toBeNull();
     expect(await m.host.readText(curatorAgent)).toBeNull();
   });

@@ -6,7 +6,9 @@ import type { Host } from '../src/host.js';
 import { OBSIDIAN_PLUGIN_ID, PLUGIN_BUNDLE } from '../src/obsidian.js';
 import { createProgressPrompter, createScriptedPrompter, type Prompter } from '../src/prompter.js';
 import { publicAccessGuide } from '../src/public-access.js';
-import { SORTING_COMMAND } from '../src/sorting.js';
+import { mcpServerName } from '../src/service-manager.js';
+import { sortingCommand } from '../src/sorting.js';
+import { SERVICE_UNITS } from '../src/units.js';
 import { loadState, saveState, type InstallState } from '../src/state.js';
 import type { KindSource, MapKind, VaultMapSummary } from '../src/vault-map.js';
 import { makeTree, realFilesystemHost, removeTrees, REPO_ROOT, replayPrompter } from './helpers.js';
@@ -32,7 +34,7 @@ function vaultMap(kinds: Partial<Record<MapKind, { type: string | null; from: Ki
     kinds: { project: NONE, task: NONE, meeting: NONE, person: NONE, company: NONE, journal: NONE, dailyNote: NONE, ...kinds },
     status: { project: status, task: status },
     // The map's other field names (#476), all none here.
-    fields: { due: null, date: null, people: null, company: null, priority: null, scheduled: null },
+    fields: { due: null, date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null },
     folders: { wiki_dir: 'Wikis', topic_dir: null },
     off: [],
   };
@@ -171,6 +173,7 @@ describe('runHandoffStage', () => {
     // by a command, never printed by the installer.
     expect(text).toContain('claude mcp add --transport http --scope user vault-engine http://localhost:4334/mcp\n  claude mcp login vault-engine');
     expect(text).toContain('claude mcp add --transport http --scope user vault-curator http://localhost:4335/mcp\n  claude mcp login vault-curator');
+    // (This plan was saved before the rename, so its services keep their former names.)
     expect(text).toContain(`  sed -n 's/^OAUTH_OWNER_PASSWORD=//p' ${join(dataDir, 'engine.env')}    # Engine`);
     expect(text).toContain(`  sed -n 's/^OAUTH_OWNER_PASSWORD=//p' ${join(dataDir, 'curator.env')}    # Curator`);
     expect(text).not.toContain('Obsidian:');
@@ -204,7 +207,7 @@ describe('runHandoffStage', () => {
 
     await runHandoffStage({ host, prompter, now: NOW }, state, path);
 
-    expect(asked).toEqual(['Add the Vault Engine plugin to this Obsidian vault, already connected to Engine?']);
+    expect(asked).toEqual(['Add the Remembrancer plugin to this Obsidian vault, already connected to Engine?']);
     expect((await readdir(pluginDir)).sort()).toEqual(['data.json', 'main.js', 'manifest.json', 'styles.css']);
     expect(await readFile(join(pluginDir, 'main.js'), 'utf8')).toBe('built main.js');
     expect(JSON.parse(await readFile(join(pluginDir, 'data.json'), 'utf8'))).toEqual({
@@ -233,9 +236,9 @@ describe('runHandoffStage', () => {
     expect(state.stages.handoff?.obsidian_plugin).toBe('installed');
     expect((await readdir(join(vault, '.obsidian'))).sort()).toEqual(['app.json', 'plugins']);
 
-    expect(text()).toContain(`Obsidian: the Vault Engine plugin is in ${pluginDir}, connected to Engine and Curator.`);
-    expect(text()).toContain('Turn on community plugins if it asks, then turn on Vault Engine.');
-    expect(text()).toContain('Or, in Obsidian, open one of your project notes and run "Vault Engine: Create project wiki".');
+    expect(text()).toContain(`Obsidian: the Remembrancer plugin is in ${pluginDir}, connected to Engine and Curator.`);
+    expect(text()).toContain('Turn on community plugins if it asks, then turn on Remembrancer.');
+    expect(text()).toContain('Or, in Obsidian, open one of your project notes and run "Remembrancer: Create project wiki".');
   });
 
   it('leaves the plugin out when the interactive user says no', async () => {
@@ -247,8 +250,8 @@ describe('runHandoffStage', () => {
     await expect(stat(pluginDir)).rejects.toThrow(/ENOENT/);
     expect(runs.filter(run => !run.args.includes('--revoke'))).toEqual([]);
     expect(state.stages.handoff?.obsidian_plugin).toBe('declined');
-    expect(text()).toContain(`Obsidian: the Vault Engine plugin was not added. ${join(repoRoot, 'packages', 'obsidian-plugin', 'README.md')} says how to add it.`);
-    expect(text()).not.toContain('"Vault Engine: Create project wiki"');
+    expect(text()).toContain(`Obsidian: the Remembrancer plugin was not added. ${join(repoRoot, 'packages', 'obsidian-plugin', 'README.md')} says how to add it.`);
+    expect(text()).not.toContain('"Remembrancer: Create project wiki"');
   });
 
   it('headless, adds the plugin only when the answers file asks, and never on a resume nobody can answer', async () => {
@@ -283,7 +286,7 @@ describe('runHandoffStage', () => {
     expect(headless.state.stages.handoff?.obsidian_plugin).toBe('kept');
     expect(await readFile(join(headless.pluginDir, 'data.json'), 'utf8')).toBe(existing[`.obsidian/plugins/${OBSIDIAN_PLUGIN_ID}/data.json`]);
     expect(await readFile(join(headless.pluginDir, 'main.js'), 'utf8')).toBe('their main.js');
-    expect(quiet.text()).toContain(`Obsidian: a Vault Engine plugin was already in ${headless.pluginDir}, so it was left as it is.`);
+    expect(quiet.text()).toContain(`Obsidian: the plugin was already in ${headless.pluginDir}, so it was left as it is.`);
     expect(quiet.text()).toContain('set its Engine URL to http://localhost:4334/mcp and its Bearer token to the token this prints once:');
     expect(quiet.text()).toContain('packages/engine/scripts/issue-service-token.ts --name obsidian\n');
 
@@ -291,7 +294,7 @@ describe('runHandoffStage', () => {
     const kept = await setup({ vaultFiles: existing });
     const keeping = watch(replayPrompter({}).prompter);
     await runHandoffStage(kept.deps(keeping.prompter), kept.state, kept.path);
-    expect(keeping.asked).toEqual([expect.stringMatching(/^A Vault Engine plugin is already in .*\. Replace it with this version and connect it to this Engine\?/)]);
+    expect(keeping.asked).toEqual([expect.stringMatching(/^This plugin is already in .*\. Replace it with this version and connect it to this Engine\?/)]);
     expect(kept.state.stages.handoff?.obsidian_plugin).toBe('kept');
     expect(await readFile(join(kept.pluginDir, 'main.js'), 'utf8')).toBe('their main.js');
 
@@ -354,6 +357,7 @@ describe('runHandoffStage', () => {
       started_at: '2026-10-26T12:30:00.000Z',
       completed_at: '2026-10-26T13:00:00.000Z',
       obsidian_plugin: 'installed',
+      obsidian_plugin_id: OBSIDIAN_PLUGIN_ID,
     });
   });
 
@@ -386,7 +390,7 @@ describe('firstThingToTry', () => {
     const initiative = vaultMap({ project: { type: 'initiative', from: 'vault' }, task: { type: 'task', from: 'vault' } });
     const text = await suggestion({ curator: true, map: initiative }, true);
     expect(text).toContain('Start a wiki for one of your projects. Ask Claude Code: "Create a project wiki for <one of your initiative notes>."');
-    expect(text).toContain('Or, in Obsidian, open one of your initiative notes and run "Vault Engine: Create project wiki".');
+    expect(text).toContain('Or, in Obsidian, open one of your initiative notes and run "Remembrancer: Create project wiki".');
     expect(text).toContain('Its first build is a paid call that counts against Curator\'s daily cap ($1.00).');
     expect(text).toContain('is set in Settings/Vault.md in your notes folder. Change it there, or ask an assistant connected to Engine to change it.');
     expect(text).not.toContain('task views');
@@ -396,7 +400,7 @@ describe('firstThingToTry', () => {
     for (const project of [NONE, { type: 'project', from: 'starter' as const }]) {
       const text = await suggestion({ curator: true, map: vaultMap({ project }) }, true);
       expect(text).toContain('Start a wiki about a topic. Ask Claude Code: "Make a topic wiki about <a subject your notes cover>."');
-      expect(text).toContain('Or, in Obsidian, open a note and run "Vault Engine: Create topic wiki from this note".');
+      expect(text).toContain('Or, in Obsidian, open a note and run "Remembrancer: Create topic wiki from this note".');
       expect(text).not.toContain('project wiki');
     }
   });
@@ -406,7 +410,7 @@ describe('firstThingToTry', () => {
     expect(text).toContain('Search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."');
     expect(text).not.toContain('wiki');
     expect(text).not.toContain('Obsidian, run');
-    expect(await suggestion({ curator: false, map: vaultMap() }, true)).toContain('Or, in Obsidian, run "Vault Engine: Search vault" from the command palette.');
+    expect(await suggestion({ curator: false, map: vaultMap() }, true)).toContain('Or, in Obsidian, run "Remembrancer: Search vault" from the command palette.');
   });
 
   describe('with notes that got no kind (#650)', () => {
@@ -423,7 +427,7 @@ describe('firstThingToTry', () => {
         '1840 of your 2300 notes have no kind yet, so start by sorting them. Ask Claude Code: "What is still unorganized in my vault?"',
         'Or type /mcp__vault-engine__organize-vault there, which starts the same session.',
         'It lists what is left to sort, largest first, and works through it with you: it groups similar notes, proposes a kind for each group, and changes nothing until you agree.',
-        'Vault makes no paid calls for this, and each change can be undone for a day.',
+        'Remembrancer makes no paid calls for this, and each change can be undone for a day.',
       ]);
       // The suggestion that led before comes second.
       expect(lines.slice(4, 6)).toEqual(['', 'Then search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."']);
@@ -447,9 +451,16 @@ describe('firstThingToTry', () => {
     it('names the Engine\'s own prompt, under the server name the connect step registers', async () => {
       const prompts = await readFile(join(REPO_ROOT, 'packages', 'engine', 'src', 'mcp', 'prompts.ts'), 'utf8');
       const name = /ORGANIZE_PROMPT_NAME = '([^']+)'/.exec(prompts)?.[1];
-      // `vault-engine` is the name in the `claude mcp add` line the connect step prints (pinned above).
       expect(name).toBeTruthy();
-      expect(SORTING_COMMAND).toBe(`/mcp__vault-engine__${name}`);
+      expect(sortingCommand(mcpServerName(SERVICE_UNITS.engine))).toBe(`/mcp__remembrancer-engine__${name}`);
+    });
+
+    it('names the session under the server name this install registered, before and after the rename', async () => {
+      const { state } = await setup({ map: vaultMap() });
+      state.plan.structure = { typed_notes: 0, untyped_notes: 40 } as never;
+      expect(firstThingToTry(state.plan, false, SEARCH).join('\n')).toContain('/mcp__vault-engine__organize-vault');
+      state.plan.services.engine_unit = SERVICE_UNITS.engine;
+      expect(firstThingToTry(state.plan, false, SEARCH).join('\n')).toContain('/mcp__remembrancer-engine__organize-vault');
     });
 
     it('keeps the wiki or search suggestion first below a quarter, and adds one line on sorting', async () => {
@@ -477,7 +488,7 @@ describe('firstThingToTry', () => {
 
   it('says the plugin hides its task views when no task kind is set', async () => {
     expect(await suggestion({ curator: true, map: vaultMap() })).toContain(
-      'No task kind is set, so the Vault Engine plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in Settings/Vault.md.',
+      'No task kind is set, so the Remembrancer plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in Settings/Vault.md.',
     );
     expect(await suggestion({ curator: true, map: vaultMap(), obsidian: false })).not.toContain('task views');
   });
@@ -486,6 +497,29 @@ describe('firstThingToTry', () => {
 describe('ownerPasswordCommand', () => {
   it('prints only the password, from a quoted path', () => {
     expect(ownerPasswordCommand('/srv/vault data/engine.env')).toBe("sed -n 's/^OAUTH_OWNER_PASSWORD=//p' '/srv/vault data/engine.env'");
+  });
+});
+
+describe('a plugin added under the former id', () => {
+  const former = '.obsidian/plugins/vault-engine/main.js';
+
+  it('is left alone, and the user is told to turn it off first', async () => {
+    const { deps, state, path, pluginDir } = await setup({ vaultFiles: { [former]: 'their main.js' } });
+    const { prompter, text } = watch(replayPrompter({}).prompter);
+    await runHandoffStage(deps(prompter), state, path);
+
+    expect(text()).toContain(`An earlier version is in ${join(pluginDir, '..', 'vault-engine')}, under its former name, Vault Engine. Turn that one off first: the two cannot run together.`);
+    expect(await readFile(join(pluginDir, '..', 'vault-engine', 'main.js'), 'utf8')).toBe('their main.js');
+    // The state says which id this install used; one saved before the rename has none.
+    expect(state.stages.handoff?.obsidian_plugin_id).toBe('remembrancer');
+    expect((await loadState(path))?.stages.handoff?.obsidian_plugin_id).toBe('remembrancer');
+  });
+
+  it('is not mentioned when there is none', async () => {
+    const { deps, state, path } = await setup();
+    const { prompter, text } = watch(replayPrompter({}).prompter);
+    await runHandoffStage(deps(prompter), state, path);
+    expect(text()).not.toContain('An earlier version');
   });
 });
 

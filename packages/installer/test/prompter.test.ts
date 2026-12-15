@@ -68,9 +68,9 @@ describe('the interactive screens at any terminal width (#469)', () => {
     const note = take();
     expect(note.some(line => line.includes(row))).toBe(expected >= 80);
 
-    prompter.success('✓ Vault Engine is running    http://localhost:3334/mcp', 'Vault is ready');
+    prompter.success('✓ Engine is running    http://localhost:3334/mcp', 'Remembrancer is ready');
     const success = take();
-    expect(success.join(' ')).toContain(expected >= 80 ? 'Vault is ready' : 'Vault is r...');
+    expect(success.join(' ')).toContain(expected >= 80 ? 'Remembrancer is ready' : 'Remembranc...');
     for (const line of success) expect(line).toHaveLength(expected);
   });
 });

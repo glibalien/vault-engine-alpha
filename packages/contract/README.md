@@ -1,6 +1,6 @@
 # @vault/contract
 
-`@vault/contract` defines the small wire contract shared by Vault Engine MCP
+`@vault/contract` defines the small wire contract shared by Remembrancer MCP
 producers and consumers. It has zero runtime dependencies and intentionally knows
 nothing about Engine internals, transports, storage, or UI.
 

@@ -66,6 +66,8 @@ export interface InstallState {
        * before its folder is written. Its tokens are only in the plugin's `data.json`.
        */
       obsidian_plugin?: ObsidianPluginOutcome;
+      /** The id it was added under; absent when that was `vault-engine`, before the rename. */
+      obsidian_plugin_id?: string;
     };
   };
 }
@@ -106,6 +108,9 @@ const StoredPlanSchema = z.object({
     // Plans saved before macOS support ran the services under systemd.
     service_manager: z.enum(['systemd', 'launchd']).optional(),
     service_dir: z.string().optional(),
+    // Plans saved before the rename have neither: their services are `vault-engine` and `vault-curator`.
+    engine_unit: z.string().optional(),
+    curator_unit: z.string().optional(),
   }),
   vault: z.object({
     path: z.string(),
@@ -222,6 +227,7 @@ const StateSchema = z.object({
       started_at: z.string(),
       completed_at: z.string().nullable(),
       obsidian_plugin: z.enum(['installing', 'installed', 'declined', 'kept', 'not_built']).optional(),
+      obsidian_plugin_id: z.string().optional(),
     }).optional(),
   }),
 });

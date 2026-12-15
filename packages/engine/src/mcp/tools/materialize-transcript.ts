@@ -25,7 +25,7 @@ import type { TranscriptStore } from '../../extraction/transcript-store.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
 import type { SyncLogger } from '../../sync/sync-logger.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
-import { buildContentHashMismatchDetails } from './content-hash-helpers.js';
+import { describeContentHashMismatch } from './content-hash-helpers.js';
 import { getVaultSettings } from '../../settings/vault.js';
 
 /** A schema display name for a kind: its name with the first letter capitalized ('transcript' → 'Transcript'). */
@@ -289,7 +289,8 @@ export function materializeTranscript(
         }
       }
     }
-    if (err instanceof ContentHashMismatchError) discardEmptyOperation = err.currentHash === null;
+    // Nothing committed: a refusal leaves no undo record (#852, #855).
+    if (err instanceof ContentHashMismatchError) discardEmptyOperation = err.currentHash === null || !committed;
     return materializeErrorOutcome(db, err);
   } finally {
     if (!runCtx) {
@@ -304,12 +305,8 @@ function materializeErrorOutcome(
   err: unknown,
 ): Extract<MaterializeOutcome, { ok: false }> {
   if (err instanceof ContentHashMismatchError) {
-    return {
-      ok: false,
-      code: 'CONTENT_HASH_MISMATCH',
-      message: `Node ${err.nodeId} changed on disk since you read it — reload or overwrite.`,
-      details: buildContentHashMismatchDetails(db, err),
-    };
+    // A note it would repoint holds a save the Engine has not read yet, or moved on (#855).
+    return { ok: false, code: 'CONTENT_HASH_MISMATCH', ...describeContentHashMismatch(db, err) };
   }
   const described = describePipelineError(err);
   if (described) {

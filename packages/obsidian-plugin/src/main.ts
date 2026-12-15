@@ -4,6 +4,7 @@ import {
   type ProvenanceMode,
 } from './provenance/provenance-view.js';
 import { LastMarkdownTarget } from './provenance/note-target.js';
+import { FORMER_PLUGIN_NOTICE, formerPluginOn } from './former-id.js';
 import { MarkdownView, Plugin, Notice, TFile, type TAbstractFile, type WorkspaceLeaf } from 'obsidian';
 import { connectEngine } from './engine/transport.js';
 import { makeEngineClient } from './engine/client.js';
@@ -96,6 +97,10 @@ export default class VaultEnginePlugin extends Plugin {
   readonly taskRelations = new TaskRelations(this.app, this.taskChips);
 
   async onload(): Promise<void> {
+    if (formerPluginOn(this.app)) {
+      new Notice(FORMER_PLUGIN_NOTICE, 0);
+      return;
+    }
     await this.loadSettings();
     // First: it puts the names last read from Engine in place, before anything reads them.
     this.registerTasks();
@@ -176,13 +181,13 @@ export default class VaultEnginePlugin extends Plugin {
     this.registerView(VIEW_TYPE_ENGINE, (leaf) => new EngineView(leaf, this));
     this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, this));
     this.registerView(VIEW_TYPE_BOARD, (leaf) => new BoardView(leaf, this));
-    this.addRibbonIcon('database', 'Open Vault Engine', () => void this.activateView(VIEW_TYPE_ENGINE));
+    this.addRibbonIcon('database', 'Open Remembrancer', () => void this.activateView(VIEW_TYPE_ENGINE));
     this.addRibbonIcon('message-square', 'Open Vault Chat', () => void this.activateView(VIEW_TYPE_CHAT));
     this.addRibbonIcon('layout-dashboard', 'Open Vault Boards', () => void this.activateView(VIEW_TYPE_BOARD));
     this.addRibbonIcon('search', 'Search vault', () => this.openSearch());
     this.addSettingTab(new VaultSettingTab(this.app, this));
 
-    this.addCommand({ id: 'open-vault-engine-view', name: 'Open Vault Engine view', callback: () => void this.activateView(VIEW_TYPE_ENGINE) });
+    this.addCommand({ id: 'open-vault-engine-view', name: 'Open Remembrancer view', callback: () => void this.activateView(VIEW_TYPE_ENGINE) });
     this.addCommand({ id: 'open-vault-chat-view', name: 'Open Vault Chat view', callback: () => void this.activateView(VIEW_TYPE_CHAT) });
     this.addCommand({ id: 'open-vault-boards-view', name: 'Open Vault Boards view', callback: () => void this.activateView(VIEW_TYPE_BOARD) });
     this.addCommand({ id: 'open-vault-search', name: 'Search vault', callback: () => this.openSearch() });
@@ -388,9 +393,11 @@ export default class VaultEnginePlugin extends Plugin {
       conn = await connectEngine(this.settings.engineUrl, this.settings.token);
       const { vault } = await readVaultMap(conn.call);
       const result = await makeTasksBoard(makeBoardClient(conn.call), vault, () => crypto.randomUUID());
-      if (result.made) new Notice(`Made the board “${TASKS_BOARD_NAME}” with ${result.views} views. Pick it in the Boards pane.`);
-      else if (result.reason === 'exists') new Notice(`A board named “${TASKS_BOARD_NAME}” is there already. Pick it in the Boards pane.`);
+      if (result.made) new Notice(`Made the board “${TASKS_BOARD_NAME}” with ${result.views} views.`);
+      else if (result.reason === 'exists') new Notice(`A board named “${TASKS_BOARD_NAME}” is there already.`);
       else { new Notice('Your vault map names no task kind, so there is nothing to put on a Tasks board.'); return; }
+      // The open Boards pane shows it, or the one this opens does (#847).
+      this.boardSync.show(result.id);
       await this.activateView(VIEW_TYPE_BOARD);
     } catch (e) {
       new Notice(`Couldn't make the Tasks board: ${e instanceof Error ? e.message : String(e)}`);

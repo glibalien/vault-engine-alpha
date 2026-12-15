@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icon.js';
 import type { VizKind, VizRow, VizSpec } from './viz-spec.js';
-import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, nextTableSort, sectionField, showsLinkCounts, specWithFoldToggled, tableSortOf, type ServerSortKey } from './viz-spec.js';
+import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, nextTableSort, sectionField, showsLinkCounts, sortsByColumn, specWithFoldToggled, tableSortOf, type ServerSortKey } from './viz-spec.js';
 import { VizTable, type RowSections } from './VizTable.js';
 import { VizKanban } from './VizKanban.js';
 import { VizTaskList } from './VizTaskList.js';
@@ -210,6 +210,9 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   // Name sorts on the Engine (every row); other columns sort the loaded rows here. Read-only cards
   // (no onSpecChange) can't save a sort, so their table keeps its own local header sort.
   const tableSort = tableSortOf(spec, ranked);
+  // A list orders its loaded rows by a field the same way (#846); it has no headers, so its Sort
+  // menu offers the view's properties.
+  const columnSorts = sortsByColumn(kind);
   const sortByColumn = (key: string): void => {
     if (!onSpecChange) return;
     const next = nextTableSort(spec, key, ranked);
@@ -219,7 +222,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   // A column sort and sections (#573) both work on the loaded rows only: say so when the limit cut
   // the result off, since a section's count (or a whole section) can then come up short.
   const cutOff = total > rows.length;
-  const sortsLoaded = kind === 'table' && !!onSpecChange && !!tableSort?.client && cutOff;
+  const sortsLoaded = columnSorts && !!onSpecChange && !!tableSort?.client && cutOff;
   const groupsLoaded = sections !== undefined && cutOff;
   const sortNote = sortsLoaded && groupsLoaded
     ? `Sorted by ${columnLabel(tableSort!.key)} and grouped within the ${rows.length} loaded rows, not all ${total}.`
@@ -292,6 +295,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
     // useVizSchema keeps the last schema while another loads, and after the type is unlocked.
     <VizTaskList
       rows={sm.rows}
+      sort={tableSort?.client ? tableSort : null}
       displayFields={spec.display_fields}
       onOpenPreview={onOpenPreview}
       refFields={refFields}
@@ -353,7 +357,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
               availableTypes,
               typeCounts,
               addableSchemaFields,
-              ...(kind === 'table' ? { tableSort: { sort: tableSort, onColumn: sortByColumn } } : {}),
+              ...(columnSorts ? { tableSort: { sort: tableSort, onColumn: sortByColumn, ...(kind === 'list' ? { fields: spec.display_fields } : {}) } } : {}),
               ...(kind === 'calendar' ? { calendar: { dateField: calendarField, options: calendarOptions } } : {}),
               ...(kind !== 'calendar' ? { grouping: { field: groupPickerField, options: groupOptions, allowNone: kind !== 'kanban' } } : {}),
             } : undefined}

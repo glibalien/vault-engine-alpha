@@ -7,7 +7,7 @@ export const WIKI_WRITING_RULES = `Evidence rules:
 1. State current facts from the newest dated evidence. When sources conflict, give the newer dated statement and keep the older one only as dated history.
 2. A report's date is when it was written, not when its events happened; use the event dates the source gives.
 3. Keep proposed, agreed and completed apart: a proposed or requested meeting is not booked or confirmed unless a source says so.
-4. A task marked done means the task was closed; do not claim delivery, receipt or acceptance unless a source says so.
+4. A task marked done shows only that someone closed it. Say the task is done or closed; never write that its work was delivered, received, accepted or acknowledged, or that it reached anyone, unless a source says so. Where a task or source says something was sent, write "sent", not "delivered": a done task "Send the invoice to the client" does not show the client got the invoice.
 5. The live task sections already list tasks, counts and statuses; do not restate them. Mention a task only to explain why it matters.
 6. A task's status field outranks older wording in its body.
 7. Existing wiki text, page scopes and memories are context, not evidence; keep a claim from them only when a supplied source supports it.

@@ -71,7 +71,7 @@ describe('proposeVaultMap', () => {
     expect(proposeVaultMap({ analysis: null, renames: {} })).toEqual({
       kinds: { project: null, task: null, meeting: null, person: null, company: null },
       status: { project: NO_STATUS, task: NO_STATUS },
-      fields: { due: null, date: null, people: null, company: null, priority: null, scheduled: null },
+      fields: { due: null, date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null },
       journalType: 'note',
     });
   });
@@ -85,7 +85,7 @@ describe('proposeVaultMap', () => {
 
     // Matched ignoring case; a line no name matches is none, not Engine's default name.
     expect(proposeVaultMap({ analysis, renames: {} }).fields).toEqual({
-      due: 'Deadline', date: null, people: 'attendees', company: null, priority: 'prio', scheduled: null,
+      due: 'Deadline', date: null, people: 'attendees', company: null, priority: 'prio', scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null,
     });
   });
 });
@@ -109,8 +109,24 @@ describe('the map\'s other fields', () => {
 
     expect(analysis.needs_review.ambiguous_fields.map(field => field.name)).toEqual(['date']);
     expect(detectMapFields(fieldNamesOf(analysis, ['due', 'people involved']))).toEqual({
-      due: 'due', date: 'date', people: 'people involved', company: null, priority: null, scheduled: null,
+      due: 'due', date: 'date', people: 'people involved', company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null,
     });
+  });
+
+  it("finds the task tools' project, blocked-by and completed-day lines by name (#844)", () => {
+    // TaskNotes' names, as a vault that used it has them.
+    expect(detectMapFields(['projects', 'blockedBy', 'completedDate', 'status'])).toMatchObject({
+      taskProject: 'projects', taskBlockedBy: 'blockedBy', taskCompleted: 'completedDate',
+    });
+    // The starter task kind's own lines (#844), and other spellings.
+    expect(detectMapFields(['project', 'blocked by', 'completed'])).toMatchObject({
+      taskProject: 'project', taskBlockedBy: 'blocked by', taskCompleted: 'completed',
+    });
+    expect(detectMapFields(['parent', 'depends_on', 'Completed On'])).toMatchObject({
+      taskProject: 'parent', taskBlockedBy: 'depends_on', taskCompleted: 'Completed On',
+    });
+    // None is a fine answer for each.
+    expect(detectMapFields(['due'])).toMatchObject({ taskProject: null, taskBlockedBy: null, taskCompleted: null });
   });
 });
 
@@ -121,7 +137,7 @@ describe('the planned map', () => {
       project: NO_STATUS,
       task: { field: 'state', starter: true, active: ['open', 'in-progress'], groups: { done: ['done'], blocked: ['blocked'], backlog: ['backlog'], ignored: ['dropped'] } },
     },
-    fields: { due: 'due', date: null, people: null, company: null, priority: null, scheduled: null },
+    fields: { due: 'due', date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null },
     journalType: 'note',
     analysis: { proposal: { schemas: [{ name: 'project' }] } },
     starterTypes: [{ name: 'action', role: 'task', claims: ['state'] }],
@@ -153,8 +169,12 @@ describe('the planned map', () => {
       'No company field: project wikis list no companies linked from notes.',
       'No priority field: nothing reads a task\'s priority.',
       'No scheduled-date field: nothing reads when a task is scheduled.',
+      // The task kind is there, so its task tools' lines say what each none turns off (#844).
+      'No task project field: the task panel lists no tasks for a note, and the Tasks board has no By project view.',
+      'No blocked-by field: no task shows as blocked, and the task panel lists nothing a task waits on.',
+      'No completed-day field: nothing keeps the day a task was done.',
     ]);
-    expect(map.fields).toEqual({ due: 'due', date: null, people: null, company: null, priority: null, scheduled: null });
+    expect(map.fields).toEqual({ due: 'due', date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null });
     const text = renderVaultMap(map);
     expect(text).toContain('  projects: project\n    status field: none');
     expect(text).toContain('  tasks: action (a new type)\n    status field: state (a new field); active: open, in-progress; done: done;');

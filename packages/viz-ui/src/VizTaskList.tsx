@@ -1,6 +1,6 @@
 import { Icon } from './icon.js';
-import type { VizRow } from './viz-spec.js';
-import { fieldText, groupRows } from './viz-state.js';
+import type { TableSort, VizRow } from './viz-spec.js';
+import { fieldText, groupRows, sortRows } from './viz-state.js';
 import type { PreviewRef } from './preview-ref.js';
 import { RefValue } from './RefValue.js';
 import { SectionHead, StatusPill, type RowSections } from './VizTable.js';
@@ -13,8 +13,11 @@ import { namedFields, taskCheckboxOn } from './view-vocabulary.js';
  * gets no checkbox. Nor does one whose tick values cannot work (taskCheckboxOn: no done tick value,
  * no usable untick value, or a value the field's enum does not take): each row then shows its status.
  */
-export function VizTaskList({ rows, displayFields, onOpenPreview, refFields, onToggle, statusEnum, sections }: {
+export function VizTaskList({ rows: given, sort, displayFields, onOpenPreview, refFields, onToggle, statusEnum, sections }: {
   rows: VizRow[];
+  /** The view's column sort (#846; VizCard: `tableSortOf`, when the client sorts). Absent or null:
+   *  the order the query returned. Sections keep it within each section. */
+  sort?: TableSort | null;
   /** Group the rows into sections by a field (#573). Absent: one run of rows. */
   sections?: RowSections;
   displayFields?: string[];
@@ -31,6 +34,7 @@ export function VizTaskList({ rows, displayFields, onOpenPreview, refFields, onT
   const meta = (displayFields ?? []).filter((f) => f !== statusField).slice(0, 2);
   const metaFields = meta.length > 0 ? meta : namedFields('project', vocabulary.dueField);
   const scale = useStatusScale();
+  const rows = sort ? sortRows(given, { key: sort.key, dir: sort.order === 'asc' ? 1 : -1 }, scale) : given;
   const renderRow = (r: VizRow) => {
     const status = statusField === null ? '' : fieldText(r.fields[statusField]);
     const done = statusField !== null && vocabulary.taskDoneStatuses.includes(status);

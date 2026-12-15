@@ -1,6 +1,6 @@
-# Vault Installer
+# Remembrancer Installer
 
-`vault-installer` is the terminal installer for Vault Engine and Vault Curator. It walks a
+`vault-installer` is the terminal installer for Engine and Curator. It walks a
 user from a Linux machine or an Apple Silicon Mac ([On macOS](#on-macos)) and a folder of
 Markdown to both services running.
 
@@ -19,7 +19,7 @@ Markdown to both services running.
 
 Run interactively, the installer is a guided walk-through:
 
-- A **welcome screen** says what Vault is, lists the steps, and shows the keys to use
+- A **welcome screen** says what Remembrancer is, lists the steps, and shows the keys to use
   (arrow keys, Space, Enter, Ctrl+C to quit). Quitting `plan`, or `install` before you
   approve the plan, changes nothing, apart from a new notes folder you agreed to create;
   after approval, run `install` again to pick up where it stopped. It then offers **Quick
@@ -31,7 +31,7 @@ Run interactively, the installer is a guided walk-through:
   up Curator, choose AI models, back up your notes, and review the plan. Once you approve,
   installing has its own map: save the configuration, back up, start Engine, organize your
   notes, apply settings, start Curator, check everything works, and finish.
-- The **notes step opens with one screen**: what Vault found in your notes, in plain words
+- The **notes step opens with one screen**: what Remembrancer found in your notes, in plain words
   (see [Structure planning](#structure-planning)). **Looks good** takes it with no further
   question; **Adjust** goes through the step's questions and shows the screen again.
 - Check results are colored (`✓` passed, `▲` worth noting, `✗` a problem), the notes
@@ -71,7 +71,7 @@ prints:
   read (`packages/engine/.env` in the checkout, `.env` in the data directory), memory,
   disk, ports 3334 and 3335, Hugging Face reachability, and any existing installation.
 - **Vault:** Markdown and other file counts, top-level folders, likely type fields from
-  [Vault Analyzer](../engine/README.md#vault-analyzer), and warnings: an existing
+  [the analyzer](../engine/README.md#analyzer), and warnings: an existing
   `.vault-engine/`, sync clients, or low disk. In a synced folder (Dropbox, Google Drive,
   OneDrive, iCloud Drive, Nextcloud, pCloud, Syncthing), Engine's database and search
   model cache go in the data directory instead (`DB_PATH`, `EMBEDDER_MODELS_DIR`).
@@ -149,20 +149,20 @@ key is for, which an answers file states by its `providers.*` entries.
 | `--json` | `plan` only: print the plan as JSON on stdout; progress goes to stderr. Requires `--answers` |
 | `--out <file>` | `plan` only: also write the plan as JSON to a file |
 | `--data-dir <dir>` | Where the services will keep state; default `~/vault-suite-data` |
-| `--repo <dir>` | Vault Suite checkout to use; default is the one the installer runs from |
+| `--repo <dir>` | Remembrancer checkout to use; default is the one the installer runs from |
 | `--skip-network-check` | Do not probe Hugging Face or check provider keys |
 
 ### Structure planning
 
-The structure stage runs [Vault Analyzer](../engine/README.md#vault-analyzer) on the
+The structure stage runs [the analyzer](../engine/README.md#analyzer) on the
 chosen type source and then settles the points below. Interactively it first settles
 every one of them as a headless run with no structure answers would (`detectStructure`)
 and opens with **one screen** that states the result in plain words, from your own notes:
 the line (or folders) that says what kind a note is; the kinds found, with their note
-counts (the longest lists end with "and N more"); which kinds Vault treats as projects,
-tasks, meetings, people, and companies, each with what Vault does with it or, for none,
+counts (the longest lists end with "and N more"); which kinds Remembrancer treats as projects,
+tasks, meetings, people, and companies, each with what Remembrancer does with it or, for none,
 what is off; the status line of projects and of tasks and what its values mean; the other
-lines Vault reads; Curator's journal kind; and the folders chosen in the step before.
+lines Remembrancer reads; Curator's journal kind; and the folders chosen in the step before.
 **Looks good** takes all of it. **Adjust** asks the questions below, each starting from
 what was detected, then shows the screen again. Only two things interrupt before the
 screen, since no default can answer them: kind names that differ only by case, and how
@@ -205,7 +205,14 @@ A headless run has no screen and answers the questions from the answers file.
   `participants`; `company`, `organization`, `org`; `priority`, `prio`; `scheduled`,
   `scheduled date`, `do date`; ignoring case, spaces, `_` and `-`), or none. A new type's
   own fields count as present. A field the notes lack is none, so Engine does not report
-  its default name as missing from the vault.
+  its default name as missing from the vault. With a task kind, it also designates the
+  task tools' three lines (#844): a task's project (`taskProjectField`: `project`,
+  `projects`, `parent project`, `parent`), what it waits on (`taskBlockedByField`:
+  `blocked by`, `depends on`, `dependencies`) and the day it was done (`taskCompletedField`:
+  `completed`, `completed date`, `completed on`, `date completed`, `completion date`,
+  `done date`). A new task type comes with a `project`, a `blocked by` (links to tasks) and a
+  `completed` (a date) line, so a vault that starts empty gets working task tools. With no
+  task kind they are none and not asked about.
 - **Designates the journal kind**: the kind of the notes Curator's monthly journal writes.
   A type named `note` (in any case) is offered first, else a new `note`. Interactively it
   is on the notes step's screen (asked under Adjust, before Curator is chosen); headless,
@@ -214,9 +221,9 @@ A headless run has no screen and answers the questions from the answers file.
   journal kind is none.
 - **Resolves fields that need review.** A field whose values have more than one shape
   (the screen says "used in more than one way") stays unmanaged by default: its values
-  are preserved as they are, and Vault does not check or sort them. It can instead be stored
+  are preserved as they are, and Remembrancer does not check or sort them. It can instead be stored
   as text, or in its most common shape (such as a list of links), each offered only when
-  Vault Analyzer finds that every value converts under Engine's rules. The choice is
+  the analyzer finds that every value converts under Engine's rules. The choice is
   part of the plan, so the field is created and claimed like any other.
 - **Makes the type field Engine's type key.** The frontmatter field that says what kind
   of note each one is becomes the key Engine reads and writes types in (`VAULT_TYPE_KEY`
@@ -358,7 +365,7 @@ headless run follows the same flow:
 | `structure.status_groups` | Other project status values: `{ done, blocked, backlog, ignored }` lists. None may be active; with an enum field each must be one of its values | Detected by name (`done`, `complete`; `blocked`, `waiting`; `backlog`, `someday`; `dropped`, `cancelled`) |
 | `structure.task_active_statuses` | Task status values that mean open; the same rules as for projects | As for projects |
 | `structure.task_status_groups` | Other task status values, as for projects | As for projects |
-| `structure.fields` | `due`, `date`, `people`, `company`, `priority`, `scheduled` → a field the notes have (or a new type adds), or `null` for none | Found by name, else none |
+| `structure.fields` | `due`, `date`, `people`, `company`, `priority`, `scheduled`, and with a task kind `taskProject`, `taskBlockedBy`, `taskCompleted` → a field the notes have (or a new type adds), or `null` for none. Naming a task line with no task kind is refused | Found by name, else none |
 | `structure.review_fields` | A field that needs review → `unmanaged`, `text`, or `dominant` (its most common shape). `text` and `dominant` must be shapes every value converts to | Every such field stays unmanaged |
 | `structure.remove_type_field` | Accepted for older answers files and ignored: the type field is the type key, so there is nothing to remove | `false` |
 | `providers.<provider>` | A key, as `env:NAME`, for `anthropic`, `fireworks`, `openrouter`, `openai`, `gemini`, `deepgram`, or `exa`. Literal keys are rejected. The entries given stand for the interactive tick-list (`providers`), which has no field of its own | No key |
@@ -373,7 +380,7 @@ headless run follows the same flow:
 | `curator.wiki_mode` | What the sweep does with wikis you create: `live`, `dry-run`, or `off` | `live` |
 | `curator.journal_type` | The kind of Curator's journal notes: a type the notes have, or a new name Curator creates when it first writes. It must not differ from an existing type only by case. Used only when Curator is installed | A type named `note` in any case, else `note` |
 | `extraction.approve` | Turn on paid attachment extraction after adoption | `false` |
-| `obsidian.install_plugin` | In an Obsidian vault, add the Vault Engine plugin, connected, when the install finishes. A plugin folder already there is never replaced headless | `false` |
+| `obsidian.install_plugin` | In an Obsidian vault, add the Remembrancer plugin, connected, when the install finishes. A plugin folder already there is never replaced headless | `false` |
 | `backup.mode` | `markdown` (the notes), `full` (every file), or `skip` | `markdown` |
 
 Unknown fields are rejected. Keys are referenced as `env:NAME`, never written into the
@@ -422,7 +429,7 @@ including from source, the messages name `node <checkout>/packages/installer/dis
 
 `install` asks the planning questions, shows the same review (the plan in short, then
 every file and command if you ask), and changes nothing until you approve it: **Ready?
-Install Vault with this plan?** defaults to no. With `--no-sudo` the summary says the root
+Install Remembrancer with this plan?** defaults to no. With `--no-sudo` the summary says the root
 commands are yours to run. A headless run (`--answers`) needs `--yes` to approve; without
 it, the run prints the full review and stops. After approval it applies the stages this version has:
 
@@ -439,7 +446,7 @@ it, the run prints the full review and stops. After approval it applies the stag
      since Engine listens on IPv4 loopback only), Curator's port and database, its own
      owner password, and Curator's keys. `ENGINE_TOKEN` is added once Engine has
      minted it.
-   - `installer/units/vault-engine.service` and `vault-curator.service`, staged for
+   - `installer/units/remembrancer-engine.service` and `remembrancer-curator.service`, staged for
      `sudo install`. Each runs as you, from the data directory, on the Node.js binary the
      installer runs on, with `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`, and
      `UMask=0077`.
@@ -451,13 +458,13 @@ it, the run prints the full review and stops. After approval it applies the stag
    SHA-256. Symlinks and Engine's `.vault-engine/` are left out. The vault is only read.
    Skipping the backup needs `"backup": { "mode": "skip" }` in an answers file, or typing
    `skip backup`.
-3. **Engine.** Installs `vault-engine.service` and starts it with these root commands,
+3. **Engine.** Installs `remembrancer-engine.service` and starts it with these root commands,
    each shown before it runs through `sudo`:
 
    ```bash
-   sudo install -m 0644 <data>/installer/units/vault-engine.service /etc/systemd/system/vault-engine.service
+   sudo install -m 0644 <data>/installer/units/remembrancer-engine.service /etc/systemd/system/remembrancer-engine.service
    sudo systemctl daemon-reload
-   sudo systemctl enable --now vault-engine.service
+   sudo systemctl enable --now remembrancer-engine.service
    ```
 
    With `--no-sudo` the installer prints them for you to run. Interactively, it then
@@ -483,7 +490,7 @@ it, the run prints the full review and stops. After approval it applies the stag
      exclusions, unless you have edited the file.
    - Reads `vault-stats` over MCP as a check.
 4. **Adoption.** Applies the approved structure over Engine MCP with the installer's
-   token. Vault Analyzer first checks the notes again with the approved rules, and the
+   token. The analyzer first checks the notes again with the approved rules, and the
    result (each note's types and each vault field's definition) is saved in
    `installer/state.json` before anything is written. A rerun after a partial adoption
    uses that saved result instead of checking notes adoption already changed. Then the
@@ -532,7 +539,7 @@ it, the run prints the full review and stops. After approval it applies the stag
    extraction stays off and Engine keeps its keys for its other features; setting
    `extractionEnabled` to true and restarting Engine turns it on later. A headless run takes the answer from `extraction.approve`,
    recorded in the plan, so a resumed run needs no answers file.
-6. **Curator.** Installs and starts `vault-curator.service` the same way as Engine's, after
+6. **Curator.** Installs and starts `remembrancer-curator.service` the same way as Engine's, after
    the settings, so its first start (which runs a catch-up sweep) already has them. Once
    it answers, the installer mints a read-only token with Curator's own script (one day,
    `curate:read`, kept only in memory). `curator-cost-report`, which Curator answers by
@@ -542,7 +549,7 @@ it, the run prints the full review and stops. After approval it applies the stag
 7. **Verification.** Free, read-only checks, printed as a table and saved in
    `installer/state.json`:
    - Engine answers authenticated calls.
-   - Every Markdown file in scope is indexed. The count is compared with Vault Analyzer's
+   - Every Markdown file in scope is indexed. The count is compared with the analyzer's
      count of the folder now; a gap warns, since the vault may change meanwhile.
    - Every planned type exists.
    - Search embedding is done. Still embedding only warns: it finishes in the
@@ -566,7 +573,7 @@ it, the run prints the full review and stops. After approval it applies the stag
      builds the plugin (`npm run build -w vault-obsidian`, which the root build leaves
      out); if that fails, nothing is added and the install still finishes. It copies
      `main.js`, `manifest.json`, and `styles.css` into
-     `<vault>/.obsidian/plugins/vault-engine/` and writes the plugin's `data.json` (`0600`)
+     `<vault>/.obsidian/plugins/remembrancer/` and writes the plugin's `data.json` (`0600`)
      with Engine's URL (`http://localhost:<port>/mcp`) and a service token minted for it
      (`--name obsidian`), and, with Curator, Curator's URL and a Curator token with
      `curate:read` and `curate:trigger`, which its wiki commands need. Each token is
@@ -591,9 +598,9 @@ it, the run prints the full review and stops. After approval it applies the stag
    - It shows how to connect something: the plugin's state and what is left to do in
      Obsidian, and Claude Code commands for a local AI client. Claude Code signs in to
      each service with OAuth at the `localhost` issuer the install configured, with the
-     owner password (`claude mcp add --transport http --scope user vault-engine
-     http://localhost:<port>/mcp`, then `claude mcp login vault-engine`; the same for
-     `vault-curator`), and the installer prints the command that shows each password
+     owner password (`claude mcp add --transport http --scope user remembrancer-engine
+     http://localhost:<port>/mcp`, then `claude mcp login remembrancer-engine`; the same for
+     `remembrancer-curator`), and the installer prints the command that shows each password
      (`sed -n 's/^OAUTH_OWNER_PASSWORD=//p' <data>/engine.env`). An OAuth client must
      use `localhost`, not `127.0.0.1`: the address has to match the issuer.
    - It says what to try first. When a quarter or more of the notes got no kind, and at
@@ -601,7 +608,7 @@ it, the run prints the full review and stops. After approval it applies the stag
      Code ("What is still unorganized in my vault?"), which Engine's `cleanup-report`
      answers together with the steps for working through it, and the command that starts
      the same session from Engine's `organize-vault` prompt
-     (`/mcp__vault-engine__organize-vault`). It adds that grouping similar notes needs
+     (`/mcp__remembrancer-engine__organize-vault`). It adds that grouping similar notes needs
      the search index when verification did not find it ready, and that `status` shows
      when it is and then what the notes with no kind have in common. With fewer notes left
      over, sorting is one line after the suggestion below; with none, or when the plan
@@ -682,19 +689,19 @@ An x64 Node.js, which runs under Rosetta on an Apple Silicon Mac, is refused by
 `install.sh` and by preflight. What differs from Linux:
 
 - **launchd agents, no sudo.** Engine and Curator run as launchd agents for you,
-  `~/Library/LaunchAgents/vault-engine.plist` and `vault-curator.plist`. They start when
+  `~/Library/LaunchAgents/remembrancer-engine.plist` and `remembrancer-curator.plist`. They start when
   you log in and stop when you log out. Nothing runs as root, so the review lists the
   commands it runs as you, and `--no-sudo` changes nothing. The installer copies each
   agent staged in `installer/units/` and loads it, showing each step:
 
   ```bash
-  cp <data>/installer/units/vault-engine.plist ~/Library/LaunchAgents/vault-engine.plist
-  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/vault-engine.plist
+  cp <data>/installer/units/remembrancer-engine.plist ~/Library/LaunchAgents/remembrancer-engine.plist
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/remembrancer-engine.plist
   ```
 
-  `launchctl kickstart -k gui/$(id -u)/vault-engine` restarts Engine, and
-  `launchctl print gui/$(id -u)/vault-engine` shows its state.
-- **Logs** go to `<data>/logs/vault-engine.log` and `vault-curator.log`, since launchd
+  `launchctl kickstart -k gui/$(id -u)/remembrancer-engine` restarts Engine, and
+  `launchctl print gui/$(id -u)/remembrancer-engine` shows its state.
+- **Logs** go to `<data>/logs/remembrancer-engine.log` and `remembrancer-curator.log`, since launchd
   keeps no journal. Each time the installer starts or restarts a service, it moves the old
   log to `.log.1`. Nothing rotates a log while its service runs.
 - **Env files** are read by Node (`node --env-file`), since launchd reads none. Node's
@@ -709,7 +716,7 @@ An x64 Node.js, which runs under Rosetta on an Apple Silicon Mac, is refused by
   `ProtectSystem`) has no launchd equivalent.
 - **A login session is needed.** launchd agents run in the session of a user logged in at
   the Mac (`gui/<uid>`). Over SSH with nobody logged in, preflight stops.
-- **Uninstall** unloads each agent (`launchctl bootout gui/$(id -u)/vault-engine`) and
+- **Uninstall** unloads each agent (`launchctl bootout gui/$(id -u)/remembrancer-engine`) and
   removes its file, as you.
 
 Not yet checked on a Mac (#535): the privacy prompt macOS shows for a vault in
@@ -726,13 +733,15 @@ through `/proc` on Linux only; on macOS it falls back to checking paths.
 
 `uninstall` removes what this installation set up, so `install` can start again:
 
-- It stops, disables, and removes `vault-engine.service` and `vault-curator.service` with
-  these root commands, each shown before it runs through `sudo` (with `--no-sudo`, printed
-  for you to run, as `install` does; without a terminal, `sudo -n`):
+- It stops, disables, and removes `remembrancer-engine.service` and
+  `remembrancer-curator.service` with these root commands, each shown before it runs through
+  `sudo` (with `--no-sudo`, printed for you to run, as `install` does; without a terminal,
+  `sudo -n`). An installation made before the product was renamed has `vault-engine.service`
+  and `vault-curator.service` instead; every command reads the names from its saved plan:
 
   ```bash
-  sudo systemctl disable --now vault-curator.service vault-engine.service
-  sudo rm /etc/systemd/system/vault-curator.service /etc/systemd/system/vault-engine.service
+  sudo systemctl disable --now remembrancer-curator.service remembrancer-engine.service
+  sudo rm /etc/systemd/system/remembrancer-curator.service /etc/systemd/system/remembrancer-engine.service
   sudo systemctl daemon-reload
   ```
 
@@ -763,10 +772,11 @@ What it leaves, each listed at the end with the command that removes it:
   directory would use again.
 - Engine's settings notes in the vault's settings folder, which a new install that keeps
   its settings in the same folder starts from.
-- The Obsidian plugin the installer added, `<vault>/.obsidian/plugins/vault-engine/`, no
-  longer connected: uninstall it in Obsidian (**Settings → Community plugins**) or delete
-  the folder. A plugin folder the installer did not write (one it left as it was, or one
-  you added) is never touched or named.
+- The Obsidian plugin the installer added, `<vault>/.obsidian/plugins/remembrancer/`
+  (`plugins/vault-engine/` if it was added before the product was renamed), no longer
+  connected: uninstall it in Obsidian (**Settings → Community plugins**) or delete the
+  folder. A plugin folder the installer did not write (one it left as it was, or one you
+  added) is never touched or named.
 - A unit it did not install, and a `<unit>.d/` override folder you added.
 
 To start over from scratch: `undo` (within 24 hours of organizing), `uninstall`, remove
@@ -776,7 +786,7 @@ exit 0 when done or declined and 1 when they refuse.
 ## Boundaries
 
 Of the workspace packages, the installer imports only `@vault/settings-registry` and
-`@vault/pricing` (`npm run lint:deps` would also allow `@vault/contract`). It reaches Vault Analyzer through the
+`@vault/pricing` (`npm run lint:deps` would also allow `@vault/contract`). It reaches the analyzer through the
 `vault-analyzer` CLI, writes env files and units into its data directory, runs the
 services through systemd, mints tokens with Engine's token script, and calls Engine
 through MCP. It never opens either service's database. Its only provider requests
@@ -792,7 +802,7 @@ npm run installer -w vault-installer -- plan      # run from source with tsx
 npm run installer -w vault-installer -- install --data-dir /tmp/vault-test-data
 ```
 
-Tests run Vault Analyzer from Engine's TypeScript source through `tsx`, so they do not need
+Tests run the analyzer from Engine's TypeScript source through `tsx`, so they do not need
 an Engine build. `test/engine.e2e.test.ts` runs the whole install against a real Engine,
 started from source as a child process (the `process` service backend) with the search
 model never downloaded. Machine probes (`Host`) and questions (`Prompter`) are injected, so tests

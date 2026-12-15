@@ -24,7 +24,7 @@ export function registerPrompts(server: McpServer): void {
   server.registerPrompt(
     ORGANIZE_PROMPT_NAME,
     {
-      title: 'Organize my vault',
+      title: 'Marshal: organize my vault',
       description: 'Work through what is still unorganized in the vault, one clean-up at a time. Nothing changes until you agree.',
     },
     () => ({ messages: [{ role: 'user', content: { type: 'text', text: organizePromptText() } }] }),

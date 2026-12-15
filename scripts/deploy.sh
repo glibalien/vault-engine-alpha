@@ -6,8 +6,9 @@
 set -euo pipefail
 
 PROD_ROOT="${PROD_ROOT:-}"
-# The reference deployment's units; an install made by vault-installer uses
-# ENGINE_SERVICE=vault-engine. An empty CURATOR_SERVICE skips Curator.
+# The reference deployment's units. An install made by vault-installer uses
+# remembrancer-engine and remembrancer-curator (vault-engine and vault-curator if it was
+# made before the rename). An empty CURATOR_SERVICE skips Curator.
 ENGINE_SERVICE="${ENGINE_SERVICE-vault-engine-new}"
 CURATOR_SERVICE="${CURATOR_SERVICE-vault-curator}"
 # The live ports the post-restart check waits on, and how many seconds it waits

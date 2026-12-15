@@ -6,8 +6,7 @@ import { revokeInstallerTokens } from './handoff.js';
 import type { Host } from './host.js';
 import { installerCommand } from './layout.js';
 import { withSpinner, type Prompter } from './prompter.js';
-import { plannedManager, startCommand } from './service-manager.js';
-import { ENGINE_UNIT } from './units.js';
+import { plannedManager, plannedUnits, startCommand } from './service-manager.js';
 import { saveState, type InstallState } from './state.js';
 import { count, shellCommand } from './text.js';
 
@@ -43,7 +42,7 @@ interface UndoResult {
  */
 export async function runUndo(deps: UndoDeps, state: InstallState, path: string): Promise<number> {
   const { host, prompter } = deps;
-  prompter.intro('Vault Installer · undo organizing your notes');
+  prompter.intro('Remembrancer Installer · undo organizing your notes');
   const adopt = state.stages.adopt;
   if (!adopt || adopt.operations.length === 0) {
     prompter.outro(adopt?.undone_at
@@ -55,7 +54,7 @@ export async function runUndo(deps: UndoDeps, state: InstallState, path: string)
   const port = state.plan.services.engine_port;
   if (await host.httpStatus(`http://127.0.0.1:${port}/mcp`, {}, 2000) !== 200) {
     prompter.outro([
-      `Engine is not answering at http://127.0.0.1:${port}/mcp, and undo goes through it. Start it with \`${startCommand(plannedManager(state.plan.services), ENGINE_UNIT)}\` and run \`${installerCommand(host, 'undo', state.plan.data_dir)}\` again.`,
+      `Engine is not answering at http://127.0.0.1:${port}/mcp, and undo goes through it. Start it with \`${startCommand(plannedManager(state.plan.services), plannedUnits(state.plan.services).engine)}\` and run \`${installerCommand(host, 'undo', state.plan.data_dir)}\` again.`,
       ...backupAdvice(state, host),
     ].join('\n'));
     return EXIT_BLOCKED;

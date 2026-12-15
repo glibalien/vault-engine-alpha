@@ -41,3 +41,14 @@ export function assertFileHashIs(vaultPath: string, nodeId: string, filePath: st
 export function assertFileAsIndexed(db: Database.Database, vaultPath: string, nodeId: string, filePath: string): void {
   assertFileHashIs(vaultPath, nodeId, filePath, indexedContentHash(db, nodeId));
 }
+
+/** Whether a note's file is the one the Engine last read or wrote (a missing file counts as yes). */
+export function fileIsAsIndexed(db: Database.Database, vaultPath: string, nodeId: string, filePath: string): boolean {
+  try {
+    assertFileAsIndexed(db, vaultPath, nodeId, filePath);
+    return true;
+  } catch (err) {
+    if (err instanceof ContentHashMismatchError) return false;
+    throw err;
+  }
+}

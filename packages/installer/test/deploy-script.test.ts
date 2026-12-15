@@ -87,11 +87,11 @@ describe.skipIf(process.platform !== 'linux')('scripts/deploy.sh', () => {
 
   it('takes the installer\'s unit names, and skips Curator, smoke included, when it has none', async () => {
     const { run } = await checkout();
-    const { status, stdout, calls } = await run(NO_SIDE_EFFECTS, { ENGINE_SERVICE: 'vault-engine', CURATOR_SERVICE: '' });
+    const { status, stdout, calls } = await run(NO_SIDE_EFFECTS, { ENGINE_SERVICE: 'remembrancer-engine', CURATOR_SERVICE: '' });
 
     expect(status).toBe(0);
     expect(calls).toEqual(['npm run build', 'smoke SMOKE_CURATOR=0']);
-    expect(stdout).toMatch(/sudo systemctl restart vault-engine$/m);
+    expect(stdout).toMatch(/sudo systemctl restart remembrancer-engine$/m);
   });
 
   describe('npm ci', () => {

@@ -6,7 +6,9 @@ import type { PlanReport } from './report.js';
 import { mintCuratorToken, mintEngineToken } from './tokens.js';
 
 /** The plugin's id in its manifest: Obsidian loads it from `.obsidian/plugins/<id>/`. */
-export const OBSIDIAN_PLUGIN_ID = 'vault-engine';
+export const OBSIDIAN_PLUGIN_ID = 'remembrancer';
+/** Its id before the product was renamed. Obsidian sees the two as different plugins, and they cannot run together. */
+export const FORMER_OBSIDIAN_PLUGIN_ID = 'vault-engine';
 /** What Obsidian loads, as `npm run build -w vault-obsidian` leaves it in the plugin's package. */
 export const PLUGIN_BUNDLE = ['main.js', 'manifest.json', 'styles.css'] as const;
 /** The plugin's own tokens: long-lived, like Curator's, and revoked by name. */
@@ -22,8 +24,8 @@ export type ObsidianPluginOutcome = 'installing' | 'installed' | 'declined' | 'k
 
 type Plan = Pick<PlanReport, 'repo_root' | 'data_dir' | 'services' | 'curator' | 'review' | 'vault'>;
 
-export function obsidianPluginDir(vaultPath: string): string {
-  return join(vaultPath, '.obsidian', 'plugins', OBSIDIAN_PLUGIN_ID);
+export function obsidianPluginDir(vaultPath: string, id: string = OBSIDIAN_PLUGIN_ID): string {
+  return join(vaultPath, '.obsidian', 'plugins', id);
 }
 
 export function pluginPackageDir(repoRoot: string): string {

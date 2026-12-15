@@ -48,7 +48,7 @@ export class ChatView extends ItemView {
     this.root = createRoot(this.contentEl);
     if (!hasProviderKey(this.plugin.settings)) {
       this.root.render(
-        createElement('div', { className: 'vc-error', role: 'alert' }, 'Set a model provider API key (Fireworks, Anthropic, OpenRouter or OpenAI) in Vault Engine settings to use chat.'),
+        createElement('div', { className: 'vc-error', role: 'alert' }, 'Set a model provider API key (Fireworks, Anthropic, OpenRouter or OpenAI) in Remembrancer settings to use chat.'),
       );
       return;
     }

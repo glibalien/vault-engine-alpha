@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { Host } from './host.js';
 import { serviceDirFor, serviceFileName, serviceManagerFor, type ServiceManager } from './service-manager.js';
+import { FORMER_SERVICE_UNITS, SERVICE_UNITS } from './units.js';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -25,8 +26,8 @@ const GIB = 1024 ** 3;
 const MIN_MEMORY_BYTES = 3 * GIB;
 const MIN_DISK_BYTES = 2 * GIB;
 const MODEL_HOST = 'https://huggingface.co';
-const EXISTING_UNITS = ['vault-engine.service', 'vault-engine-new.service', 'vault-curator.service'];
-const EXISTING_AGENTS = ['vault-engine.service', 'vault-curator.service'];
+const EXISTING_AGENTS = [...Object.values(SERVICE_UNITS), ...Object.values(FORMER_SERVICE_UNITS)];
+const EXISTING_UNITS = [...EXISTING_AGENTS, 'vault-engine-new.service'];
 
 /**
  * Stage 1. Read-only checks that the machine can host both services. A failure means
@@ -58,24 +59,24 @@ export function hasFailures(checks: readonly CheckResult[]): boolean {
 
 function checkPlatform(host: Host): CheckResult {
   if (host.platform === 'linux') {
-    return { id: 'platform', status: 'pass', title: 'Linux', detail: 'Vault Installer supports Linux with systemd.' };
+    return { id: 'platform', status: 'pass', title: 'Linux', detail: 'Remembrancer Installer supports Linux with systemd.' };
   }
   if (host.platform === 'darwin') {
     // onnxruntime-node, which runs Engine's local search model, ships no Intel Mac build.
     return host.arch === 'arm64'
-      ? { id: 'platform', status: 'pass', title: 'macOS (Apple Silicon)', detail: 'Vault Installer supports macOS on Apple Silicon with launchd.' }
+      ? { id: 'platform', status: 'pass', title: 'macOS (Apple Silicon)', detail: 'Remembrancer Installer supports macOS on Apple Silicon with launchd.' }
       : {
           id: 'platform',
           status: 'fail',
           title: 'Intel Mac',
-          detail: `Node.js here runs as ${host.arch}. Engine's local search model has no build for Intel Macs, so Vault Installer supports Apple Silicon Macs only. On an Apple Silicon Mac this means Node.js runs under Rosetta: install the arm64 Node.js and run the installer with it.`,
+          detail: `Node.js here runs as ${host.arch}. Engine's local search model has no build for Intel Macs, so Remembrancer Installer supports Apple Silicon Macs only. On an Apple Silicon Mac this means Node.js runs under Rosetta: install the arm64 Node.js and run the installer with it.`,
         };
   }
   return {
     id: 'platform',
     status: 'fail',
     title: 'Unsupported operating system',
-    detail: `This is ${host.platform}. Vault Installer supports Linux with systemd and macOS on Apple Silicon.`,
+    detail: `This is ${host.platform}. Remembrancer Installer supports Linux with systemd and macOS on Apple Silicon.`,
   };
 }
 
@@ -241,7 +242,7 @@ async function checkPorts(host: Host, ports: number[], existingInstall: boolean)
     status: existingInstall ? 'warn' : 'fail',
     title: `Port ${busy.join(' and ')} in use`,
     detail: existingInstall
-      ? 'Probably the existing Vault services; see the existing-installation check.'
+      ? 'Probably the existing Remembrancer services; see the existing-installation check.'
       : 'Another program is listening there. Stop it, or choose other ports with --engine-port and --curator-port.',
   };
 }

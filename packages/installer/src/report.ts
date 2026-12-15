@@ -11,7 +11,7 @@ import { ROLES, type FieldDefinition, type Role } from './starter-types.js';
 import { describeFieldType, type StructurePlan, type TypingSource } from './structure.js';
 import { count } from './text.js';
 import { wrap } from './tui.js';
-import { CURATOR_UNIT, ENGINE_UNIT } from './units.js';
+import { SERVICE_UNITS } from './units.js';
 import { buildVaultMap, taskCheckboxOffIn, type StatusKind, type VaultMapSummary } from './vault-map.js';
 import type { VaultPlan } from './vault.js';
 
@@ -31,6 +31,9 @@ export interface PlanReport {
     service_manager?: ServiceManager;
     /** The folder their definitions are installed in. */
     service_dir?: string;
+    /** The services' names; absent from plans saved when they were `vault-engine` and `vault-curator`. */
+    engine_unit?: string;
+    curator_unit?: string;
   };
   preflight: CheckResult[];
   vault: VaultSummary | null;
@@ -159,6 +162,8 @@ export function buildPlanReport(input: {
       curator_port: input.services.curatorPort,
       service_manager: input.services.manager,
       service_dir: input.services.serviceDir,
+      engine_unit: SERVICE_UNITS.engine,
+      curator_unit: SERVICE_UNITS.curator,
     },
     preflight: input.preflight,
     vault: input.vault ? summarizeVault(input.vault) : null,
@@ -287,7 +292,7 @@ export function renderVault(vault: VaultSummary): string {
   lines.push(`Left out: ${vault.exclusions.length > 0 ? vault.exclusions.join(', ') : 'nothing'}`);
   lines.push(`Engine settings folder: ${vault.settings_dir}/`);
   lines.push(`Wiki pages: ${vault.wiki_dir}/; Curator's topic notes: ${vault.topic_dir}/`);
-  if (vault.obsidian) lines.push('Obsidian vault: yes (the install can add the Vault Engine plugin to it at the end)');
+  if (vault.obsidian) lines.push('Obsidian vault: yes (the install can add the Remembrancer plugin to it at the end)');
   if (vault.type_field_candidates.length > 0) {
     lines.push('Possible type fields:');
     for (const candidate of vault.type_field_candidates) {
@@ -370,7 +375,7 @@ const SUMMARY_KIND_LABELS: Record<Role, string> = {
   company: 'companies',
 };
 
-const SERVICE_NAMES: Record<string, string> = { [ENGINE_UNIT]: 'Engine', [CURATOR_UNIT]: 'Curator' };
+const SERVICE_NAMES: Record<string, string> = { [SERVICE_UNITS.engine]: 'Engine', [SERVICE_UNITS.curator]: 'Curator' };
 
 /**
  * The plan in about a dozen lines: what changes in the notes, the designations and what
@@ -400,9 +405,9 @@ function writtenTypeKey(structure: StructureSummary): string {
 }
 
 function summarizeNotes(report: PlanReport): string[] {
-  if (!report.vault) return ['Not read: Vault must be built first.'];
+  if (!report.vault) return ['Not read: Remembrancer must be built first.'];
   const structure = report.structure;
-  if (!structure) return ['Left as they are: Vault has used this folder before.'];
+  if (!structure) return ['Left as they are: Remembrancer has used this folder before.'];
   const key = writtenTypeKey(structure);
   const field = structure.analyzer_spec.type_field;
   const typed = structure.typed_notes;

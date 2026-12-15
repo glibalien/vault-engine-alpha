@@ -16,6 +16,7 @@
 import { createFieldMap } from '../../fields/field-map.js';
 import type Database from 'better-sqlite3';
 import { assertToolMutationFilePresent, executeMutation } from '../../pipeline/execute.js';
+import { assertFileAsIndexed, indexedContentHash } from '../../pipeline/file-as-indexed.js';
 import { reconstructValue } from '../../pipeline/classify-value.js';
 import { rewriteBodyWikiLinks } from './rename-node.js';
 import { PipelineError } from '../../pipeline/types.js';
@@ -80,6 +81,8 @@ export function preflightRepointEmbedRefs(
       node_id: target.nodeId,
       file_path: target.filePath,
     });
+    // The live write renders the note whole, so it is refused over a save not read yet (#855).
+    assertFileAsIndexed(db, vaultPath, target.nodeId, target.filePath);
   }
   return targets.length;
 }
@@ -118,6 +121,8 @@ export function repointEmbedRefs(
         types,
         fields,
         body: target.newBody,
+        // Rendered whole from the database: never over a save the watcher has not read (#855).
+        expectedDiskContentHash: indexedContentHash(db, target.nodeId),
       }, syncLogger, undoContext, fsRollback);
     } catch (e) {
       if (e instanceof PipelineError) {

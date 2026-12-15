@@ -1,12 +1,12 @@
-# Vault Engine
+# Engine
 
-Vault Engine is the database-authoritative knowledge-graph service at the center of
-the [Vault Engine monorepo](../../README.md). It indexes a Markdown vault, enforces
+Engine is the database-authoritative knowledge-graph service at the center of
+the [Remembrancer monorepo](../../README.md). It indexes a Markdown vault, enforces
 typed schemas, exposes the graph over MCP, and renders canonical state back to plain
 files that remain usable in Obsidian or any editor.
 
 The Engine is deliberately deterministic. Open-ended model loops and narrative
-synthesis belong in [Vault Curator](../curator/README.md) or another MCP client.
+synthesis belong in [Curator](../curator/README.md) or another MCP client.
 
 ## What it does
 
@@ -107,10 +107,10 @@ settings notes and model catalog under `Settings/`, the `.schemas/` export, and 
 defaults to `on`, so the first start also re-saves notes whose links do not name their
 file, and a re-saved note is rendered in full. Try Engine on a copy of a vault first.
 
-## Vault Analyzer
+## Analyzer
 
-Vault Analyzer is a local, deterministic, read-only pre-install helper. It scans a folder
-of Markdown and proposes a Vault Engine field pool and schemas from a *type assignment*
+The analyzer (`vault-analyzer`) is a local, deterministic, read-only pre-install helper. It scans a folder
+of Markdown and proposes an Engine field pool and schemas from a *type assignment*
 that the caller confirms. A type assignment combines:
 
 - **A frontmatter type field** (`kind`, `type`, `types`, ...). Discovery ranks
@@ -167,7 +167,7 @@ more). A folder with no eligible Markdown is reported too, with no candidates or
 analysis refuses it (`NO_MARKDOWN_FILES`). Analysis reports coverage, per-value and per-rule document counts, the proposal,
 and review items. The proposal's `type_assignment.files` lists every eligible Markdown
 file in path order with the final types it gets (`[]` when it stays untyped); this is
-what Vault Installer applies.
+what the installer applies.
 
 Each command writes exactly one JSON result envelope to stdout. Validate
 `data.format_version: 2` before consuming a successful report. Exit status `0` means
@@ -177,7 +177,7 @@ analysis; and `2` means the command arguments or spec were invalid. Human diagno
 if any, are written to stderr.
 
 Analyzer does not create a database, modify Markdown, rename frontmatter keys, or apply
-its proposal. Only Vault Installer presents and applies a user-approved proposal after
+its proposal. Only the installer presents and applies a user-approved proposal after
 the type assignment and a current analysis have been reviewed.
 
 Analyzer follows Engine's built-in vault eligibility rules: it skips hidden paths,
@@ -310,7 +310,7 @@ migration that rewrites every note, which Engine does not have yet.
 Engine keeps every value the key holds that can be a type, since the key is never also a
 field and a value left out would be gone at the next save. One reading covers every key,
 `types` included (#482): an unquoted `[[link]]` (which YAML reads as a nested list), alone
-or as a list item, is its target and a link's `|alias` is dropped, as Vault Analyzer reads
+or as a list item, is its target and a link's `|alias` is dropped, as the analyzer reads
 them, a number or boolean is its text, and a type held twice is one type. A mapping or a
 deeper list is no type and is not kept; a note's next save writes the key without it, as it
 always has.
@@ -623,7 +623,7 @@ flowchart TB
     editor["Obsidian or another editor"]
     files[("Markdown vault")]
 
-    subgraph engine["Vault Engine"]
+    subgraph engine["Engine"]
       transport["stdio / Streamable HTTP"]
       pipeline["single mutation pipeline\nparse → validate → coerce → reconcile → apply → render"]
       db[("SQLite source of truth")]
@@ -777,7 +777,14 @@ tool write renders the whole note from what the Engine holds, so a write made in
 seconds would put back the note as it was before the save. Such a write is refused with
 `CONTENT_HASH_MISMATCH` (`details.unread_file_change` is true, and `file_path` names the
 note), nothing is written, and the same call goes through a few seconds later. It applies
-to every caller: a board, a chat model, the Curator. In `update-node` query mode and in
+to every caller: a board, a chat model, the Curator. The Engine's other writers that render a
+note whole hold to it too (#855): `wiki-write`, the embed repointing `materialize-transcript` and
+`archive-source` do, undo (checked for every note it would touch before any of it commits, its
+preview included), and a global field's rename or type change refuse the same way; a schema
+change leaves such a note as it is, lists it in `propagation.skipped_unread` with an
+`UNREAD_FILES_SKIPPED` warning, and the watcher reads it against the new schema; the normalizer
+leaves it for its next sweep. The suite's own clients (the views, the
+Curator and the installer) wait and send the call again by themselves, for about six seconds. In `update-node` query mode and in
 `batch-mutate`, one such note among those the call would change refuses the whole call.
 A rename or a move also rewrites the notes that link to the note, so it is refused while
 one of those holds an unread save, and the refusal names that note.
@@ -998,7 +1005,7 @@ A typical systemd unit from a monorepo checkout looks like this:
 
 ```ini
 [Unit]
-Description=Vault Engine MCP Server
+Description=Remembrancer Engine MCP Server
 After=network-online.target
 Wants=network-online.target
 
@@ -1151,6 +1158,7 @@ stays with `update-node`.
 
 ### Clean-up report
 
+Marshal is the name users see for organizing a vault, and this report is where it starts.
 `cleanup-report` lists what is still unorganized in a vault, as rows a caller works
 through one at a time. It reads only and stores nothing: the vault holds the progress, so
 a row that was fixed is smaller the next time, or has moved to `clear`.
@@ -1922,6 +1930,8 @@ change the saved reference first. Migration adds nullable metadata and a disable
 override permission only; it does not infer memberships or activate consumers.
 
 ### Usage report cost classification
+
+Users see this report as the Tally.
 
 `record-usage` optionally accepts `provider_cost_usd`, a finite nonnegative actual
 account charge from a provider response. It takes precedence over rate-table

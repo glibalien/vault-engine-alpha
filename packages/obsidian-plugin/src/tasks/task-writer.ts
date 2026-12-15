@@ -5,7 +5,7 @@ import { fieldText } from '@vault/viz-ui';
 import type { TaskSchema } from '../engine/task-schema.js';
 import { noteTypes } from '../engine/type-key.js';
 import { dayOf, partsIn } from './day-time.js';
-import { availableName, creationFields, fitsFileName, MAX_NAME_NUMBER, taskFileName, taskNoteText } from './new-task.js';
+import { availableName, creationFields, fitsFileName, MAX_NAME_NUMBER, newTaskFileName, taskFileName, taskNoteText } from './new-task.js';
 
 /**
  * The one module of the plugin that writes to the vault (#564, #814): every change it makes to a
@@ -211,7 +211,6 @@ export class TaskWriter {
     if (!this.deps.ready()) return 'Task tools need one connection to Engine first, to learn your task fields.';
     if (this.deps.vault().vault.taskType === null) return 'Your vault map names no task kind.';
     if (schema === null) return 'Task tools need one connection to Engine first, to learn your task fields.';
-    if (schema.filenameTemplate !== null) return "Task notes here are named by a template, which task tools can't follow yet.";
     return null;
   }
 
@@ -221,12 +220,8 @@ export class TaskWriter {
     const schema = this.deps.schema();
     const { vault, timeZone } = this.deps.vault();
     if (unavailable !== null || schema === null || vault.taskType === null) { this.notify(unavailable ?? 'Task tools are not ready.'); return null; }
-    const name = taskFileName(task.title);
-    if (name === '') { this.notify('A task needs a title.'); return null; }
-    if (!fitsFileName(name)) { this.notify('That title is too long to name a note by. Shorten it.'); return null; }
+    if (taskFileName(task.title) === '') { this.notify('A task needs a title.'); return null; }
 
-    const folder = schema.directory === null ? '' : normalizePath(schema.directory);
-    const pathOf = (candidate: string) => normalizePath(folder === '' || folder === '/' ? `${candidate}.md` : `${folder}/${candidate}.md`);
     const now = this.deps.now?.() ?? new Date();
     const typeKey = this.deps.typeKey();
     const taskType = vault.taskType;
@@ -234,7 +229,21 @@ export class TaskWriter {
     // the caller gave, before the kind's defaults are filled in, as Engine judges a create-node:
     // a default the kind has for the completed day is no day the caller chose.
     const given = withCompletedDay(taskKind(typeKey, vault, timeZone, now), [taskType], {}, task.fields);
-    const fields = creationFields(schema, given, partsIn(now, timeZone));
+    const parts = partsIn(now, timeZone);
+    // Named by the kind's template when it has one, from the fields create-node would read (#845).
+    const named = newTaskFileName(schema.filenameTemplate, task.title, given, dayOf(parts));
+    if ('missing' in named) {
+      const needs = named.missing.length === 0 ? 'a value it has no field for' : named.missing.join(', ');
+      this.notify(`Task notes here are named by “${schema.filenameTemplate}”, which needs ${needs}. Give the task ${named.missing.length === 1 ? 'it' : 'them'} first.`);
+      return null;
+    }
+    const name = named.name;
+    if (name === '') { this.notify('A task needs a title.'); return null; }
+    if (!fitsFileName(name)) { this.notify('That title is too long to name a note by. Shorten it.'); return null; }
+
+    const folder = schema.directory === null ? '' : normalizePath(schema.directory);
+    const pathOf = (candidate: string) => normalizePath(folder === '' || folder === '/' ? `${candidate}.md` : `${folder}/${candidate}.md`);
+    const fields = creationFields(schema, given, parts);
     const textAt = (path: string) =>
       taskNoteText(typeKey, [taskType], fields, typeof task.body === 'function' ? task.body(path) : task.body ?? '', stringifyYaml);
     try {

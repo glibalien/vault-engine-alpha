@@ -54,7 +54,7 @@ export const USAGE = `Usage: vault-installer <plan|install|status|undo|uninstall
 
 Commands:
   plan                   Inspect this machine and a folder of Markdown, and report
-                         what installing Vault Engine and Vault Curator would do.
+                         what installing Remembrancer would do.
                          Nothing is changed.
   install                Ask the same questions, show the review, and after your
                          approval write the configuration, back up the vault, and
@@ -75,7 +75,7 @@ Options:
   --json                 plan: print the plan as JSON on stdout (requires --answers)
   --out <file>           plan: also write the plan as JSON to <file>
   --data-dir <dir>       Where the services keep their state (default ~/vault-suite-data)
-  --repo <dir>           Vault Suite checkout to use (default: the one this runs from)
+  --repo <dir>           Remembrancer checkout to use (default: the one this runs from)
   --engine-port <port>   Port for Engine (default 3334)
   --curator-port <port>  Port for Curator (default 3335)
   --skip-network-check   Do not probe Hugging Face or check provider keys

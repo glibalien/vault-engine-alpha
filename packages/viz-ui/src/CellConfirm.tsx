@@ -63,16 +63,19 @@ export function PromotePill({ pending, onConfirm, onCancel }: PromotePillProps) 
 
 export interface CellErrorMsgProps {
   error: CellError;
+  /** Words before the message when no editor is open beside it ("Not saved"), so the
+   *  line says what it is about (#857). */
+  lead?: string;
 }
 
 /**
- * CellErrorMsg — inline red error text rendered below a cell editor.
- * Keeps the editor open; displayed on inline-error decision outcomes.
+ * CellErrorMsg — inline red error text rendered below a cell editor, or below the cell's
+ * value when the write was refused after its editor had closed (a confirmed change, a rename).
  */
-export function CellErrorMsg({ error }: CellErrorMsgProps) {
+export function CellErrorMsg({ error, lead }: CellErrorMsgProps) {
   return (
     <div className="cell-error-msg" role="alert">
-      {error.message}
+      {lead ? `${lead}: ${error.message}` : error.message}
     </div>
   );
 }

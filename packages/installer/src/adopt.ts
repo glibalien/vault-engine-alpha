@@ -102,7 +102,7 @@ export async function runAdoptStage(deps: AdoptStageDeps, state: InstallState, p
   }
   const unchecked = assigned === null ? [] : notes.filter(note => !assigned.has(note.file_path)).map(note => note.file_path);
   if (unchecked.length > 0) {
-    prompter.warn(`${count(unchecked.length, 'note')} in Engine ${unchecked.length === 1 ? 'was' : 'were'} added or moved after Vault Analyzer checked the notes, so adoption leaves ${unchecked.length === 1 ? 'it' : 'them'} as ${unchecked.length === 1 ? 'it is' : 'they are'}: ${listed(unchecked)}`);
+    prompter.warn(`${count(unchecked.length, 'note')} in Engine ${unchecked.length === 1 ? 'was' : 'were'} added or moved after the analyzer checked the notes, so adoption leaves ${unchecked.length === 1 ? 'it' : 'them'} as ${unchecked.length === 1 ? 'it is' : 'they are'}: ${listed(unchecked)}`);
   }
   const oldField = await typeFieldToRemove(call, structure);
   const changes = typeChanges(notes, assigned, replacedTypes(structure), oldField);
@@ -145,13 +145,13 @@ async function currentAnalysis(deps: AdoptStageDeps, structure: StructureSummary
   try {
     return await withSpinner(
       deps.prompter,
-      'Checking the notes again with Vault Analyzer (read-only)…',
+      'Checking the notes again with the analyzer (read-only)…',
       () => deps.analyzer.analyze(vaultPath, structure.analyzer_spec),
       report => `${count(report.coverage.typed_files, 'note')} typed into ${count(report.proposal.schemas.length, 'type')}.`,
     );
   } catch (error) {
     if (!(error instanceof AnalyzerError) || !NOTES_REFUSALS.has(error.code)) throw error;
-    throw new AdoptError(`Vault Analyzer refused the notes as they are now: ${error.message}. They changed after you approved the plan; put that change back and run the install again.`);
+    throw new AdoptError(`The analyzer refused the notes as they are now: ${error.message}. They changed after you approved the plan; put that change back and run the install again.`);
   }
 }
 

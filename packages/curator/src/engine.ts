@@ -10,7 +10,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { nodeStatus, statusFields, vaultOf, type BootstrapConfig, type Config } from './config.js';
 import type { ProjectRef, ProjectEvidence, EngineNode, EngineNodeSummary, WikiSections, GapFillCandidate, WebSearchResult, WebSearchAnswer, Memory, ChangedNodeRef, SchemaRef, OrgNodeRef, HashedNodeRef, ConversationMeta, CreateNodeArgs, CreateNodePreview, CreateNodeResult, ThemedPageKind, WikiScopeV1, ExistingWiki } from './types.js';
-import type { Envelope, FallbackGroup, Issue } from '@vault/contract';
+import type { Envelope, FallbackGroup, Issue, UnreadSaveSleep } from '@vault/contract';
+import { retryUnreadSave } from '@vault/contract';
 import { LEGACY_WEB_PROVIDER } from './topic-refresh-evidence.js';
 import type { ActionRecorder } from './journal/recorder.js';
 import {
@@ -361,7 +362,9 @@ export function adaptSdkClient(client: Pick<Client, 'connect' | 'callTool'>): En
  * files or opens the engine DB for writing.
  *
  * The client connects lazily on first use and reconnects once on transport errors
- * (engine restart under systemd). Tool-level ok:false failures are never retried.
+ * (engine restart under systemd). Tool-level ok:false failures are never retried, but for one:
+ * the Engine's refusal of a note whose file holds a save it has not read yet, which wrote nothing
+ * and clears in a few seconds, is sent again after a wait (`retryUnreadSave`, #856).
  */
 export class Engine {
   private client!: EngineClientLike;
@@ -385,8 +388,12 @@ export class Engine {
   }
 
 
-  constructor(config: BootstrapConfig, factory?: EngineClientFactory) {
+  /** How the client waits before sending a call again after an unread-save refusal; tests pass their own. */
+  private readonly sleep: UnreadSaveSleep | undefined;
+
+  constructor(config: BootstrapConfig, factory?: EngineClientFactory, options: { sleep?: UnreadSaveSleep } = {}) {
     this.factory = factory ?? defaultFactory(config);
+    this.sleep = options.sleep;
   }
 
   /** Idempotent — first use builds + connects; later calls are no-ops. */
@@ -445,8 +452,11 @@ export class Engine {
    */
   private async callWithWarnings<T>(name: string, args: Record<string, unknown>, timeoutMs?: number): Promise<{ data: T; warnings: Issue[] }> {
     await this.ensureConnected();
+    // The one tool-level failure sent again: the note's file holds a save the Engine has not read
+    // yet. Nothing was written, and it clears within about five seconds (#856).
+    const send = () => retryUnreadSave(() => this.invoke<T>(name, args, timeoutMs), this.sleep);
     try {
-      return await this.invoke<T>(name, args, timeoutMs);
+      return await send();
     } catch (err) {
       // EngineError = a completed round-trip with a tool-level failure → never retry.
       // A timeout is not a broken connection: the Engine has the request and may still
@@ -455,7 +465,7 @@ export class Engine {
       if (err instanceof EngineError || isRequestTimeout(err)) throw err;
       this.connected = false;
       await this.ensureConnected();
-      return this.invoke<T>(name, args, timeoutMs);
+      return send();
     }
   }
 

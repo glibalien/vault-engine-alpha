@@ -59,6 +59,8 @@ export { withoutWikiLinks } from './wiki-links.js';
 export { readStatedTime, statedTimesIn, yearsIn, type StatedTime } from './stated-time.js';
 export { defaultToken, resolveDefaultToken, type DayTimeParts, type DefaultToken } from './default-tokens.js';
 export { completedDayChange, type CompletedDayChange, type TaskCompletionNames, type TaskStatusChange } from './task-completion.js';
+export { fillFilenameTemplate, missingTemplateNames } from './filename-template.js';
+export { isUnreadSaveRefusal, retryUnreadSave, UNREAD_SAVE_WAITS_MS, type ToolFailure, type UnreadSaveSleep } from './unread-save.js';
 export {
   FALLBACK_SERVICES,
   FALLBACK_COALESCE_MS,

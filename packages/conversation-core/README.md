@@ -1,7 +1,7 @@
 # @vault/conversation-core
 
 `@vault/conversation-core` is the host-agnostic client for conversations persisted by
-Vault Engine. It owns shared conversation metadata and save shapes, wraps the Engine
+Remembrancer. It owns shared conversation metadata and save shapes, wraps the Engine
 MCP tools, and defines the cross-surface rule for following a document's conversation.
 
 Engine stores message arrays and `client_state` opaquely. This package transports

@@ -12,8 +12,7 @@ import type { Prompter } from './prompter.js';
 import { renderChecks } from './report.js';
 import { PROVIDERS } from './providers.js';
 import { dollars } from './review.js';
-import { plannedManager, serviceName } from './service-manager.js';
-import { CURATOR_UNIT, ENGINE_UNIT } from './units.js';
+import { plannedManager, plannedUnits, serviceName } from './service-manager.js';
 import { saveState, type InstallState } from './state.js';
 import { count } from './text.js';
 
@@ -56,7 +55,7 @@ export async function verifyInstall(deps: VerifyDeps, plan: InstallState['plan']
   const port = plan.services.engine_port;
   const answering = await deps.host.httpStatus(`http://127.0.0.1:${port}/mcp`, {}, 5000) === 200;
   if (!answering) {
-    return [check('engine', 'fail', 'Engine', `does not answer at http://localhost:${port}/mcp; is ${serviceName(plannedManager(plan.services), ENGINE_UNIT)} running?`)];
+    return [check('engine', 'fail', 'Engine', `does not answer at http://localhost:${port}/mcp; is ${serviceName(plannedManager(plan.services), plannedUnits(plan.services).engine)} running?`)];
   }
   const checks: CheckResult[] = [];
   let call: EngineCall;
@@ -205,7 +204,7 @@ async function curatorCheck(deps: VerifyDeps, plan: InstallState['plan']): Promi
   const curator = plan.curator as NonNullable<InstallState['plan']['curator']>;
   const port = plan.services.curator_port;
   if (await deps.host.httpStatus(`http://127.0.0.1:${port}/mcp`, {}, 5000) !== 200) {
-    return check('curator', 'fail', 'Curator', `does not answer at http://localhost:${port}/mcp; is ${serviceName(plannedManager(plan.services), CURATOR_UNIT)} running?`);
+    return check('curator', 'fail', 'Curator', `does not answer at http://localhost:${port}/mcp; is ${serviceName(plannedManager(plan.services), plannedUnits(plan.services).curator)} running?`);
   }
   const status = await readCuratorStatus(deps, plan);
   const cap = status.daily_budget.cap_usd === null ? null : Math.round(status.daily_budget.cap_usd * 100);

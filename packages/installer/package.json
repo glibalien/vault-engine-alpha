@@ -1,7 +1,7 @@
 {
   "name": "vault-installer",
   "version": "0.1.0",
-  "description": "Terminal installer that sets up Vault Engine and Vault Curator for a folder of Markdown",
+  "description": "Terminal installer that sets up Remembrancer (Engine and Curator) for a folder of Markdown",
   "type": "module",
   "private": true,
   "engines": {
@@ -20,6 +20,7 @@
   "dependencies": {
     "@clack/prompts": "^1.8.1",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@vault/contract": "^0.1.0",
     "@vault/pricing": "^0.1.0",
     "@vault/settings-registry": "^0.1.0",
     "zod": "^4.4.3"

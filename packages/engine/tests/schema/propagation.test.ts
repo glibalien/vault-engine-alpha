@@ -340,10 +340,11 @@ describe('rerenderNodesWithField', () => {
     // A node WITHOUT the field — must not be touched
     createNode({ file_path: 'h3.md', title: 'H3' });
 
-    // Corrupt the h1 file on disk so its hash no longer matches the DB — this
-    // is what forces rerenderNodesWithField to actually re-write h1.
+    // Change h1's stored value, as a rename or a type change does before the re-render — this
+    // is what forces rerenderNodesWithField to actually re-write h1. (Changing the file instead
+    // would be a save the Engine has not read, which the re-render refuses, #855.)
     const h1Path = join(vaultPath, 'h1.md');
-    writeFileSync(h1Path, readFileSync(h1Path, 'utf-8') + '\n<!-- drift -->\n');
+    db.prepare("UPDATE node_fields SET value_text = 'closed' WHERE field_name = 'status' AND node_id = (SELECT id FROM nodes WHERE file_path = 'h1.md')").run();
     const h3Path = join(vaultPath, 'h3.md');
     const h3MtimeBefore = statSync(h3Path).mtimeMs;
 
@@ -351,8 +352,9 @@ describe('rerenderNodesWithField', () => {
 
     const { nodes_rerendered, changed_node_ids } = rerenderNodesWithField(db, writeLock, vaultPath, 'status');
 
-    // h1 had drift → re-rendered. h2 already matched → no re-write. h3 lacks the field → not visited.
+    // h1's value changed → re-rendered. h2 already matched → no re-write. h3 lacks the field → not visited.
     expect(nodes_rerendered).toBe(1);
+    expect(readFileSync(h1Path, 'utf-8')).toContain('status: closed');
     // Only the truly-changed node is returned as an embedding refresh target.
     expect(changed_node_ids).toHaveLength(1);
 

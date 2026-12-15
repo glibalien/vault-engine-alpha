@@ -212,7 +212,7 @@ export class ProvenanceView extends ItemView {
         if (conn && conn !== this.conn) await conn.close().catch(() => {});
         if (!this.closed && generation === this.generation) {
           this.targetError =
-            'Can’t reach Vault Engine. Check the Engine URL and token in settings, then try again.';
+            'Can’t reach Engine. Check the Engine URL and token in settings, then try again.';
           this.draw();
         }
         throw error;
@@ -260,7 +260,7 @@ export class ProvenanceView extends ItemView {
     this.hasInspectionTool = false;
     this.hasImpactTool = false;
     this.targetError =
-      'Lost the connection to Vault Engine. Try again.';
+      'Lost the connection to Engine. Try again.';
     this.forgetNote();
     this.closeModal();
     // Unmount the inspector to release retained text and pending read state.
@@ -374,10 +374,10 @@ export class ProvenanceView extends ItemView {
           createElement(
             'div',
             { className: 'vp-empty' },
-            createElement('h3', null, this.targetError ? 'Can’t reach Vault Engine' : 'Connecting to Vault Engine…'),
+            createElement('h3', null, this.targetError ? 'Can’t reach Engine' : 'Connecting to Engine…'),
             this.targetError
               ? createElement('p', { role: 'alert' }, this.targetError)
-              : createElement('p', { role: 'status' }, 'The wiki panel reads build records from Vault Engine.'),
+              : createElement('p', { role: 'status' }, 'The wiki panel reads build records from Engine.'),
             createElement(
               'div',
               { className: 'vp-actions' },

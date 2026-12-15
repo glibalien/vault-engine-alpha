@@ -3,7 +3,7 @@ import type { LinkCountKind, LinkCountOp, LinkCountRule, Schema, SchemaField } f
 import { LINK_COUNT_HINT, LINK_COUNT_KINDS, LINK_COUNT_OPS, LINK_COUNT_OP_SYMBOL, linkCountRuleCount, summarizeFragment, withLinkCountRule } from '@vault/query-core';
 import { Icon, type IconName } from './icon.js';
 import type { TableSort, VizKind, VizSpec } from './viz-spec.js';
-import { VIZ_KINDS, SORT_OPTIONS, sortOptionKey, specForTypeChange, tableSortLabel } from './viz-spec.js';
+import { VIZ_KINDS, SORT_OPTIONS, columnLabel, sortOptionKey, specForTypeChange, tableSortLabel } from './viz-spec.js';
 import type { VizQueryVM } from './use-viz-query.js';
 import { useDismissOnOutside } from './use-dismiss-on-outside.js';
 import { TypeLockChip } from './TypeLockChip.js';
@@ -31,7 +31,13 @@ export interface VizToolbarQuery {
   /** Tables only: the view's one sort, which the header arrow shows too, and the header-click
    *  action (a column sort's menu item reuses it to flip direction). Absent for other kinds,
    *  whose Sort lists the server orders only. */
-  tableSort?: { sort: TableSort | null; onColumn: (key: string) => void };
+  tableSort?: {
+    sort: TableSort | null;
+    onColumn: (key: string) => void;
+    /** Lists (#846): the properties the menu offers to order the loaded rows by, since a list has
+     *  no column headers to click. A pick sorts ascending, a second pick of the same reverses. */
+    fields?: readonly string[];
+  };
   /** Calendars only: the field the calendar plots by now (saved, else the fallback it found) and
    *  the date fields its Layout menu offers (calendarFieldOptions). */
   calendar?: { dateField: string | null; options: string[] };
@@ -331,7 +337,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
             {pop === 'sort' && (
               <div className="viz-pop viz-pop-right viz-sort-menu" role="dialog" aria-label="Sort">
                 <div className="viz-pop-title">Sort by</div>
-                {tableSort?.sort?.client && (
+                {tableSort?.sort?.client && !tableSort.fields && (
                   <button
                     type="button"
                     role="menuitemradio"
@@ -364,7 +370,29 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                     </button>
                   );
                 })}
-                {tableSort && (
+                {tableSort?.fields && tableSort.fields.length > 0 && (
+                  <>
+                    <div className="viz-pop-title">By a property</div>
+                    {tableSort.fields.map((field) => {
+                      const on = !!tableSort.sort?.client && tableSort.sort.key === field;
+                      return (
+                        <button
+                          key={`field:${field}`}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={on}
+                          className={`viz-mi${on ? ' on' : ''}`}
+                          title={on ? 'Reverse the order' : undefined}
+                          onClick={() => { tableSort.onColumn(field); close(); }}
+                        >
+                          <span className="viz-mi-label">{on ? sortText : columnLabel(field)}</span>
+                          {on && <Icon name="b-check" className="viz-mi-check" />}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+                {tableSort && (tableSort.sort === null || !tableSort.fields) && (
                   <div className="viz-pop-note">
                     {tableSort.sort === null
                       ? 'A search ranks results by relevance. The order picked here applies once the search is cleared.'

@@ -191,7 +191,7 @@ describe('install.sh', () => {
     const missing = await bootstrap([], { systemd: null });
 
     expect(status).toBe(1);
-    expect(stderr).toContain('install.sh: Vault Suite runs Engine and Curator as systemd services, and this system is not running systemd.');
+    expect(stderr).toContain('install.sh: Remembrancer runs Engine and Curator as systemd services, and this system is not running systemd.');
     expect(calls).toEqual([]);
     expect(missing.status).toBe(1);
   });
@@ -209,7 +209,7 @@ describe('install.sh', () => {
       const { status, stderr, calls } = await bootstrap([], { os: 'Darwin', systemd: null, nodeArch: 'x64' });
 
       expect(status).toBe(1);
-      expect(stderr).toContain('install.sh: Node.js here runs as x64. Engine\'s local search model has no build for Intel Macs, so Vault Suite needs an Apple Silicon Mac and the arm64 Node.js 24.');
+      expect(stderr).toContain('install.sh: Node.js here runs as x64. Engine\'s local search model has no build for Intel Macs, so Remembrancer needs an Apple Silicon Mac and the arm64 Node.js 24.');
       expect(calls.filter(call => call.startsWith('npm'))).toEqual([]);
     });
 
@@ -218,7 +218,7 @@ describe('install.sh', () => {
       const root = await bootstrap([], { os: 'Darwin', systemd: null, uid: 0 });
 
       expect(missing.status).toBe(1);
-      expect(missing.stderr).toContain('install.sh: Vault Suite runs Engine and Curator as launchd agents, and launchctl was not found.');
+      expect(missing.stderr).toContain('install.sh: Remembrancer runs Engine and Curator as launchd agents, and launchctl was not found.');
       expect(root.status).toBe(0);
       expect(root.stderr).toContain('the services run as that user while they are logged in.');
     });
@@ -228,7 +228,7 @@ describe('install.sh', () => {
     const { status, stderr } = await bootstrap([], { os: 'FreeBSD' as 'Linux' });
 
     expect(status).toBe(1);
-    expect(stderr).toContain('install.sh: Vault Suite installs on Linux with systemd, and on macOS on Apple Silicon.');
+    expect(stderr).toContain('install.sh: Remembrancer installs on Linux with systemd, and on macOS on Apple Silicon.');
   });
 
   it('shows the help or the version of install without the install checks', async () => {

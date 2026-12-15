@@ -109,7 +109,7 @@ describe("useVizBulk link plans", () => {
     expect(editReferenceMember.mock.calls[3]![0]).toEqual({
       node_id: "p4", reference_edit: { field: "company", action: "add", target: { node_id: ACME.id } }, expected_version: 4,
     });
-    expect(api.current!.outcome).toEqual({ applied: 1, unchanged: 1, stale: 1, failed: 1 });
+    expect(api.current!.outcome).toEqual({ applied: 1, unchanged: 1, stale: 1, failed: 1, failedTitles: ["Project p4"] });
     expect(onAfterCommit).toHaveBeenCalledTimes(1);
     expect(api.current!.selectedCount).toBe(0);
   });
@@ -242,5 +242,10 @@ describe("BulkBar link ops", () => {
   it("reports unchanged and failed rows after the commit", () => {
     render(<BulkBar bulk={api({ outcome: { applied: 2, stale: 1, unchanged: 3, failed: 1 } })} schema={SCHEMA} />);
     expect(screen.getByText(/2 applied, 1 skipped \(changed elsewhere\), 3 unchanged, 1 failed/)).toBeTruthy();
+  });
+
+  it("names the rows it could not change (#857)", () => {
+    render(<BulkBar bulk={api({ outcome: { applied: 2, stale: 0, unchanged: 0, failed: 1, failedTitles: ["Project p4"] } })} schema={SCHEMA} />);
+    expect(screen.getByText(/2 applied, 1 failed \(“Project p4”\)/)).toBeTruthy();
   });
 });

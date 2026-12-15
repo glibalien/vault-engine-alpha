@@ -72,7 +72,7 @@ describe('the organizing steps', () => {
       cleanups.push(() => { db.close(); });
       const client = await connect(createServer(db, { surface }));
       expect((await client.listPrompts()).prompts).toEqual([
-        expect.objectContaining({ name: ORGANIZE_PROMPT_NAME, title: 'Organize my vault' }),
+        expect.objectContaining({ name: ORGANIZE_PROMPT_NAME, title: 'Marshal: organize my vault' }),
       ]);
       const prompt = await client.getPrompt({ name: ORGANIZE_PROMPT_NAME });
       // One message, in the user's voice, that starts the session and carries every step.

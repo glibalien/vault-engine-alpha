@@ -15,7 +15,7 @@ export const cleanupReportRequestSchema = z.strictObject({
 });
 
 const DESCRIPTION =
-  'List what is still unorganized in the vault, most notes affected first. Read-only. '
+  'List what is still unorganized in the vault, most notes affected first. Read-only. The user may call this, and organizing the vault, Marshal. '
   + 'Each row is one clean-up: its title, notes (how many notes it affects) out_of (how many it looked at), why it matters, examples, and next: calls that start on it, written with this vault\'s own kinds and fields (replace any <placeholder>). '
   + 'It checks: notes with no kind; tasks and projects with no status; meetings with no people; statuses the vault map gives no meaning; meetings and daily notes with no readable date; fields no kind of their note claims; links to notes that do not exist; and notes with the same text as another note. '
   + 'An example is a note ({id, title, path}) or a value with the notes that carry it ({value, notes}): a field name, a status, a missing note\'s name. '

@@ -37,16 +37,16 @@ export const comparisonLabels: Record<ProvenanceComparison, string> = {
   expected_self_transition: 'Expected change during publication',
 };
 export const currentProvenanceLabels = {
-  captured: 'Vault Engine has a saved record of how this note was created.',
+  captured: 'Remembrancer has a saved record of how this note was created.',
   unknown_legacy: 'This note predates creation tracking, so its full history may not be available.',
   not_recorded: 'No creation record is available for this note.',
   unavailable: 'Creation history is temporarily unavailable.',
-  unknown: 'Vault Engine cannot determine whether creation history is available.',
+  unknown: 'Remembrancer cannot determine whether creation history is available.',
 } as const;
 export const dependencyCoverageLabels = {
   complete_direct: 'All recorded direct sources were checked.',
   direct_with_opaque_components: 'Some recorded inputs cannot be checked individually.',
-  unknown: 'Vault Engine cannot tell how complete this source check is.',
+  unknown: 'Remembrancer cannot tell how complete this source check is.',
 } as const;
 export const inputRoleLabels = {
   source_material: 'Source material',

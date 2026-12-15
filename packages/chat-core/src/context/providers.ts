@@ -77,7 +77,7 @@ function describeRow(row: Record<string, unknown>, displayFields: string[]): str
   return values.length ? `${name} — ${values.join(', ')}` : name;
 }
 
-const OTHER_VIEW_LABEL: Record<string, string> = { node: 'Note', stats: 'Vault overview', spend: 'Usage and cost' };
+const OTHER_VIEW_LABEL: Record<string, string> = { node: 'Note', stats: 'Vault overview', spend: 'Tally' };
 
 /** Reference-only active-doc section (chip key 'doc'): injects the doc's
  *  identity — title, path, engine node id — never its content. The model

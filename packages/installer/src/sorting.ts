@@ -15,9 +15,11 @@ export const SORTING_LEADS_FROM = 10;
 
 /**
  * The same session as a command in Claude Code: the Engine's `organize-vault` prompt, under
- * the server name the finish step's `claude mcp add` line registers (`vault-engine`).
+ * the server name the finish step's `claude mcp add` line registers.
  */
-export const SORTING_COMMAND = '/mcp__vault-engine__organize-vault';
+export function sortingCommand(engineServer: string): string {
+  return `/mcp__${engineServer}__organize-vault`;
+}
 
 export interface UnsortedNotes {
   untyped: number;
@@ -47,5 +49,5 @@ export function unsortedWords(unsorted: UnsortedNotes): string {
 
 /** The review screen's line after the count of notes that get no kind. */
 export function sortingAfterInstall(untyped: number): string {
-  return `Once Vault is installed, an AI assistant connected to it can sort ${untyped === 1 ? 'it' : 'them'} with you; the last screen says how.`;
+  return `Once Remembrancer is installed, an AI assistant connected to it can sort ${untyped === 1 ? 'it' : 'them'} with you; the last screen says how.`;
 }

@@ -2,7 +2,7 @@ import { sortingAfterInstall } from './sorting.js';
 import { ROLES, STARTER_STATUS_VALUES, type Role } from './starter-types.js';
 import type { StructurePlan } from './structure.js';
 import { count } from './text.js';
-import { MAP_FIELDS, STATUS_GROUPS, STATUS_KINDS, detectDailyNoteType, type MapField, type StatusKind } from './vault-map.js';
+import { MAP_FIELDS, STATUS_GROUPS, STATUS_KINDS, TASK_TOOL_FIELDS, detectDailyNoteType, type MapField, type StatusKind } from './vault-map.js';
 import type { VaultPlan } from './vault.js';
 
 /**
@@ -46,15 +46,21 @@ const FIELD_USES: Record<MapField, string> = {
   company: 'company a note is about',
   priority: 'priority of a task',
   scheduled: 'when a task is scheduled',
+  taskProject: 'project a task belongs to',
+  taskBlockedBy: 'tasks a task waits on',
+  taskCompleted: 'day a task was done',
 };
 /** What turns off when one of the map's other lines is none. */
 export const FIELD_OFF_WORDS: Record<MapField, string> = {
   due: 'wikis show no due dates',
-  date: 'Vault reads no date from a line',
+  date: 'no date is read from a line',
   people: 'project wikis list no people linked from notes',
   company: 'project wikis list no companies linked from notes',
-  priority: 'Vault reads no priority',
-  scheduled: 'Vault reads no scheduled date',
+  priority: 'no priority is read',
+  scheduled: 'no scheduled date is read',
+  taskProject: 'no note or project lists its tasks',
+  taskBlockedBy: 'no task shows as blocked',
+  taskCompleted: 'no day is kept when a task is done',
 };
 
 const PLURALS: Record<Role, string> = {
@@ -77,7 +83,7 @@ export function renderMapScreen(vault: VaultPlan, plan: StructurePlan, options: 
   // The notes the Analyzer read, which leaves out the settings folder as well.
   const notes = plan.analysis?.inventory.markdown_files ?? vault.discovery.inventory.markdown_files;
   return [
-    ...wrap(`Vault read your ${count(notes, 'note')} without changing them. This is how it would sort them.`),
+    ...wrap(`Remembrancer read your ${count(notes, 'note')} without changing them. This is how it would sort them.`),
     '',
     ...typingLines(plan),
     '',
@@ -95,7 +101,7 @@ export function renderMapScreen(vault: VaultPlan, plan: StructurePlan, options: 
     `  settings notes: ${vault.settingsDir}/   wiki pages: ${vault.wikiDir}/`,
     `  topic notes, if you install Curator: ${vault.topicDir}/`,
     ...(options.quick && vault.exclusions.length > 0
-      ? wrap(`left out (Vault does not read them): ${listed(vault.exclusions.map(folder => `${folder}/`))}`, '  ', '    ')
+      ? wrap(`left out (Remembrancer does not read them): ${listed(vault.exclusions.map(folder => `${folder}/`))}`, '  ', '    ')
       : []),
     ...warningLines(plan.warnings),
     '',
@@ -160,7 +166,7 @@ function kindsFoundLines(plan: StructurePlan, notes: number): string[] {
 
 /** Each special kind, what Vault does with it, and what is off when it is none. */
 function designatedKindLines(plan: StructurePlan): string[] {
-  const lines = ['Kinds Vault gives extra help'];
+  const lines = ['Kinds Remembrancer gives extra help'];
   for (const role of ROLES) {
     const type = plan.roles[role];
     const label = `  ${`${PLURALS[role]}:`.padEnd(11)}`;
@@ -170,7 +176,7 @@ function designatedKindLines(plan: StructurePlan): string[] {
       continue;
     }
     const schema = plan.analysis?.proposal.schemas.find(candidate => candidate.name === type);
-    const from = schema ? `(${count(schema.evidence.typed_documents, 'note')})` : '(a new kind; Vault creates it, with no notes yet)';
+    const from = schema ? `(${count(schema.evidence.typed_documents, 'note')})` : '(a new kind, created with no notes yet)';
     lines.push(...wrap(`${type} ${from}`, label, indent), ...wrap(`${capitalize(KIND_USES[role])}.`, indent));
   }
   return lines;
@@ -200,11 +206,13 @@ function statusLines(plan: StructurePlan): string[] {
 }
 
 function fieldLines(plan: StructurePlan): string[] {
-  const width = Math.max(...MAP_FIELDS.map(field => FIELD_USES[field].length)) + 2;
-  const lines = ['Other lines Vault reads'];
-  for (const field of MAP_FIELDS) {
+  // The task tools' lines only while there is a task kind to read them (#844).
+  const shown = MAP_FIELDS.filter(field => plan.roles.task !== null || !TASK_TOOL_FIELDS.has(field));
+  const width = Math.max(...shown.map(field => FIELD_USES[field].length)) + 2;
+  const lines = ['Other lines Remembrancer reads'];
+  for (const field of shown) {
     const label = `  ${`${FIELD_USES[field]}:`.padEnd(width)}`;
-    const name = plan.fields[field];
+    const name = plan.fields[field] ?? null;
     lines.push(...wrap(name ?? `none (${FIELD_OFF_WORDS[field]})`, label, ' '.repeat(label.length)));
   }
   const leftAsIs = plan.unmanagedFields.map(field => field.name);

@@ -1,7 +1,7 @@
-# Vault Engine
+# Remembrancer
 
-Vault Engine is a local-first, agent-native personal knowledge system. You work
-exclusively with local files (Markdown, Office docs) and embedded attachments (audio, images, PDFs); Vault Engine turns it all into a typed, structured,
+Remembrancer is a local-first, agent-native personal knowledge system. You work
+exclusively with local files (Markdown, Office docs) and embedded attachments (audio, images, PDFs); Remembrancer turns it all into a typed, structured,
 searchable knowledge graph vault and exposes the same governed capabilities to MCP-capable AI models (of your choosing) and built-in autonomous AI services.
 
 The AI can do everything you can do, and much of what the system does is yours to change via Markdown edits, to both your own content and the system's Markdown-exposed config. Update model routing, start a project wiki, correct a memory. Or ask the AI: adjust the database schema, bulk transcribe audio and delete the recordings, curate a custom automated wiki about your partner's upcoming birthday, summarize meetings.
@@ -10,7 +10,11 @@ DIY, or ask the LLM of your choosing to do it for you.
 
 If you use Obsidian, it comes with a fantastic multi-surface plugin. But nothing requires it: the text editor of your choosing works for your notes and settings.
 
-> **Project status:** Vault Engine is a personal, alpha-stage system. It has a terminal
+> **Formerly Vault Engine.** Package, folder and tool names still use the old name
+> (`vault-engine`, `vault-curator`, `.vault-engine/`, `vault-stats`), and so do the services of
+> an installation made before the rename. "Vault" also still means your folder of notes.
+
+> **Project status:** Remembrancer is a personal, alpha-stage system. It has a terminal
 > installer for new setups but no stable compatibility guarantee yet. See
 > [CONTRIBUTING.md](CONTRIBUTING.md) before making changes, the
 > [documentation index](docs/README.md) for current guidance, and the
@@ -22,19 +26,20 @@ If you use Obsidian, it comes with a fantastic multi-surface plugin. But nothing
 | --- | --- |
 | Knowledge graph | Typed notes, shared fields, per-type schema overrides, references, defaults, validation, and safe schema evolution |
 | Exhaustive AI graph tools | A discoverable, tiered MCP surface for retrieval, bounded filtering and aggregation, mutation, database management, batch/bulk work, undo, and more; AI can guide you on how to configure your graph, **and** implement the changes |
-| Autonomous curation | Scheduled and on-demand project and topic wikis (with several sub-page templates), automated Vault organization, intelligent entity and field guessing, self-perpetuating knowledge loops |
-| Durable, changeable memory | Memories auto-extract from changing Vault content and conversations, changes in preference tracked as distinct memories, memory editable via Markdown |
+| Autonomous curation | Scheduled and on-demand project and topic wikis (with several sub-page templates), intelligent entity and field guessing, self-perpetuating knowledge loops |
+| Marshal (organizing your notes) | Finds what is still unorganized and works through it with you: notes with no kind, duplicates to merge, missing dates, names with no note. Curator can also type and file new notes on a schedule |
+| Memoranda (facts and memories) | Memories auto-extract from changing Vault content and conversations, changes in preference tracked as distinct memories, memory editable via Markdown |
 | Model agnostic | Mix and match Anthropic, Fireworks, OpenRouter, and OpenAI models for chat and curation, with optional Gemini, Deepgram, Exa, and other bounded integrations where their capabilities fit |
-| Markdown Settings | Configure Vault Engine and Vault Curator behavior by updating local Markdown files; keep bootstrap paths, credentials, and connection details in their documented host-specific stores |
+| Markdown Settings | Configure Engine and Curator behavior by updating local Markdown files; keep bootstrap paths, credentials, and connection details in their documented host-specific stores |
 | Search and retrieval | Hybrid lexical and semantic search across Markdown, Office files, PDFs, images, and audio transcripts |
 | Structured analysis | Bounded `all`/`any` filters, related-node summaries, saved rollups, relative-date windows, percentages, and dependency traversal without turning computed results into editable fields |
 | Evidence and provenance | Optional retained synthesis inputs, output receipts, impact inspection, comparison with current sources, and deliberate composite purge controls |
 | Operational safety | Dry-run previews, undo snapshots, path containment, atomic renders, health diagnostics, backups, and forensic logs |
-| Spend visibility | One ledger for chat, curation, extraction, transcription, and other paid API calls, with CSV exports |
+| Tally (usage and cost) | One ledger for chat, curation, extraction, transcription, and other paid API calls, with CSV exports |
 
 ### ...and for Obsidian users
 
-**Vault Engine for Obsidian**: Search, live query cards, boards, chat, context chips, model selection, provenance inspection, and integrated model discovery and orchestration, inside a single configurable Obsidian plugin.
+**Remembrancer for Obsidian**: Search, live query cards, boards, chat, context chips, model selection, provenance inspection, and integrated model discovery and orchestration, inside a single configurable Obsidian plugin.
 
 
 ## How it fits together
@@ -42,7 +47,7 @@ If you use Obsidian, it comes with a fantastic multi-surface plugin. But nothing
 The Engine is the deterministic center. It takes no initiative of its own: it has been built to listen to AI via MCP and to humans via Markdown, and to carry out what either one asks under the same rules.
 
 Every non-human surface is a client
-of its MCP, including Vault Curator, which is the only service that performs
+of its MCP, including Curator, which is the only service that performs
 open-ended narrative synthesis.
 
 Four rules keep that architecture intact:
@@ -175,15 +180,15 @@ settings notes, transports, and deployment.
 
 ### 4. Add a surface
 
-- Build and install [Vault Engine for Obsidian](packages/obsidian-plugin/README.md)
+- Build and install [Remembrancer for Obsidian](packages/obsidian-plugin/README.md)
   for the desktop UI.
-- Configure [Vault Curator](packages/curator/README.md) for scheduled wiki and
+- Configure [Curator](packages/curator/README.md) for scheduled wiki and
   memory maintenance.
 - Connect any OAuth-capable MCP client to the Engine's `/mcp` endpoint.
 
 ## Limitations
 
-Vault Engine is designed to run on a single computer and does not currently provide any sort of syncing service. Your files can live in a folder synced by a cloud-based file syncing service (e.g. Google Drive, Dropbox, iCloud Drive) or by Obsidian Sync. The exception is Engine's own database: a sync client can corrupt a live SQLite file, so the database and the search-model cache belong outside the synced folder. The installer puts them there when it sees a synced folder; for a manual setup, set `DB_PATH` and `EMBEDDER_MODELS_DIR`.
+Remembrancer is designed to run on a single computer and does not currently provide any sort of syncing service. Your files can live in a folder synced by a cloud-based file syncing service (e.g. Google Drive, Dropbox, iCloud Drive) or by Obsidian Sync. The exception is Engine's own database: a sync client can corrupt a live SQLite file, so the database and the search-model cache belong outside the synced folder. The installer puts them there when it sees a synced folder; for a manual setup, set `DB_PATH` and `EMBEDDER_MODELS_DIR`.
 
 ## Packages
 
@@ -279,12 +284,13 @@ TLS termination, commonly through one Cloudflare Tunnel:
 The Obsidian plugin runs on the user's desktop and connects to those HTTP endpoints.
 Optional provider integrations degrade independently when their keys are absent.
 
-An installation made by `./install.sh` names Engine's unit `vault-engine` instead. To
-update one with `scripts/deploy.sh`, set `ENGINE_SERVICE=vault-engine` (and
-`CURATOR_SERVICE`, empty when Curator is not installed). The script also refuses to run
-unless `PROD_ROOT` is the path of the checkout it runs from, and its smoke step reads the
-services' env files from `~/vault-suite-data` (set `VAULT_SUITE_DATA` for another data
-directory).
+An installation made by `./install.sh` names its units `remembrancer-engine` and
+`remembrancer-curator`, or `vault-engine` and `vault-curator` if it was made before the
+product was renamed. To update one with `scripts/deploy.sh`, set `ENGINE_SERVICE` and
+`CURATOR_SERVICE` to its names (an empty `CURATOR_SERVICE` when Curator is not
+installed). The script also refuses to run unless `PROD_ROOT` is the path of the
+checkout it runs from, and its smoke step reads the services' env files from
+`~/vault-suite-data` (set `VAULT_SUITE_DATA` for another data directory).
 
 `scripts/deploy.sh` runs `npm ci` only when `node_modules` has no record of a completed
 install of the current `package-lock.json` under the current Node ABI, so don't run
@@ -293,8 +299,11 @@ After the restart it waits until Engine and Curator answer on `ENGINE_PORT` and
 `CURATOR_PORT` (default `3334` and `3335`, up to `HEALTH_TIMEOUT` seconds each, default
 180) and prints a unit's log if one doesn't. With `PLUGIN_DIR` set, it also builds the
 Obsidian plugin before the smoke and copies `main.js`, `manifest.json`, and `styles.css`
-there once the services answer. If the install, build, or smoke fails after a pull, it
-prints the command that puts the checkout back on the commit it started from.
+there once the services answer. If that folder is the plugin's own in a vault and is still
+named `plugins/vault-engine`, [move the plugin](packages/obsidian-plugin/README.md#moving-from-the-vault-engine-plugin)
+and point `PLUGIN_DIR` at `plugins/remembrancer` first. If the install, build, or smoke
+fails after a pull, the script prints the command that puts the checkout back on the commit
+it started from.
 
 See the [Engine deployment guide](packages/engine/README.md#deployment).
 

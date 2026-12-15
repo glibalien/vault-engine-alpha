@@ -22,6 +22,8 @@ describe('tasksBoardViews: a starter Tasks board from the vault map (#814)', () 
   it('Today: to do, and scheduled by today, or unscheduled and due by today or never', () => {
     expect(view(views, 'Today')).toEqual({
       kind: 'list', title: 'Today', display_fields: ['priority', 'due'],
+      // Highest priority first (#846).
+      column_sort: { field: 'priority', order: 'desc' },
       query: {
         types: ['task'], limit: 200,
         fields: { status: { one_of: ['open', 'in-progress', 'blocked'] } },
@@ -35,11 +37,11 @@ describe('tasksBoardViews: a starter Tasks board from the vault map (#814)', () 
 
   it('Upcoming, Overdue and By project filter by days that follow today and group as a list can', () => {
     expect(view(views, 'Upcoming')).toMatchObject({
-      kind: 'list', group_by: 'scheduled',
+      kind: 'list', group_by: 'scheduled', column_sort: { field: 'priority', order: 'desc' },
       query: { fields: { status: { one_of: ['open', 'in-progress', 'blocked'] }, scheduled: { gte: '$today', lt: '$today+8d' } } },
     });
     expect(view(views, 'Overdue')).toMatchObject({
-      kind: 'list', display_fields: ['due', 'priority'],
+      kind: 'list', display_fields: ['due', 'priority'], column_sort: { field: 'due', order: 'asc' },
       query: { fields: { status: { one_of: ['open', 'in-progress', 'blocked', 'backlog'] }, due: { lt: '$today' } } },
     });
     expect(view(views, 'By project')).toMatchObject({ kind: 'list', group_by: 'project', display_fields: ['priority', 'scheduled', 'due'] });
@@ -57,7 +59,9 @@ describe('tasksBoardViews: a starter Tasks board from the vault map (#814)', () 
     });
     expect(view(other, 'Today').query).toMatchObject({ types: ['todo'], fields: { state: { one_of: ['todo', 'doing', 'waiting'] } } });
     expect(JSON.stringify(view(other, 'Today').query['where'])).toContain('"planned":{"lt":"$today+1d"}');
-    expect(view(other, 'Overdue')).toMatchObject({ display_fields: ['deadline'], query: { fields: { deadline: { lt: '$today' } } } });
+    expect(view(other, 'Overdue')).toMatchObject({ display_fields: ['deadline'], column_sort: { field: 'deadline', order: 'asc' }, query: { fields: { deadline: { lt: '$today' } } } });
+    // No priority field: no priority order.
+    expect(view(other, 'Today').column_sort).toBeUndefined();
     expect(view(other, 'By project').group_by).toBe('part of');
   });
 
@@ -104,7 +108,7 @@ describe('makeTasksBoard', () => {
 
   it('saves one board named Tasks with the views in order', async () => {
     const c = client(['Reading']);
-    expect(await makeTasksBoard(c as never, V, makeId)).toEqual({ made: true, views: 6 });
+    expect(await makeTasksBoard(c as never, V, makeId)).toEqual({ made: true, views: 6, id: 'new' });
     const saved = c.save.mock.calls[0]![0];
     expect(saved.name).toBe('Tasks');
     expect(saved.cards.map(card => [(card.spec as VizSpec).title, card.layout.order])).toEqual(
@@ -114,7 +118,7 @@ describe('makeTasksBoard', () => {
 
   it('makes no second board of that name, and none without a task kind', async () => {
     const there = client(['tasks ']);
-    expect(await makeTasksBoard(there as never, V, makeId)).toEqual({ made: false, reason: 'exists' });
+    expect(await makeTasksBoard(there as never, V, makeId)).toEqual({ made: false, reason: 'exists', id: 'b0' });
     expect(there.save).not.toHaveBeenCalled();
     const none = client();
     expect(await makeTasksBoard(none as never, { ...V, taskType: null }, makeId)).toEqual({ made: false, reason: 'no-task-kind' });

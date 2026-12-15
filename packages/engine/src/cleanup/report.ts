@@ -259,9 +259,9 @@ const noDate: Check = {
       state: 'checked',
       finding: {
         id: this.id,
-        title: `${kinds.join(' and ')} notes with no date Vault can read`,
+        title: `${kinds.join(' and ')} notes with no readable date`,
         outOf: candidates.length,
-        why: 'Vault cannot tell when these were written, so memories drawn from them cannot be ordered against newer ones.',
+        why: 'Remembrancer cannot tell when these were written, so memories drawn from them cannot be ordered against newer ones.',
         noteIds,
         next: [
           listCall(this.id),

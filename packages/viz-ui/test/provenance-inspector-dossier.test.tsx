@@ -182,7 +182,7 @@ describe('a dossier page', () => {
     const listed = within(group('Listed'));
     expect(listed.getByText('2026-10-07 Quarterly review').closest('li')!.textContent).toContain('meeting list');
     expect(listed.getByText('Northwind contract terms').closest('li')!.textContent).toContain('note list');
-    expect(within(group('Memories')).getByText('Memory #12').closest('li')!.textContent).toContain('rule on what to say');
+    expect(within(group('Memoranda')).getByText('Memory #12').closest('li')!.textContent).toContain('rule on what to say');
     expect(within(group('Past facts')).getByText('Memory #13').closest('li')!.textContent).toContain('past fact');
     expect(within(group('Instructions & format')).getByText('Your name, as the vault’s owner')).toBeTruthy();
   });

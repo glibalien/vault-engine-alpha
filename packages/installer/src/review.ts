@@ -9,7 +9,7 @@ import { EXTRACTION_PROVIDERS, MODEL_PROVIDERS, providerInfo, type ProviderKey }
 import type { StructurePlan } from './structure.js';
 import { installCommands, restartCommand, serviceFileName, type ServiceManager } from './service-manager.js';
 import { count } from './text.js';
-import { CURATOR_UNIT, curatorCommand, ENGINE_UNIT, engineCommand } from './units.js';
+import { curatorCommand, engineCommand, SERVICE_UNITS } from './units.js';
 import { buildVaultMap, vaultMapSettings } from './vault-map.js';
 import type { VaultPlan } from './vault.js';
 
@@ -122,7 +122,7 @@ export function buildReview(input: {
     ...(backup && backup.mode !== 'skip'
       ? [{ path: join(dataDir, 'installer', 'backups') + '/', private: true, purpose: 'a copy of the vault, taken before anything in it changes' }]
       : []),
-    ...[ENGINE_UNIT, ...(curator ? [CURATOR_UNIT] : [])].map(unit => ({
+    ...[SERVICE_UNITS.engine, ...(curator ? [SERVICE_UNITS.curator] : [])].map(unit => ({
       path: installedPath(unit),
       private: false,
       purpose: launchd ? 'launchd agent: runs the service as you while you are logged in' : 'systemd service, installed with sudo',
@@ -132,7 +132,7 @@ export function buildReview(input: {
       ? [{
           path: `${obsidianPluginDir(vault.path)}/`,
           private: false,
-          purpose: `${input.obsidianPlugin ? '' : 'only if you agree at the end: '}the Vault Engine Obsidian plugin (built from this checkout first), connected with its own tokens in data.json (private); a plugin already there is not replaced without asking`,
+          purpose: `${input.obsidianPlugin ? '' : 'only if you agree at the end: '}the Remembrancer Obsidian plugin (built from this checkout first), connected with its own tokens in data.json (private); a plugin already there is not replaced without asking`,
         }]
       : []),
   ];
@@ -140,19 +140,19 @@ export function buildReview(input: {
   // In the order they run: Engine starts, takes any held keys, and only then Curator starts.
   const install = (unit: string) => installCommands(manager, join(unitStaging, serviceFileName(manager, unit)), installedPath(unit), unit)
     .map(command => ({ command }));
-  const sudoCommands: ReviewSummary['sudo_commands'] = install(ENGINE_UNIT);
+  const sudoCommands: ReviewSummary['sudo_commands'] = install(SERVICE_UNITS.engine);
   if (held) {
-    sudoCommands.push({ command: restartCommand(manager, [ENGINE_UNIT]), when: 'after extraction is turned off, to add the held keys' });
+    sudoCommands.push({ command: restartCommand(manager, [SERVICE_UNITS.engine]), when: 'after extraction is turned off, to add the held keys' });
   }
   if (consent) {
-    sudoCommands.push({ command: restartCommand(manager, [ENGINE_UNIT]), when: 'only if you approve attachment extraction' });
+    sudoCommands.push({ command: restartCommand(manager, [SERVICE_UNITS.engine]), when: 'only if you approve attachment extraction' });
   }
-  if (curator) sudoCommands.push(...install(CURATOR_UNIT));
+  if (curator) sudoCommands.push(...install(SERVICE_UNITS.curator));
 
   return {
     services: [
       {
-        unit: ENGINE_UNIT,
+        unit: SERVICE_UNITS.engine,
         user: services.user,
         command: engineCommand({ ...services, port: services.enginePort }),
         port: services.enginePort,
@@ -160,7 +160,7 @@ export function buildReview(input: {
       },
       ...(curator
         ? [{
-            unit: CURATOR_UNIT,
+            unit: SERVICE_UNITS.curator,
             user: services.user,
             command: curatorCommand(services),
             port: services.curatorPort,
@@ -344,7 +344,7 @@ export function renderReview(review: ReviewSummary, manager: ServiceManager = 's
   lines.push(manager === 'launchd' ? 'Commands run as you (no sudo)' : 'Commands run with sudo');
   for (const { command, when } of review.sudo_commands) lines.push(`  ${command}${when ? `  (${when})` : ''}`);
   if (review.vault_changes.length > 0) {
-    lines.push('Vault');
+    lines.push('Remembrancer');
     for (const change of review.vault_changes) lines.push(`  ${change}`);
   }
   lines.push('Settings applied through Engine');

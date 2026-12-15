@@ -5,17 +5,16 @@ import { installerEnvPath, sha256, unitStagingPath } from './configure.js';
 import { EXIT_BLOCKED, EXIT_OK } from './exit.js';
 import type { Host } from './host.js';
 import { installerCommand } from './layout.js';
-import { OBSIDIAN_CURATOR_TOKEN, OBSIDIAN_TOKEN, obsidianPluginDir } from './obsidian.js';
+import { FORMER_OBSIDIAN_PLUGIN_ID, OBSIDIAN_CURATOR_TOKEN, OBSIDIAN_TOKEN, obsidianPluginDir } from './obsidian.js';
 import { withSpinner, type Prompter } from './prompter.js';
 import { curatorRevokeCommand, engineTokenCommand } from './public-access.js';
 import { removeLaunchAgents } from './launchd.js';
-import { plannedManager, plannedServicePath, removalCommands, serviceFileName } from './service-manager.js';
+import { plannedManager, plannedServicePath, plannedUnits, removalCommands, serviceFileName } from './service-manager.js';
 import { runRootCommands, ServicePausedError, unitRemovalCommands } from './services.js';
 import { StateError, statePath, type InstallState } from './state.js';
 import { shellCommand } from './text.js';
 import { revokeCuratorTokens, revokeEngineTokens } from './tokens.js';
 import { undoDeadline } from './undo.js';
-import { CURATOR_UNIT, ENGINE_UNIT } from './units.js';
 
 export interface UninstallDeps {
   host: Host;
@@ -57,7 +56,7 @@ interface Unrevoked {
 export async function runUninstall(deps: UninstallDeps, state: InstallState, dataDir: string): Promise<number> {
   const { host, prompter } = deps;
   const command = (name: string) => installerCommand(host, name, dataDir);
-  prompter.intro('Vault Installer · uninstall');
+  prompter.intro('Remembrancer Installer · uninstall');
   if (resolve(state.plan.data_dir) !== resolve(dataDir)) {
     prompter.outro(`${statePath(dataDir)} records an installation in ${state.plan.data_dir}, so its files are not where it says. Nothing was changed.`);
     return EXIT_BLOCKED;
@@ -92,14 +91,14 @@ export async function runUninstall(deps: UninstallDeps, state: InstallState, dat
       : []),
     `Moves the installer's own files, its saved progress and the configuration with your keys and passwords, to ${aside}.`,
     `Keeps your notes, the backup, and everything else in ${dataDir}.`,
-  ].join('\n'), 'Uninstall Vault');
+  ].join('\n'), 'Uninstall Remembrancer');
   const undoUntil = undoDeadline(state);
   if (undoUntil !== null && deps.now.getTime() < undoUntil.getTime()) {
     prompter.warn(`Organizing your notes changed them. Until about ${undoUntil.toISOString()}, \`${command('undo')}\` can undo that, but only while Engine runs: run it before uninstalling. After that, the backup is the way back.`);
   }
 
   const approved = prompter.interactive
-    ? await prompter.confirm({ message: 'Uninstall Vault? Your notes and the backup stay.', initialValue: false })
+    ? await prompter.confirm({ message: 'Uninstall Remembrancer? Your notes and the backup stay.', initialValue: false })
     : deps.yes;
   if (!approved) {
     prompter.outro(prompter.interactive ? 'Nothing was changed.' : 'Nothing was changed. Run again with --yes to uninstall.');
@@ -108,7 +107,7 @@ export async function runUninstall(deps: UninstallDeps, state: InstallState, dat
 
   try {
     if (manager === 'launchd') await removeLaunchAgents(host, prompter, removingChecks);
-    else await runRootCommands({ host, prompter, sudo: deps.sudo, command: 'uninstall', dataDir }, unitRemovalCommands(removing), 'stop and remove the Vault services');
+    else await runRootCommands({ host, prompter, sudo: deps.sudo, command: 'uninstall', dataDir }, unitRemovalCommands(removing), 'stop and remove the Remembrancer services');
   } catch (error) {
     if (!(error instanceof ServicePausedError)) throw error;
     prompter.outro(`${error.message} Nothing else was changed.`);
@@ -123,15 +122,16 @@ export async function runUninstall(deps: UninstallDeps, state: InstallState, dat
   const unrevoked = plugin ? await revokePluginTokens(host, prompter, state.plan) : [];
   await moveAside(files, dataDir, aside, command('uninstall'));
   prompter.note((await leftBehind(host, state, dataDir, aside, units, { plugin, unrevoked })).join('\n'), 'What is left');
-  prompter.outro(`Vault is uninstalled. Once you have removed what you no longer need from the list above, \`${command('install')}\` can install it again.`);
+  prompter.outro(`Remembrancer is uninstalled. Once you have removed what you no longer need from the list above, \`${command('install')}\` can install it again.`);
   return EXIT_OK;
 }
 
 async function checkUnits(host: Host, state: InstallState): Promise<UnitCheck[]> {
   const { plan, stages } = state;
+  const units = plannedUnits(plan.services);
   const candidates = [
-    { unit: CURATOR_UNIT, installed: Boolean(plan.curator && stages.curator) },
-    { unit: ENGINE_UNIT, installed: Boolean(stages.engine) },
+    { unit: units.curator, installed: Boolean(plan.curator && stages.curator) },
+    { unit: units.engine, installed: Boolean(stages.engine) },
   ];
   const checks: UnitCheck[] = [];
   const manager = plannedManager(plan.services);
@@ -156,7 +156,8 @@ async function checkUnits(host: Host, state: InstallState): Promise<UnitCheck[]>
 function addedPlugin(state: InstallState): string | null {
   const outcome = state.stages.handoff?.obsidian_plugin;
   const vault = state.plan.vault?.path;
-  return vault && (outcome === 'installed' || outcome === 'installing') ? obsidianPluginDir(vault) : null;
+  if (!vault || (outcome !== 'installed' && outcome !== 'installing')) return null;
+  return obsidianPluginDir(vault, state.stages.handoff?.obsidian_plugin_id ?? FORMER_OBSIDIAN_PLUGIN_ID);
 }
 
 /**
@@ -269,7 +270,7 @@ async function leftBehind(
     lines.push(`- Engine's settings notes in ${join(vault, plan.vault.settings_dir)}. A new install that keeps its settings in the same folder starts from them.`);
   }
   if (obsidian.plugin && await host.pathExists(obsidian.plugin)) {
-    lines.push(`- The Vault Engine plugin the installer added to Obsidian, in ${obsidian.plugin}${obsidian.unrevoked.length === 0 ? ', with its tokens revoked' : ''}. To remove it, uninstall it in Obsidian (Settings → Community plugins), or delete its folder: ${shellCommand(['rm', '-rf', obsidian.plugin])}`);
+    lines.push(`- The Remembrancer plugin the installer added to Obsidian, in ${obsidian.plugin}${obsidian.unrevoked.length === 0 ? ', with its tokens revoked' : ''}. To remove it, uninstall it in Obsidian (Settings → Community plugins), or delete its folder: ${shellCommand(['rm', '-rf', obsidian.plugin])}`);
   }
   for (const token of obsidian.unrevoked) {
     lines.push(`- The Obsidian plugin's token on ${token.service}, which could not be revoked (${token.reason}). Revoke it with: ${token.command}`);

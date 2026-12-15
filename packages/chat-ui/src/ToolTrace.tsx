@@ -19,7 +19,7 @@ const TOOL_LABELS: Record<string, string> = {
   'update-node': 'Update note',
   'delete-node': 'Delete note',
   'vault-stats': 'Check vault',
-  'usage-report': 'Review usage and cost',
+  'usage-report': 'Check the Tally (usage and cost)',
   'project-evidence': 'Review project evidence',
   'inspect-provenance': 'Check note history',
   'find-affected-outputs': 'Find affected notes',

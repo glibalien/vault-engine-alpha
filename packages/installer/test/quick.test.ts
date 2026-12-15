@@ -69,7 +69,7 @@ async function quickPlan(
     deps(() => replay.prompter, options.host),
   );
   expect({ code, stderr: run.output.stderr }).toEqual({ code: EXIT_OK, stderr: '' });
-  const map = replay.notes.find(note => note.title === 'What Vault found in your notes')?.message ?? '';
+  const map = replay.notes.find(note => note.title === 'What Remembrancer found in your notes')?.message ?? '';
   return { report: JSON.parse(await readFile(out, 'utf8')), map, infos, warnings, ...replay };
 }
 
@@ -119,7 +119,7 @@ describe('quick setup', () => {
     // The map is shown with no question, the folders left out on it.
     expect(map).toContain('  projects:  project (2 notes)');
     expect(map).toContain('  companies: none');
-    expect(map).toContain('Folders\n  settings notes: Settings/   wiki pages: Wikis/\n  topic notes, if you install Curator: Topics/\n  left out (Vault does not read them): Templates/');
+    expect(map).toContain('Folders\n  settings notes: Settings/   wiki pages: Wikis/\n  topic notes, if you install Curator: Topics/\n  left out (Remembrancer does not read them): Templates/');
     expect(map).not.toContain('chosen in the last step');
     // Each step that took its defaults says what it took.
     expect(infos).toEqual([
@@ -141,7 +141,7 @@ describe('quick setup', () => {
     expect(report.structure.types).toEqual([]);
     expect(report.structure.roles).toEqual({ project: null, task: null, meeting: null, person: null, company: null });
     expect(report.vault_map.status).toMatchObject({ project: { field: null }, task: { field: null } });
-    expect(report.vault_map.fields).toEqual({ due: null, date: null, people: null, company: null, priority: null, scheduled: null });
+    expect(report.vault_map.fields).toEqual({ due: null, date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null });
     expect(map).toContain('What kind a note is\n  Not set: your notes stay as they are, without kinds.');
     expect(withoutExtraction(report)).toEqual(withoutExtraction(await headlessPlan({ vault: { path: root }, providers: { anthropic: 'env:ANTHROPIC_API_KEY' } })));
   });
@@ -181,7 +181,7 @@ describe('quick setup', () => {
       'providers.anthropic': [FROM_ENV],
     });
 
-    expect(rejections).toEqual(['The "type" line holds no value Vault can use as a kind.']);
+    expect(rejections).toEqual(['The "type" line holds no value Remembrancer can use as a kind.']);
     expect(asked).toEqual(['vault.path', 'structure.source', 'providers', 'providers.anthropic']);
     expect(report.structure.source).toBe('none');
   });

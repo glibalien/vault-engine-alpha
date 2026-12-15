@@ -1,5 +1,8 @@
 import { calendarZone, dayKeyInZone, parseDayKey } from './calendar-grid.js';
-import { fieldText } from './viz-state.js';
+import { fieldText, priorityTone, type PriorityTone } from './viz-state.js';
+
+// The priority words and their ranks live with the other value meanings (#846: a sort reads them too).
+export { priorityTone, type PriorityTone };
 import { taskCheckboxOn, type ViewVocabulary } from './view-vocabulary.js';
 
 /**
@@ -22,8 +25,6 @@ export interface TaskFacts {
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
-/** How a priority value is drawn: a dot by rank, `other` for a value the chip has no rank for. */
-export type PriorityTone = 'low' | 'normal' | 'high' | 'urgent' | 'other';
 
 export interface TaskChipState {
   /** The status value, as text; empty when none. */
@@ -44,19 +45,6 @@ export interface TaskChipState {
   /** The notes the task's blocked-by field links to, as written; empty when the vault names no
    *  such field. Whether any of them still blocks it is the reader's to look up (openBlockers). */
   readonly blockedBy: readonly string[];
-}
-
-/** Common priority words by rank. Vaults name priorities their own way; a value not here gets a
- *  neutral dot and its name on hover. */
-const PRIORITY_TONES: Readonly<Record<string, PriorityTone>> = {
-  lowest: 'low', low: 'low', minor: 'low', trivial: 'low',
-  normal: 'normal', medium: 'normal', moderate: 'normal', default: 'normal',
-  high: 'high', major: 'high', important: 'high',
-  highest: 'urgent', urgent: 'urgent', critical: 'urgent', blocker: 'urgent', asap: 'urgent',
-};
-
-export function priorityTone(value: string): PriorityTone {
-  return PRIORITY_TONES[value.trim().toLowerCase()] ?? 'other';
 }
 
 /** Today's YYYY-MM-DD in the configured zone (the viewer's when none), as the calendar takes days. */

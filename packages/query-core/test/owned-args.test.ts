@@ -183,17 +183,19 @@ describe("promoteFragments", () => {
     expect(remaining[0]!.payload).toEqual({ ne: 5 });
     expect(remaining[0]!.fieldName).toBe("estimate");
   });
-  it("never turns a day that follows today into a date chip: the bound stays the caller's (#814)", () => {
+  it("a day that follows today is a bound the date chip holds as written (#814, #846)", () => {
     const dated: Schema = { ...schema, fields: [...schema.fields, field("due", { type: "date" })] };
-    // Both bounds follow today: nothing to edit as dates, so the whole filter stays as it is.
-    const both = frags({ fields: { due: { gte: "$today", lte: "$today+7d" } } });
-    expect(promoteFragments(both, dated, new Set())).toEqual({ remaining: both, added: [] });
-    // One fixed bound becomes the chip's; the other stays a fixed chip beside it.
+    // Both bounds follow today: the chip edits them, as days, and nothing is left fixed.
+    const both = promoteFragments(frags({ fields: { due: { gte: "$today", lte: "$today+7d" } } }), dated, new Set());
+    expect(both).toEqual({ remaining: [], added: [{ field: "due", state: { gte: "$today", lte: "$today+7d" } }] });
+    // A date and a day mix in one chip.
     const mixed = promoteFragments(frags({ fields: { due: { gte: "2026-12-01", lte: "$today" } } }), dated, new Set());
-    expect(mixed.added).toEqual([{ field: "due", state: { gte: "2026-12-01", lte: "" } }]);
-    expect(mixed.remaining.map(f => [f.fieldName, f.payload])).toEqual([["due", { lte: "$today" }]]);
-    // The fixed chip reads as what the day means.
-    expect(summarizeFragment(mixed.remaining[0]!).label).toBe("due ≤ today");
+    expect(mixed).toEqual({ remaining: [], added: [{ field: "due", state: { gte: "2026-12-01", lte: "$today" } }] });
+    // An operator the range can't hold (`lt`) stays a fixed chip beside it, read as what the day means.
+    const strict = promoteFragments(frags({ fields: { due: { gte: "$today", lt: "$today+8d" } } }), dated, new Set());
+    expect(strict.added).toEqual([{ field: "due", state: { gte: "$today", lte: "" } }]);
+    expect(strict.remaining.map(f => [f.fieldName, f.payload])).toEqual([["due", { lt: "$today+8d" }]]);
+    expect(summarizeFragment(strict.remaining[0]!).label).toBe("due < today + 8 days");
     const labels = frags({ fields: { a: { lt: "$today+1d" }, b: { gte: "$today-1d" }, c: { lt: "$today+8d" }, d: { gt: "$today-30d" } } })
       .map(f => summarizeFragment(f).label);
     expect(labels).toEqual(["a < tomorrow", "b ≥ yesterday", "c < today + 8 days", "d > today − 30 days"]);

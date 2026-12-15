@@ -151,7 +151,7 @@ describe('runVaultStage', () => {
     const { result, lines } = await plan({ path: root, wiki_dir: 'Topics' });
 
     expect([result.wikiDir, result.topicDir]).toEqual(['Topics', 'Vault Topics']);
-    expect(lines.some(line => line.includes('Topics/ overlaps the wiki folder, Topics/, so Vault Curator needs another folder'))).toBe(true);
+    expect(lines.some(line => line.includes('Topics/ overlaps the wiki folder, Topics/, so Curator needs another folder'))).toBe(true);
   });
 
   it('detects sync clients through a symlinked vault path', async () => {
@@ -241,9 +241,9 @@ describe('runVaultStage', () => {
     const root = await makeTree({ 'Notes/Note.md': '# Note\n', 'code/docs/Guide.md': '# Guide\n' });
     const checkout = join(root, 'code');
 
-    await expect(plan({ path: checkout }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This folder is the Vault Engine code checkout/);
-    await expect(plan({ path: join(checkout, 'docs') }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This folder is inside the Vault Engine code checkout/);
-    await expect(plan({ path: root }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: The Vault Engine code checkout .* is inside this folder/);
+    await expect(plan({ path: checkout }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This folder is the Remembrancer code checkout/);
+    await expect(plan({ path: join(checkout, 'docs') }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This folder is inside the Remembrancer code checkout/);
+    await expect(plan({ path: root }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: The Remembrancer code checkout .* is inside this folder/);
     await expect(plan({ path: join(root, 'Notes') }, {}, undefined, checkout)).resolves.toBeDefined();
   });
 
@@ -356,7 +356,7 @@ describe('runVaultStage interactively', () => {
     );
 
     expect(starts).toEqual([undefined, undefined]);
-    expect(rejections).toEqual([expect.stringContaining('is the Vault Engine code checkout')]);
+    expect(rejections).toEqual([expect.stringContaining('is the Remembrancer code checkout')]);
     expect(result.path).toBe(join(await realpath(root), 'Notes'));
   });
 
@@ -412,7 +412,7 @@ describe('runVaultStage interactively', () => {
       { repoRoot: checkout },
     );
 
-    expect(rejections).toEqual([expect.stringContaining('inside the Vault Engine code checkout')]);
+    expect(rejections).toEqual([expect.stringContaining('inside the Remembrancer code checkout')]);
     expect(confirms).toEqual([true]);
     expect(await realFilesystemHost().pathExists(join(checkout, 'Notes'))).toBe(false);
     expect(result.path).toBe(join(await realpath(root), 'Vault'));

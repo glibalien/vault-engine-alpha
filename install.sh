@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Vault Engine and Vault Curator from this checkout: check the prerequisites,
+# Install Remembrancer (Engine and Curator) from this checkout: check the prerequisites,
 # install dependencies and build, then run the terminal installer, which asks every
 # question and changes nothing until you approve its review.
 #
@@ -38,7 +38,7 @@ AGAIN="$(printf %q "$REPO_ROOT/install.sh")$(printf ' %q' "$@")"
 os="$(uname -s)"
 case "$os" in
   Linux | Darwin) ;;
-  *) fail "Vault Suite installs on Linux with systemd, and on macOS on Apple Silicon." ;;
+  *) fail "Remembrancer installs on Linux with systemd, and on macOS on Apple Silicon." ;;
 esac
 
 # Asking for the help or the version installs nothing (the installer answers those before
@@ -55,12 +55,12 @@ fi
 # installer's preflight checks everything again and stays the authority.
 if [ -n "$checks" ] && [ "$os" = Darwin ]; then
   command -v launchctl > /dev/null 2>&1 \
-    || fail "Vault Suite runs Engine and Curator as launchd agents, and launchctl was not found."
+    || fail "Remembrancer runs Engine and Curator as launchd agents, and launchctl was not found."
   [ "$(id -u)" != 0 ] \
     || warn "running as root. Run install.sh as the user who will own the vault; the services run as that user while they are logged in."
 elif [ -n "$checks" ]; then
   { command -v systemctl > /dev/null 2>&1 && [ "$(systemctl is-system-running 2> /dev/null)" != offline ]; } \
-    || fail "Vault Suite runs Engine and Curator as systemd services, and this system is not running systemd."
+    || fail "Remembrancer runs Engine and Curator as systemd services, and this system is not running systemd."
   [ "$(id -u)" != 0 ] \
     || warn "running as root. Run install.sh as the user who will own the vault and the services; it asks for sudo only when it installs them."
 fi
@@ -97,7 +97,7 @@ command -v npm > /dev/null 2>&1 || fail "npm, which comes with Node.js, is requi
 if [ "$os" = Darwin ]; then
   arch="$(node -p process.arch)"
   [ "$arch" = arm64 ] \
-    || fail "Node.js here runs as $arch. Engine's local search model has no build for Intel Macs, so Vault Suite needs an Apple Silicon Mac and the arm64 Node.js $want."
+    || fail "Node.js here runs as $arch. Engine's local search model has no build for Intel Macs, so Remembrancer needs an Apple Silicon Mac and the arm64 Node.js $want."
 fi
 
 if [ -n "$checks" ]; then
@@ -115,7 +115,7 @@ if [ -n "$checks" ]; then
         server.once("error", () => process.exit(1));
         server.listen({ port: Number(process.argv[1]), host: "127.0.0.1", exclusive: true }, () => server.close());
       ' "$port" \
-        || fail "port $port is in use. Another program, or an earlier Vault installation, is listening there. Stop it, or choose other ports with --engine-port and --curator-port."
+        || fail "port $port is in use. Another program, or an earlier installation, is listening there. Stop it, or choose other ports with --engine-port and --curator-port."
     done
   fi
   free="$(node -p 'const disk = require("node:fs").statfsSync(process.argv[1]); (disk.bavail * disk.bsize / 1024 ** 3).toFixed(1)' "$REPO_ROOT" 2> /dev/null)" || free=''

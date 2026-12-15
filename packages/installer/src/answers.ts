@@ -86,6 +86,10 @@ export const AnswersSchema = z.object({
       company: FieldNameAnswerSchema,
       priority: FieldNameAnswerSchema,
       scheduled: FieldNameAnswerSchema,
+      /** The task tools' lines (#844), read only with a task kind. */
+      taskProject: FieldNameAnswerSchema,
+      taskBlockedBy: FieldNameAnswerSchema,
+      taskCompleted: FieldNameAnswerSchema,
     }).strict().optional(),
     /** A field that needs review -> how to store it; a field left out stays unmanaged. */
     review_fields: z.record(z.string(), z.enum(['unmanaged', 'text', 'dominant'])).optional(),

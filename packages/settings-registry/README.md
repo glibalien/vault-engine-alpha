@@ -1,7 +1,7 @@
 # @vault/settings-registry
 
 `@vault/settings-registry` is the static schema for every behavioral setting in the
-Vault Engine suite. It defines domains, keys, value types, defaults, reload behavior,
+Remembrancer suite. It defines domains, keys, value types, defaults, reload behavior,
 first-boot environment seeds, and model-catalog wire types.
 
 The package has zero runtime dependencies. It validates values and computes effective
@@ -12,10 +12,10 @@ Markdown. Engine and Curator own those effects.
 
 | Domain | Primary owner | Examples |
 | --- | --- | --- |
-| `engine` | Vault Engine | backups, retention, exclusions, normalization, vision, memory consolidation |
-| `wiki` | Vault Engine wiki primitives | sub-page cap, live section caps, related sections |
+| `engine` | Engine | backups, retention, exclusions, normalization, vision, memory consolidation |
+| `wiki` | Engine wiki primitives | sub-page cap, live section caps, related sections |
 | `chat` | Chat hosts | default/title/viz models, context budget, step limit, prompt text |
-| `curator` | Vault Curator | synthesis models, sweep timing, wiki policy, memory and organization controls |
+| `curator` | Curator | synthesis models, sweep timing, wiki policy, memory and organization controls |
 | `vault` | Every package (Engine stores it) | the vault's vocabulary: kinds of notes, fields, status meaning, folders |
 
 ### Which note shows a setting

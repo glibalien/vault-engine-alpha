@@ -1,6 +1,6 @@
 # @vault/bench
 
-`@vault/bench` is the standalone model-orchestration benchmark for Vault Engine chat.
+`@vault/bench` is the standalone model-orchestration benchmark for Remembrancer chat.
 It extracts recorded assistant turns from the Engine conversation store, samples them
 by interaction shape, and replays the same histories against candidate catalog models
 using the production [`@vault/chat-core`](../chat-core/README.md) loop.

@@ -1090,7 +1090,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
       )}
       {state.capability === 'unsupported' && (
         <div className="vp-empty">
-          <h3>Update Vault Engine to use this panel</h3>
+          <h3>Update Engine to use this panel</h3>
           <p>This Engine version doesn’t keep wiki build records.</p>
         </div>
       )}
@@ -1267,12 +1267,12 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
                 {renderRows(groups.mentioned)}
               </Group>
               <Group
-                title="Memories"
+                title="Memoranda"
                 count={groups.memories.length}
                 hint={
                   inBuildOrder(groups.memories)
-                    ? 'Facts and preferences from your memory store, in the order Curator was given them.'
-                    : 'Facts and preferences from your memory store, newest first.'
+                    ? 'Your memories: facts and preferences, in the order Curator was given them.'
+                    : 'Your memories: facts and preferences, newest first.'
                 }
                 defaultOpen={hasMatch(groups.memories)}
                 onOpen={() => state.loadSnippets(groups.memories.map((row) => row.primary.id))}

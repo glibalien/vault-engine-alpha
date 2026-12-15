@@ -7,8 +7,8 @@ import { renderCuratorPlist, renderEnginePlist } from './launchd.js';
 import { providerInfo, type ProviderKey } from './providers.js';
 import type { PlanReport } from './report.js';
 import { Secret } from './secret.js';
-import { envDialect, plannedManager, serviceFileName } from './service-manager.js';
-import { CURATOR_UNIT, ENGINE_UNIT, renderCuratorUnit, renderEngineUnit, type ServiceSpec } from './units.js';
+import { envDialect, plannedManager, plannedUnits, serviceFileName } from './service-manager.js';
+import { renderCuratorUnit, renderEngineUnit, type ServiceSpec } from './units.js';
 
 export class ConfigureError extends Error {
   override readonly name = 'ConfigureError';
@@ -73,6 +73,7 @@ export function prepareConfiguration(input: {
   const dataDir = plan.data_dir;
   const { services, review } = plan;
   const manager = plannedManager(services);
+  const units = plannedUnits(services);
   const dialect = envDialect(manager);
   const staged = (unit: string) => unitStagingPath(dataDir, serviceFileName(manager, unit));
   const renderEngine = manager === 'launchd' ? renderEnginePlist : renderEngineUnit;
@@ -109,6 +110,7 @@ export function prepareConfiguration(input: {
 
   const spec = (unit: string, port: number): ServiceSpec => ({
     unit,
+    engineUnit: units.engine,
     user: services.user,
     nodePath: services.node_path,
     repoRoot: plan.repo_root,
@@ -119,18 +121,18 @@ export function prepareConfiguration(input: {
     {
       path: engineEnvPath(dataDir),
       content: renderEnvFile([
-        'Vault Engine, written by vault-installer. Keys and the owner password are secrets.',
+        'Remembrancer Engine, written by vault-installer. Keys and the owner password are secrets.',
         ...(seedOnly ? [SEED_ONLY_COMMENT] : []),
       ], engineEnv, dialect),
     },
-    { path: staged(ENGINE_UNIT), content: renderEngine(spec(ENGINE_UNIT, services.engine_port)) },
+    { path: staged(units.engine), content: renderEngine(spec(units.engine, services.engine_port)) },
   ];
   if (plan.curator) {
     files.push(
       {
         path: curatorEnvPath(dataDir),
         content: renderEnvFile([
-          'Vault Curator, written by vault-installer. Keys and the owner password are secrets.',
+          'Remembrancer Curator, written by vault-installer. Keys and the owner password are secrets.',
           'ENGINE_TOKEN is added once Engine is running and has minted it.',
         ], [
           // Engine listens on IPv4 loopback only, and `localhost` can resolve to ::1 first.
@@ -143,7 +145,7 @@ export function prepareConfiguration(input: {
           ...review.env_keys.curator.map(name => ({ name, value: secretFor(name, 'curatorEnv') })),
         ], dialect),
       },
-      { path: staged(CURATOR_UNIT), content: renderCurator(spec(CURATOR_UNIT, services.curator_port)) },
+      { path: staged(units.curator), content: renderCurator(spec(units.curator, services.curator_port)) },
     );
   }
   if (held.length > 0) {

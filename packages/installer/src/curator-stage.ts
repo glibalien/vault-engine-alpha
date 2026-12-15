@@ -8,7 +8,7 @@ import type { Secret } from './secret.js';
 import { ServiceError, type ServiceBackend } from './services.js';
 import { saveState, type InstallState } from './state.js';
 import { INSTALLER_CURATOR_TOKEN, mintCuratorToken } from './tokens.js';
-import { CURATOR_UNIT } from './units.js';
+import { plannedUnits } from './service-manager.js';
 
 export interface CuratorStageDeps extends Pick<EngineStageDeps, 'readyTimeoutMs' | 'pollMs'> {
   host: Host;
@@ -47,8 +47,9 @@ export async function runCuratorStage(deps: CuratorStageDeps, state: InstallStat
   await saveState(path, state);
 
   const port = plan.services.curator_port;
-  await deps.backend.start(CURATOR_UNIT);
-  await waitUntilAnswering(deps, port, { unit: CURATOR_UNIT, name: 'Curator', first: 'it connects to Engine first' });
+  const unit = plannedUnits(plan.services).curator;
+  await deps.backend.start(unit);
+  await waitUntilAnswering(deps, port, { unit, name: 'Curator', first: 'it connects to Engine first' });
 
   const status = await readCuratorStatus(deps, plan);
 
@@ -64,7 +65,7 @@ export async function runCuratorStage(deps: CuratorStageDeps, state: InstallStat
   if (mismatched.length > 0) {
     throw new ServiceError([
       `Curator reaches Engine but does not read the approved settings: ${mismatched.join('; ')}.`,
-      `Check Curator's settings with Engine's get-settings and its log (${deps.backend.logCommand(CURATOR_UNIT)}), then run the install again.`,
+      `Check Curator's settings with Engine's get-settings and its log (${deps.backend.logCommand(unit)}), then run the install again.`,
     ].join('\n'));
   }
 

@@ -2,7 +2,7 @@ import { audioPricingFor, pricingForExact } from '@vault/pricing';
 import { isModelProvider, PROVIDERS } from '@vault/settings-registry';
 import { engineEnvPath } from './configure.js';
 import { EngineToolError, type EngineCall } from './engine-client.js';
-import { waitUntilAnswering, type EngineStageDeps } from './engine-stage.js';
+import { engineService, waitUntilAnswering, type EngineStageDeps } from './engine-stage.js';
 import type { Host } from './host.js';
 import type { Prompter } from './prompter.js';
 import type { PlanReport } from './report.js';
@@ -10,7 +10,6 @@ import { dollars } from './review.js';
 import type { ServiceBackend } from './services.js';
 import { saveState, StateError, type InstallState } from './state.js';
 import { count } from './text.js';
-import { ENGINE_UNIT } from './units.js';
 
 /** Engine applies each domain's patch on its own; this order keeps model references last. */
 const DOMAIN_ORDER = ['engine', 'vault', 'wiki', 'chat', 'curator'];
@@ -203,11 +202,12 @@ async function restartForExtraction(deps: SettingsStageDeps, state: InstallState
   // The real clock, not the install's: it is compared with when Engine's process started.
   record.restart_requested_at ??= new Date().toISOString();
   await saveState(path, state);
-  const started = await deps.backend.startedAt(ENGINE_UNIT);
+  const engine = engineService(plan.services);
+  const started = await deps.backend.startedAt(engine.unit);
   if (started === null || started.getTime() < Date.parse(record.restart_requested_at)) {
-    await deps.backend.restart(ENGINE_UNIT);
+    await deps.backend.restart(engine.unit);
   }
-  await waitUntilAnswering(deps, plan.services.engine_port);
+  await waitUntilAnswering(deps, plan.services.engine_port, engine);
 
   const { extractors } = await (await deps.engine())<{ extractors?: ExtractorStatus }>('vault-stats');
   const keys = plan.review.env_keys.engine_first_boot;
@@ -227,7 +227,7 @@ async function restartForExtraction(deps: SettingsStageDeps, state: InstallState
       : missing.length > 0 ? `does not have ${missing.join(', ')}` : `does not read images with ${vision}`;
     throw new SettingsError([
       `Engine restarted but ${problem}.`,
-      `Check ${engineEnvPath(plan.data_dir)} and Engine's log (${deps.backend.logCommand(ENGINE_UNIT)}), then run the install again.`,
+      `Check ${engineEnvPath(plan.data_dir)} and Engine's log (${deps.backend.logCommand(engine.unit)}), then run the install again.`,
     ].join(' '));
   }
   record.engine_restarted = true;

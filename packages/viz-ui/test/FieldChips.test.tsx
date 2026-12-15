@@ -609,6 +609,62 @@ describe("FieldChips — date chip", () => {
     expect(onSetChip).toHaveBeenCalledOnce();
     expect(onSetChip).toHaveBeenCalledWith("due", { gte: "2026-01-01", lte: "2026-06-30" });
   });
+
+  // #846: a bound can be a day counted from today, which Engine reads each time the view runs.
+  const dateChips = (state: Record<string, unknown>, onSetChip = vi.fn()) => {
+    const utils = render(
+      <FieldChips
+        schema={TASK_SCHEMA}
+        chips={[{ field: "due", state }]}
+        addableFields={[]}
+        fragments={[]}
+        onAddChip={vi.fn()}
+        onSetChip={onSetChip}
+        onRemoveChip={vi.fn()}
+        onRemoveFragment={vi.fn()}
+      />,
+    );
+    return { ...utils, onSetChip };
+  };
+
+  it("makes \"due in the next 7 days\" from the editor: today to 7 days from today (#846)", () => {
+    const { onSetChip, rerender } = dateChips({ gte: "", lte: "" });
+    fireEvent.change(screen.getByLabelText("from: kind of day"), { target: { value: "today" } });
+    expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "$today", lte: "" });
+
+    const next = vi.fn();
+    rerender(
+      <FieldChips schema={TASK_SCHEMA} chips={[{ field: "due", state: { gte: "$today", lte: "" } }]} addableFields={[]} fragments={[]}
+        onAddChip={vi.fn()} onSetChip={next} onRemoveChip={vi.fn()} onRemoveFragment={vi.fn()} />,
+    );
+    // Today has no date to pick.
+    expect(screen.queryByLabelText("from")).toBeNull();
+    fireEvent.change(screen.getByLabelText("to: kind of day"), { target: { value: "ahead" } });
+    expect(next).toHaveBeenLastCalledWith("due", { gte: "$today", lte: "$today+1d" });
+  });
+
+  it("shows a saved day as its count, and a new count replaces it; an unfinished count waits (#846)", () => {
+    const { onSetChip } = dateChips({ gte: "$today-3d", lte: "$today+7d" });
+    expect((screen.getByLabelText("from: kind of day") as HTMLSelectElement).value).toBe("ago");
+    expect((screen.getByLabelText("from: days") as HTMLInputElement).value).toBe("3");
+    expect((screen.getByLabelText("to: kind of day") as HTMLSelectElement).value).toBe("ahead");
+    expect(screen.getByLabelText("to: days").getAttribute("title")).toBe("today + 7 days");
+
+    fireEvent.change(screen.getByLabelText("to: days"), { target: { value: "14" } });
+    expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "$today-3d", lte: "$today+14d" });
+    fireEvent.change(screen.getByLabelText("from: days"), { target: { value: "10" } });
+    expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "$today-10d", lte: "$today+7d" });
+    onSetChip.mockClear();
+    for (const typing of ["", "0", "1.5", "10000"]) fireEvent.change(screen.getByLabelText("from: days"), { target: { value: typing } });
+    expect(onSetChip).not.toHaveBeenCalled();
+  });
+
+  it("goes back to a date, which leaves the bound open until one is picked (#846)", () => {
+    const { onSetChip } = dateChips({ gte: "$today", lte: "2026-06-30" });
+    expect((screen.getByLabelText("to") as HTMLInputElement).value).toBe("2026-06-30");
+    fireEvent.change(screen.getByLabelText("from: kind of day"), { target: { value: "date" } });
+    expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "", lte: "2026-06-30" });
+  });
 });
 
 // ---- link chip ----

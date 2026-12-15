@@ -1,8 +1,7 @@
 import { join } from 'node:path';
 import type { InstallState } from './state.js';
 import { shellCommand } from './text.js';
-import { plannedManager, restartCommand } from './service-manager.js';
-import { CURATOR_UNIT, ENGINE_UNIT } from './units.js';
+import { plannedManager, plannedUnits, restartCommand } from './service-manager.js';
 
 /**
  * The command that mints (or, with `revoke`, revokes) an Engine service token named
@@ -39,13 +38,14 @@ export function publicAccessGuide(plan: InstallState['plan'], generatedAt: Date)
   const engineEnv = join(plan.data_dir, 'engine.env');
   const curatorEnv = join(plan.data_dir, 'curator.env');
   const manager = plannedManager(plan.services);
-  const restart = restartCommand(manager, curator ? [ENGINE_UNIT, CURATOR_UNIT] : [ENGINE_UNIT]);
+  const units = plannedUnits(plan.services);
+  const restart = restartCommand(manager, curator ? [units.engine, units.curator] : [units.engine]);
   // The Mac app's command line needs no sudo; Linux's tailscaled does.
   const tailscale = manager === 'launchd' ? 'tailscale' : 'sudo tailscale';
   const tokenCommand = (name: string, revoke = false) => engineTokenCommand(plan, name, revoke);
   const hosts = curator ? 'engine.example.com and curator.example.com' : 'engine.example.com';
 
-  return `# Reaching Vault Suite from the internet
+  return `# Reaching Remembrancer from the internet
 
 Written by vault-installer on ${generatedAt.toISOString().slice(0, 10)} for this machine. **Nothing here has been
 done for you.** The installer never installs a tunnel, changes DNS, opens a port, or
@@ -57,7 +57,7 @@ hostnames.
 
 ## 1. Do you need it?
 
-- **No** for Obsidian on this machine: the Vault Engine plugin talks to
+- **No** for Obsidian on this machine: the Remembrancer plugin talks to
   http://localhost:${enginePort}.
 - **Yes** for Claude.ai or ChatGPT connectors, phones, and other machines.
 
@@ -77,7 +77,7 @@ Give each service its own hostname (or port), and put exactly one proxy in front
 ### Cloudflare Tunnel
 
 1. Install \`cloudflared\`, then run \`cloudflared tunnel login\` and
-   \`cloudflared tunnel create vault-suite\`.
+   \`cloudflared tunnel create remembrancer\`.
 2. In the tunnel's configuration (\`~/.cloudflared/config.yml\`):
 
    \`\`\`yaml
@@ -91,7 +91,7 @@ ${curator ? `     - hostname: curator.example.com
 ` : ''}     - service: http_status:404
    \`\`\`
 
-3. Point the hostname${curator ? 's' : ''} at the tunnel: \`cloudflared tunnel route dns vault-suite engine.example.com\`${curator ? `
+3. Point the hostname${curator ? 's' : ''} at the tunnel: \`cloudflared tunnel route dns remembrancer engine.example.com\`${curator ? `
    and the same for curator.example.com` : ''}. Then run the tunnel as a service, as Cloudflare's
    documentation describes.
 

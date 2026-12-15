@@ -84,7 +84,7 @@ describe('runCli plan', () => {
     expect(report.vault_map.off).toContainEqual(expect.stringContaining('Projects have no status field'));
     expect(report.structure.source_fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(report.preflight.map((check: { id: string }) => check.id)).toContain('ports');
-    expect(output.stderr).toContain('Vault Installer · practice run');
+    expect(output.stderr).toContain('Remembrancer Installer · practice run');
   });
 
   it('plans an empty folder with every kind none', async () => {

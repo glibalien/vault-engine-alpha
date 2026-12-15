@@ -162,8 +162,11 @@ export function detectDailyNoteType(typeNames: readonly string[]): string | null
 }
 
 /** The map's other field names, each a line the notes have or none. */
-export const MAP_FIELDS = ['due', 'date', 'people', 'company', 'priority', 'scheduled'] as const;
+export const MAP_FIELDS = ['due', 'date', 'people', 'company', 'priority', 'scheduled', 'taskProject', 'taskBlockedBy', 'taskCompleted'] as const;
 export type MapField = typeof MAP_FIELDS[number];
+
+/** The lines only the task tools read (#814, #844). */
+export const TASK_TOOL_FIELDS: ReadonlySet<MapField> = new Set(['taskProject', 'taskBlockedBy', 'taskCompleted']);
 
 /** Each field's key in the `vault` settings domain. */
 export const MAP_FIELD_KEYS: Record<MapField, string> = {
@@ -173,6 +176,10 @@ export const MAP_FIELD_KEYS: Record<MapField, string> = {
   company: 'companyField',
   priority: 'priorityField',
   scheduled: 'scheduledField',
+  // The task tools' three (#814), proposed since #844.
+  taskProject: 'taskProjectField',
+  taskBlockedBy: 'taskBlockedByField',
+  taskCompleted: 'taskCompletedField',
 };
 
 /**
@@ -186,6 +193,9 @@ const FIELD_NAMES: Record<MapField, string[]> = {
   company: ['company', 'organization', 'organisation', 'org'],
   priority: ['priority', 'prio'],
   scheduled: ['scheduled', 'scheduled date', 'do date'],
+  taskProject: ['project', 'projects', 'parent project', 'parent'],
+  taskBlockedBy: ['blocked by', 'blockedby', 'depends on', 'dependson', 'dependencies'],
+  taskCompleted: ['completed', 'completed date', 'completeddate', 'completed on', 'date completed', 'completion date', 'done date'],
 };
 
 function fieldNameKey(name: string): string {
@@ -301,6 +311,9 @@ export const MAP_FIELD_LABELS: Record<MapField, string> = {
   company: 'company',
   priority: 'priority',
   scheduled: 'scheduled date',
+  taskProject: 'task\'s project',
+  taskBlockedBy: 'what a task waits on',
+  taskCompleted: 'day a task was done',
 };
 const FIELD_OFF: Record<MapField, string> = {
   due: 'No due-date field: wikis show no due dates.',
@@ -309,6 +322,9 @@ const FIELD_OFF: Record<MapField, string> = {
   company: 'No company field: project wikis list no companies linked from notes.',
   priority: 'No priority field: nothing reads a task\'s priority.',
   scheduled: 'No scheduled-date field: nothing reads when a task is scheduled.',
+  taskProject: 'No task project field: the task panel lists no tasks for a note, and the Tasks board has no By project view.',
+  taskBlockedBy: 'No blocked-by field: no task shows as blocked, and the task panel lists nothing a task waits on.',
+  taskCompleted: 'No completed-day field: nothing keeps the day a task was done.',
 };
 
 /** The tick value a List view lacks, so it shows no checkbox (`taskCheckboxOff`). */
@@ -386,7 +402,8 @@ export function buildVaultMap(vault: VaultPlan, structure: StructurePlan, curato
       ...plan.groups,
     }];
   })) as VaultMapSummary['status'];
-  const fields = Object.fromEntries(MAP_FIELDS.map(field => [field, structure.fields[field]])) as Record<MapField, string | null>;
+  // `?? null`: a plan saved before a field was added to the map (#844) holds no answer for it.
+  const fields = Object.fromEntries(MAP_FIELDS.map(field => [field, structure.fields[field] ?? null])) as Record<MapField, string | null>;
   // A task status field the List view cannot tick with: no checkbox, so say so.
   const task = status.task;
   const missing = task.field === null ? null
@@ -396,7 +413,8 @@ export function buildVaultMap(vault: VaultPlan, structure: StructurePlan, curato
     ...(dailyNote === null ? [DAILY_NOTE_OFF] : []),
     ...STATUS_KINDS.filter(kind => kinds[kind].type !== null && status[kind].field === null).map(kind => STATUS_OFF[kind]),
     ...(task.field !== null && missing !== null ? [TASK_CHECKBOX_OFF(task.field, missing)] : []),
-    ...MAP_FIELDS.filter(field => fields[field] === null).map(field => FIELD_OFF[field]),
+    // The task tools' lines say nothing when there is no task kind: that is said already.
+    ...MAP_FIELDS.filter(field => fields[field] === null && !(TASK_TOOL_FIELDS.has(field) && kinds.task.type === null)).map(field => FIELD_OFF[field]),
   ];
   return { kinds, status, fields, folders: { wiki_dir: vault.wikiDir, topic_dir: curator ? vault.topicDir : null }, off };
 }
@@ -453,7 +471,7 @@ const SOURCE_WORDS: Record<KindSource, string> = {
 
 /** The map in plain lines, for the review. */
 export function renderVaultMap(map: VaultMapSummary): string {
-  const lines = ['What Vault reads in your notes (Settings/Vault.md):'];
+  const lines = ['What Remembrancer reads in your notes (Settings/Vault.md):'];
   for (const kind of MAP_KINDS) {
     const { type, from } = map.kinds[kind];
     if (type === null) {

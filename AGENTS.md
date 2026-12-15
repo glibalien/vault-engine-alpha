@@ -1,4 +1,4 @@
-# Vault Engine Monorepo Guidance
+# Remembrancer Monorepo Guidance
 
 ## Scope and instruction hierarchy
 
@@ -30,7 +30,14 @@ explicit approval first.
 
 ## Repository map
 
-Vault Engine is one product with three deployable surfaces and shared libraries:
+Remembrancer (formerly Vault Engine) is one product with three deployable surfaces and
+shared libraries. Package, folder and tool names keep the old name; "vault" still means
+the user's folder of notes. New installs name their services `remembrancer-engine` and
+`remembrancer-curator`; an installation made before the rename keeps `vault-engine` and
+`vault-curator`, which its saved plan implies (`plannedUnits` in `packages/installer`).
+Three feature names appear only in text people read, beside a plain meaning at first use:
+Memoranda (facts and memories), Tally (usage and cost) and Marshal (organizing). Settings
+notes, MCP tools and code keep their plain names.
 
 - `packages/engine` (`vault-engine`) — governed knowledge-graph engine and MCP server.
 - `packages/curator` (`vault-curator`) — autonomous wiki/memory/organization service;

@@ -5,11 +5,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { EXIT_BLOCKED, EXIT_OK, runCli, type CliDeps } from '../src/cli.js';
 import { EngineToolError, type EngineCall } from '../src/engine-client.js';
 import type { Host } from '../src/host.js';
-import { OBSIDIAN_PLUGIN_ID, PLUGIN_BUNDLE, type ObsidianPluginOutcome } from '../src/obsidian.js';
+import { FORMER_OBSIDIAN_PLUGIN_ID, OBSIDIAN_PLUGIN_ID, PLUGIN_BUNDLE, type ObsidianPluginOutcome } from '../src/obsidian.js';
 import type { Prompter } from '../src/prompter.js';
 import type { ServiceBackend } from '../src/services.js';
 import type { InstallState } from '../src/state.js';
 import { shellCommand } from '../src/text.js';
+import { sha256 } from '../src/configure.js';
 import { UNIT_DIR } from '../src/units.js';
 import { fakeEngineTools, fm, makeTree, realFilesystemHost, removeTrees, REPO_ROOT, SOURCE_ANALYZER } from './helpers.js';
 
@@ -22,8 +23,8 @@ const KEYS = {
 };
 const INSTALLED_AT = '2026-10-26T12:00:00Z';
 const LATER = '2026-10-26T13:00:00Z';
-const ENGINE_UNIT_PATH = join(UNIT_DIR, 'vault-engine.service');
-const CURATOR_UNIT_PATH = join(UNIT_DIR, 'vault-curator.service');
+const ENGINE_UNIT_PATH = join(UNIT_DIR, 'remembrancer-engine.service');
+const CURATOR_UNIT_PATH = join(UNIT_DIR, 'remembrancer-curator.service');
 const OPERATIONS = ['op1', 'op2', 'op3', 'op4', 'op5'];
 /** install.sh's path, as install.sh hands it to the installer (#439). */
 const INSTALLER = '/opt/vault/install.sh';
@@ -203,17 +204,41 @@ async function readState(dataDir: string): Promise<InstallState> {
  * As if the install's last step had ended with the Obsidian plugin `outcome` in an Obsidian
  * vault (undefined: never asked), with a plugin folder in the vault unless `folder` is false.
  */
-async function withPlugin(vault: string, dataDir: string, outcome: ObsidianPluginOutcome | undefined, folder = true): Promise<string> {
+async function withPlugin(vault: string, dataDir: string, outcome: ObsidianPluginOutcome | undefined, folder = true, id: string = OBSIDIAN_PLUGIN_ID): Promise<string> {
   const state = await readState(dataDir);
   state.plan.vault!.obsidian = true;
   state.stages.handoff!.obsidian_plugin = outcome;
+  // An install from before the rename saved no id.
+  if (id === FORMER_OBSIDIAN_PLUGIN_ID) delete state.stages.handoff!.obsidian_plugin_id;
+  else state.stages.handoff!.obsidian_plugin_id = id;
   await writeFile(join(dataDir, 'installer', 'state.json'), JSON.stringify(state));
-  const plugin = join(vault, '.obsidian', 'plugins', OBSIDIAN_PLUGIN_ID);
+  const plugin = join(vault, '.obsidian', 'plugins', id);
   if (folder) {
     await mkdir(plugin, { recursive: true });
     for (const file of [...PLUGIN_BUNDLE, 'data.json']) await writeFile(join(plugin, file), `plugin ${file}`);
   }
   return plugin;
+}
+
+/** As if the install had been made when the services were `vault-engine` and `vault-curator`, names its plan never recorded. */
+async function asBeforeTheRename(dataDir: string, units: Map<string, string>): Promise<void> {
+  const former = (text: string) => text.replaceAll('remembrancer-engine', 'vault-engine').replaceAll('remembrancer-curator', 'vault-curator');
+  const state = await readState(dataDir);
+  delete state.plan.services.engine_unit;
+  delete state.plan.services.curator_unit;
+  const files = state.stages.configure!.files;
+  for (const path of Object.keys(files).filter(path => former(path) !== path)) {
+    const content = former(await readFile(path, 'utf8'));
+    await rm(path);
+    await writeFile(former(path), content);
+    delete files[path];
+    files[former(path)] = sha256(content);
+  }
+  await writeFile(join(dataDir, 'installer', 'state.json'), JSON.stringify(state));
+  for (const [path, content] of [...units]) {
+    units.delete(path);
+    units.set(former(path), former(content));
+  }
 }
 
 /** The plugin's token revokes since `from` events. */
@@ -359,37 +384,37 @@ describe('vault-installer uninstall on macOS', () => {
   it('unloads and removes the launchd agents it installed as the user, with no sudo', async () => {
     const { dataDir, world, run } = await installed({ mac: true });
     const agents = world.agents as string;
-    const engineAgent = join(agents, 'vault-engine.plist');
-    const curatorAgent = join(agents, 'vault-curator.plist');
-    expect([...world.loaded].sort()).toEqual(['vault-curator', 'vault-engine']);
+    const engineAgent = join(agents, 'remembrancer-engine.plist');
+    const curatorAgent = join(agents, 'remembrancer-curator.plist');
+    expect([...world.loaded].sort()).toEqual(['remembrancer-curator', 'remembrancer-engine']);
 
     const result = await run(['uninstall', '--data-dir', dataDir, '--yes']);
 
     expect(result.code).toBe(EXIT_OK);
-    expect(result.stdout).toContain('Stops and removes the services this installation set up: vault-curator.service, vault-engine.service. The commands, each shown again as it runs:');
-    expect(result.stdout).toContain('  launchctl bootout gui/$(id -u)/vault-curator');
+    expect(result.stdout).toContain('Stops and removes the services this installation set up: remembrancer-curator.service, remembrancer-engine.service. The commands, each shown again as it runs:');
+    expect(result.stdout).toContain('  launchctl bootout gui/$(id -u)/remembrancer-curator');
     expect(result.stdout).toContain(`  rm ${curatorAgent} ${engineAgent}`);
-    expect(result.stdout).toContain('Running: launchctl bootout gui/1000/vault-engine');
+    expect(result.stdout).toContain('Running: launchctl bootout gui/1000/remembrancer-engine');
     expect(world.sudo).toEqual([]);
     expect(world.loaded.size).toBe(0);
     expect(await present(engineAgent)).toBe(false);
     expect(await present(curatorAgent)).toBe(false);
     const aside = join(dataDir, 'uninstalled-20261026T130000Z');
-    expect((await readdir(join(aside, 'installer', 'units'))).sort()).toEqual(['vault-curator.plist', 'vault-engine.plist']);
+    expect((await readdir(join(aside, 'installer', 'units'))).sort()).toEqual(['remembrancer-curator.plist', 'remembrancer-engine.plist']);
     expect(result.stdout).not.toContain('sudo');
   });
 
   it('keeps an agent changed since it was installed, and says how to remove it', async () => {
     const { dataDir, world, run } = await installed({ mac: true });
-    const engineAgent = join(world.agents as string, 'vault-engine.plist');
+    const engineAgent = join(world.agents as string, 'remembrancer-engine.plist');
     await writeFile(engineAgent, '<plist>edited</plist>\n');
 
     const result = await run(['uninstall', '--data-dir', dataDir, '--yes']);
 
     expect(result.code).toBe(EXIT_BLOCKED);
-    expect(result.stdout).toContain(`${engineAgent} changed after the installer wrote it (${join(dataDir, 'installer', 'units', 'vault-engine.plist')})`);
-    expect(result.stdout).toContain('  launchctl bootout gui/$(id -u)/vault-engine');
-    expect(world.loaded.has('vault-engine')).toBe(true);
+    expect(result.stdout).toContain(`${engineAgent} changed after the installer wrote it (${join(dataDir, 'installer', 'units', 'remembrancer-engine.plist')})`);
+    expect(result.stdout).toContain('  launchctl bootout gui/$(id -u)/remembrancer-engine');
+    expect(world.loaded.has('remembrancer-engine')).toBe(true);
   });
 });
 
@@ -400,12 +425,28 @@ describe('vault-installer uninstall', () => {
     const result = await run(['uninstall', '--data-dir', dataDir]);
 
     expect(result.code).toBe(EXIT_OK);
-    expect(result.stdout).toContain('Stops and removes the services this installation set up: vault-curator.service, vault-engine.service.');
+    expect(result.stdout).toContain('Stops and removes the services this installation set up: remembrancer-curator.service, remembrancer-engine.service.');
     expect(result.stdout).toContain(`  sudo rm ${CURATOR_UNIT_PATH} ${ENGINE_UNIT_PATH}`);
     expect(result.stdout).toContain('Nothing was changed. Run again with --yes to uninstall.');
     expect(world.sudo).toEqual([]);
     expect(world.units.size).toBe(2);
     expect(await present(join(dataDir, 'installer', 'state.json'))).toBe(true);
+  });
+
+  it('removes the services of an install made under the former names', async () => {
+    const { dataDir, world, run } = await installed();
+    await asBeforeTheRename(dataDir, world.units);
+
+    const result = await run(['uninstall', '--data-dir', dataDir, '--yes']);
+
+    expect(result.code).toBe(EXIT_OK);
+    expect(world.sudo).toEqual([
+      ['-n', 'systemctl', 'disable', '--now', 'vault-curator.service', 'vault-engine.service'],
+      ['-n', 'rm', join(UNIT_DIR, 'vault-curator.service'), join(UNIT_DIR, 'vault-engine.service')],
+      ['-n', 'systemctl', 'daemon-reload'],
+    ]);
+    expect(world.units.size).toBe(0);
+    expect(result.stdout).toContain('Remembrancer is uninstalled.');
   });
 
   it('removes the units it installed and sets its files aside, so a new install starts fresh', async () => {
@@ -423,7 +464,7 @@ describe('vault-installer uninstall', () => {
     // Organizing can still be undone, which needs Engine: the user is told before it stops.
     expect(result.stdout).toContain(`Until about 2026-10-27T12:00:00.000Z, \`${named('undo', dataDir)}\` can undo that, but only while Engine runs`);
     expect(world.sudo).toEqual([
-      ['-n', 'systemctl', 'disable', '--now', 'vault-curator.service', 'vault-engine.service'],
+      ['-n', 'systemctl', 'disable', '--now', 'remembrancer-curator.service', 'remembrancer-engine.service'],
       ['-n', 'rm', CURATOR_UNIT_PATH, ENGINE_UNIT_PATH],
       ['-n', 'systemctl', 'daemon-reload'],
     ]);
@@ -431,7 +472,7 @@ describe('vault-installer uninstall', () => {
     const aside = join(dataDir, 'uninstalled-20261026T130000Z');
     expect((await readdir(aside, { recursive: true })).sort()).toEqual([
       'curator.env', 'engine.env', 'installer', 'installer/state.json', 'installer/units',
-      'installer/units/vault-curator.service', 'installer/units/vault-engine.service',
+      'installer/units/remembrancer-curator.service', 'installer/units/remembrancer-engine.service',
     ]);
     expect((await readdir(dataDir)).sort()).toEqual(['PUBLIC-ACCESS.md', 'curator.db', 'installer', 'uninstalled-20261026T130000Z']);
     expect(await readdir(join(dataDir, 'installer'))).toEqual(['backups']);
@@ -441,7 +482,7 @@ describe('vault-installer uninstall', () => {
     expect(result.stdout).toContain(`- Engine's folder in your notes, ${join(vault, '.vault-engine')}, with its database and search model. A new install into ${vault} refuses while it is there. Remove it with: rm -rf ${join(vault, '.vault-engine')}`);
     expect(result.stdout).toContain(`- Curator's database: ${join(dataDir, 'curator.db')}.`);
     expect(result.stdout).toContain(`- ${ENGINE_UNIT_PATH}.d, overrides made for the removed unit. Remove it with: sudo rm -r ${ENGINE_UNIT_PATH}.d`);
-    expect(result.stdout).toContain('Vault is uninstalled.');
+    expect(result.stdout).toContain('Remembrancer is uninstalled.');
 
     // Once Engine's folder and the override are removed, as the run says, the same install starts fresh.
     await rm(join(vault, '.vault-engine'), { recursive: true });
@@ -462,7 +503,7 @@ describe('vault-installer uninstall', () => {
 
     expect(result.code).toBe(EXIT_OK);
     expect(world.sudo).toEqual([
-      ['-n', 'systemctl', 'disable', '--now', 'vault-engine.service'],
+      ['-n', 'systemctl', 'disable', '--now', 'remembrancer-engine.service'],
       ['-n', 'rm', ENGINE_UNIT_PATH],
       ['-n', 'systemctl', 'daemon-reload'],
     ]);
@@ -491,8 +532,8 @@ describe('vault-installer uninstall', () => {
     const result = await run(['uninstall', '--data-dir', dataDir], LATER, user.prompter);
 
     expect(result.code).toBe(EXIT_OK);
-    expect(world.sudo[0]).toEqual(['systemctl', 'disable', '--now', 'vault-curator.service', 'vault-engine.service']);
-    expect(user.shown).toContain(`Vault is uninstalled. Once you have removed what you no longer need from the list above, \`${named('install', dataDir)}\` can install it again.`);
+    expect(world.sudo[0]).toEqual(['systemctl', 'disable', '--now', 'remembrancer-curator.service', 'remembrancer-engine.service']);
+    expect(user.shown).toContain(`Remembrancer is uninstalled. Once you have removed what you no longer need from the list above, \`${named('install', dataDir)}\` can install it again.`);
   });
 
   it('refuses, changing nothing, when an installed unit changed after the installer wrote it', async () => {
@@ -503,7 +544,7 @@ describe('vault-installer uninstall', () => {
 
     expect(result.code).toBe(EXIT_BLOCKED);
     expect(result.stdout).toContain(`${ENGINE_UNIT_PATH} changed after the installer wrote it`);
-    expect(result.stdout).toContain('  sudo systemctl disable --now vault-engine.service');
+    expect(result.stdout).toContain('  sudo systemctl disable --now remembrancer-engine.service');
     expect(result.stdout).toContain('Nothing was changed.');
     expect(world.sudo).toEqual([]);
     expect(world.units.size).toBe(2);
@@ -533,7 +574,7 @@ describe('vault-installer uninstall', () => {
     const paused = await run(['uninstall', '--data-dir', dataDir, '--yes', '--no-sudo']);
 
     expect(paused.code).toBe(EXIT_BLOCKED);
-    expect(paused.stdout).toContain(`Run these as root to stop and remove the Vault services\nsudo systemctl disable --now vault-curator.service vault-engine.service\nsudo rm ${CURATOR_UNIT_PATH} ${ENGINE_UNIT_PATH}\nsudo systemctl daemon-reload`);
+    expect(paused.stdout).toContain(`Run these as root to stop and remove the Remembrancer services\nsudo systemctl disable --now remembrancer-curator.service remembrancer-engine.service\nsudo rm ${CURATOR_UNIT_PATH} ${ENGINE_UNIT_PATH}\nsudo systemctl daemon-reload`);
     expect(paused.stdout).toContain(`then run \`${named('uninstall', dataDir)}\` again. Nothing else was changed.`);
     expect(world.sudo).toEqual([]);
     expect(await present(join(dataDir, 'installer', 'state.json'))).toBe(true);
@@ -573,14 +614,14 @@ describe('vault-installer uninstall', () => {
 
 describe('vault-installer uninstall with the Obsidian plugin (#486)', () => {
   const REMOVE_UNITS = [
-    'sudo systemctl disable --now vault-curator.service vault-engine.service',
+    'sudo systemctl disable --now remembrancer-curator.service remembrancer-engine.service',
     `sudo rm ${CURATOR_UNIT_PATH} ${ENGINE_UNIT_PATH}`,
     'sudo systemctl daemon-reload',
   ];
 
-  it('revokes the plugin\'s tokens once the services are removed, and leaves its folder with how to remove it', async () => {
+  it.each([OBSIDIAN_PLUGIN_ID, FORMER_OBSIDIAN_PLUGIN_ID])('revokes the plugin\'s tokens once the services are removed, and leaves its folder with how to remove it (%s)', async id => {
     const { vault, dataDir, world, run } = await installed();
-    const plugin = await withPlugin(vault, dataDir, 'installed');
+    const plugin = await withPlugin(vault, dataDir, 'installed', true, id);
     const start = world.events.length;
 
     const preview = await run(['uninstall', '--data-dir', dataDir]);
@@ -594,7 +635,7 @@ describe('vault-installer uninstall with the Obsidian plugin (#486)', () => {
     expect(result.code).toBe(EXIT_OK);
     expect(world.events.slice(start)).toEqual([...REMOVE_UNITS, 'revoke engine obsidian', 'revoke curator obsidian']);
     expect(result.stdout).toContain('Revoked the Obsidian plugin\'s tokens.');
-    expect(result.stdout).toContain(`- The Vault Engine plugin the installer added to Obsidian, in ${plugin}, with its tokens revoked. To remove it, uninstall it in Obsidian (Settings → Community plugins), or delete its folder: ${shellCommand(['rm', '-rf', plugin])}`);
+    expect(result.stdout).toContain(`- The Remembrancer plugin the installer added to Obsidian, in ${plugin}, with its tokens revoked. To remove it, uninstall it in Obsidian (Settings → Community plugins), or delete its folder: ${shellCommand(['rm', '-rf', plugin])}`);
     // Nothing of the plugin is removed.
     expect((await readdir(plugin)).sort()).toEqual(['data.json', 'main.js', 'manifest.json', 'styles.css']);
     expect(await readFile(join(plugin, 'data.json'), 'utf8')).toBe('plugin data.json');
@@ -634,7 +675,7 @@ describe('vault-installer uninstall with the Obsidian plugin (#486)', () => {
     expect(result.stdout).toContain('No service this installation set up is installed.');
     expect(world.events.slice(start)).toEqual(['revoke engine obsidian', 'revoke curator obsidian']);
     expect(result.stdout).toContain('Revoked the Obsidian plugin\'s tokens.');
-    expect(result.stdout).not.toContain('The Vault Engine plugin the installer added');
+    expect(result.stdout).not.toContain('The Remembrancer plugin the installer added');
     expect(await present(join(dataDir, 'installer', 'state.json'))).toBe(false);
   });
 
@@ -659,8 +700,8 @@ describe('vault-installer uninstall with the Obsidian plugin (#486)', () => {
       `Revoke it with: cd ${shellCommand([REPO_ROOT])} && CURATOR_DB_PATH=${shellCommand([join(dataDir, 'curator.db')])} ${node} --import tsx packages/curator/scripts/issue-service-token.ts --name obsidian --revoke`,
     ].join(' '));
     // The folder is still listed, without claiming its tokens are revoked, and the uninstall finished.
-    expect(result.stdout).toContain(`- The Vault Engine plugin the installer added to Obsidian, in ${plugin}. To remove it`);
-    expect(result.stdout).toContain('Vault is uninstalled.');
+    expect(result.stdout).toContain(`- The Remembrancer plugin the installer added to Obsidian, in ${plugin}. To remove it`);
+    expect(result.stdout).toContain('Remembrancer is uninstalled.');
     expect(await present(join(dataDir, 'installer', 'state.json'))).toBe(false);
   });
 
@@ -701,7 +742,7 @@ describe('vault-installer uninstall with the Obsidian plugin (#486)', () => {
     expect(result.code).toBe(EXIT_OK);
     expect(result.stdout).toContain(`Then revokes the tokens the installer made for the Obsidian plugin, so the plugin no longer connects. Its folder, ${plugin}, stays.`);
     expect(pluginRevokes(world.events)).toEqual(['revoke engine obsidian']);
-    expect(result.stdout).toContain(`- The Vault Engine plugin the installer added to Obsidian, in ${plugin}, with its tokens revoked.`);
+    expect(result.stdout).toContain(`- The Remembrancer plugin the installer added to Obsidian, in ${plugin}, with its tokens revoked.`);
   });
 });
 

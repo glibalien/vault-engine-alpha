@@ -212,7 +212,7 @@ expression types, including fields-only percentage matching.
 | `src/client.ts` / `src/call.ts` | Typed MCP wrapper |
 | `src/schema.ts` | Widget and field helpers |
 | `src/owned-args.ts` / `src/filters.ts` | Query ownership, round trips, and filter logic |
-| `src/relative-days.ts` | Days that follow today in a filter (`$today`, `$today+7d`, `$today-1d`): recognised so the date editor leaves them alone, and labelled in words on a chip. Engine turns them into dates (`query-nodes`, #843); nothing here does |
+| `src/relative-days.ts` | Days that follow today in a filter (`$today`, `$today+7d`, `$today-1d`): recognised, labelled in words on a chip, and written from a count of days for the date editor (`relativeDayToken`, `relativeDayOffset`, #846). Engine turns them into dates (`query-nodes`, #843); nothing here does |
 | `src/decide*.ts` | Dry-run interpretation for edits and creates |
 | `src/state.ts` | Initial state and type-lock resolution |
 | `src/flows/` | Reusable operation-specific orchestration helpers |

@@ -794,6 +794,24 @@
   min-width: 100px;
   max-width: 130px;
 }
+.fchip-bound {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.fchip-bound select {
+  background: none;
+  border: none;
+  outline: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  padding: 1px 0;
+  cursor: pointer;
+}
+.fchip-bound select:focus {
+  color: var(--text);
+}
 .fchip-editor.fchip-enum {
   flex: 1 1 0;
   flex-wrap: wrap;

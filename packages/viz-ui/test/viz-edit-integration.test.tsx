@@ -307,6 +307,35 @@ describe("viz-edit-integration — editable table", () => {
     });
   });
 
+  it("a confirmed change the Engine refuses says so under the cell (#857)", async () => {
+    const updateNode = vi.fn()
+      .mockResolvedValueOnce(okEnv(dryRunData("status", "DONE", "done")))
+      .mockResolvedValueOnce(failEnv("VALIDATION_FAILED", "status: not allowed here"));
+
+    const client = makeMockClient({ updateNode });
+    cleanup();
+    _resetCachesForTest();
+    renderEditable({}, client);
+
+    await openStatusEditor();
+    const doneOpt = screen.getAllByRole("option").find((el) => el.textContent?.trim() === "done");
+    await act(async () => { fireEvent.mouseDown(doneOpt!); });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /confirm/i })); });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(updateNode).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe("Not saved: status: not allowed here");
+    });
+    // The value stayed as it was; no editor or pill is left open.
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByRole("region", { name: /confirm edit/i })).toBeNull();
+  });
+
   it("STALE response: StaleReloadBar appears; Reload clears it", async () => {
     const staleEnv = failEnv("STALE_NODE", "Version conflict.", {
       current_version: 9,

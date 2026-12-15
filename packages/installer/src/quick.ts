@@ -24,7 +24,7 @@ import { wrap } from './tui.js';
 
 /** The choice after the welcome screen; a headless run never sees it. */
 export const SETUP_MODE_QUESTION: ConfirmQuestion = {
-  message: 'How would you like to set up Vault?',
+  message: 'How would you like to set up Remembrancer?',
   initialValue: true,
   active: 'Quick setup (recommended)',
   inactive: 'Choose everything',
@@ -127,7 +127,7 @@ export async function runQuickKeys(input: { host: Host; prompter: Prompter; chec
  */
 export async function runQuickNotes(deps: StructureStageDeps, installing: boolean): Promise<StructurePlan> {
   const plan = await detectStructure(deps, { sortByFolders: false });
-  deps.prompter.note(renderMapScreen(deps.vault, plan, { quick: true }), 'What Vault found in your notes');
+  deps.prompter.note(renderMapScreen(deps.vault, plan, { quick: true }), 'What Remembrancer found in your notes');
   const unsorted = plan.source === 'none' && defaultSource(deps.vault.discovery) === 'folders'
     ? 'No line in your notes says what kind each one is, so quick setup leaves them without kinds rather than sorting them by folder. '
     : '';

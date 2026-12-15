@@ -20,8 +20,8 @@ import { createSchemaDefinition } from '../packages/engine/src/schema/crud.js';
 import { registerCreateNode } from '../packages/engine/src/mcp/tools/create-node.js';
 import { registerDescribeSchema } from '../packages/engine/src/mcp/tools/describe-schema.js';
 import { readTaskSchema } from '../packages/obsidian-plugin/src/engine/task-schema-shape.js';
-import { creationFields, taskNoteText } from '../packages/obsidian-plugin/src/tasks/new-task.js';
-import { partsIn } from '../packages/obsidian-plugin/src/tasks/day-time.js';
+import { creationFields, newTaskFileName, taskNoteText } from '../packages/obsidian-plugin/src/tasks/new-task.js';
+import { dayOf, partsIn } from '../packages/obsidian-plugin/src/tasks/day-time.js';
 
 /** A note's frontmatter, read as YAML: what the note holds, whatever its quoting and key order. */
 function frontmatter(text: string): Record<string, unknown> {
@@ -89,4 +89,40 @@ test('a task made over MCP holds what the plugin\'s "Create task" writes', async
   const pluginBare = frontmatter(taskNoteText('types', ['task'], creationFields(schema, { priority: '', scheduled: '' }, partsIn(new Date(), null)), '', value => stringify(value)));
   assert.deepEqual(Object.keys(pluginBare).sort(), ['day', 'made', 'status', 'types']);
   assert.deepEqual(Object.keys(engineBare).filter(key => engineBare[key] !== null).sort(), ['day', 'made', 'status', 'types']);
+});
+
+// #845: a kind that names its notes by a template. The plugin names a task note it writes by the
+// template, as create-node does, from the same rule in @vault/contract.
+test('a task kind with a file-name template names the note the same way over MCP and in the plugin', async (t) => {
+  const db = createTestDb();
+  const { vaultPath, cleanup } = createTempVault();
+  t.after(() => { db.close(); cleanup(); });
+  createGlobalField(db, { name: 'status', field_type: 'enum', enum_values: ['open', 'done'], required: true, default_value: 'open' });
+  createGlobalField(db, { name: 'client', field_type: 'string' });
+  createSchemaDefinition(db, {
+    name: 'task', default_directory: 'Tasks', filename_template: '{date} - {client} - {title}.md',
+    field_claims: ['status', 'client'].map(field => ({ field })),
+  });
+
+  const server = new McpServer({ name: 'parity', version: '1' });
+  registerDescribeSchema(server, db);
+  registerCreateNode(server, db, new WriteLockManager(), vaultPath);
+  const client = new Client({ name: 'parity', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  t.after(async () => { await client.close(); await server.close(); });
+  const call = (tool: { name: string; arguments: Record<string, unknown> }) => client.callTool(tool) as never;
+
+  const title = 'Call: the buyer';
+  const fields = { client: 'Acme' };
+  const made = JSON.parse(((await client.callTool({ name: 'create-node', arguments: { title, types: ['task'], fields } })).content as Array<{ text: string }>)[0]!.text) as
+    { ok: boolean; data: { file_path: string } };
+  assert.equal(made.ok, true);
+
+  const schema = await readTaskSchema(call, 'task');
+  assert.ok(schema !== null, 'the plugin read the task kind');
+  assert.equal(schema.filenameTemplate, '{date} - {client} - {title}.md');
+  const named = newTaskFileName(schema.filenameTemplate, title, fields, dayOf(partsIn(new Date(), null)));
+  assert.ok('name' in named);
+  assert.equal(`Tasks/${named.name}.md`, made.data.file_path);
 });

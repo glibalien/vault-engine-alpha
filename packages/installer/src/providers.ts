@@ -162,7 +162,7 @@ export async function runProvidersStage(input: {
   const { host, prompter } = input;
   prompter.note(
     [
-      'An API key is like a password: it lets Vault use your account with an',
+      'An API key is like a password: it lets Remembrancer use your account with an',
       'AI company. One key from Anthropic, Fireworks, OpenRouter, or OpenAI is',
       'enough to give Curator (it keeps wikis up to date) and chat an AI model.',
       'Gemini, Deepgram, and Exa add extra features. Every key is optional, and',

@@ -199,10 +199,19 @@ export function registerUpdateSchema(
             ctx.embeddingIndexer?.enqueue({ node_id: nodeId, source_type: 'node' });
           }
         }
-        return ok({ ...finalResult!, propagation, operation_id }, !rendered ? [{
-          code: 'SCHEMA_FILE_RENDER_BLOCKED', severity: 'warning',
-          message: 'Schema definitions committed; YAML export was blocked by an external edit.', details: { schema: name },
-        }] : []);
+        const skipped = propagation?.skipped_unread ?? [];
+        return ok({ ...finalResult!, propagation, operation_id }, [
+          ...(!rendered ? [{
+            code: 'SCHEMA_FILE_RENDER_BLOCKED' as const, severity: 'warning' as const,
+            message: 'Schema definitions committed; YAML export was blocked by an external edit.', details: { schema: name },
+          }] : []),
+          // Notes whose file held a save the Engine had not read were left as they are (#855).
+          ...(skipped.length > 0 ? [{
+            code: 'UNREAD_FILES_SKIPPED' as const, severity: 'warning' as const,
+            message: `${skipped.length} note(s) were left as they are because each holds a change saved moments ago that the Engine has not read yet; the Engine reads them against the new schema within seconds.`,
+            details: { notes: skipped.slice(0, 20), total: skipped.length },
+          }] : []),
+        ]);
       } catch (err) {
         if (err instanceof ClassificationError) return fail(err.code, err.message, {details:err.details as Record<string,unknown>});
         if (err instanceof RollupError || err instanceof SummaryError) return fail(err.code, err.message, { details: err.details });

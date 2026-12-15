@@ -13,6 +13,8 @@ import type { SyncLogger } from '../../sync/sync-logger.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
 import { createOperation, finalizeOperation } from '../../undo/operation.js';
 import { captureGlobalFieldSnapshot } from '../../undo/global-field-snapshot.js';
+import { ContentHashMismatchError } from '../../pipeline/execute.js';
+import { buildContentHashMismatchEnvelope } from './content-hash-helpers.js';
 
 export function registerRenameGlobalField(server: McpServer, db: Database.Database, ctx?: { writeLock?: WriteLockManager; vaultPath?: string; syncLogger?: SyncLogger; embeddingIndexer?: EmbeddingIndexer }): void {
   server.tool(
@@ -72,6 +74,9 @@ export function registerRenameGlobalField(server: McpServer, db: Database.Databa
 
         return ok({ ...applied.result, operation_id, nodes_rerendered }, warnings);
       } catch (err) {
+        // A note the re-render would write holds a save the Engine has not read yet (#855). A
+        // missing file is refused as it always was.
+        if (err instanceof ContentHashMismatchError && err.currentHash !== null) return buildContentHashMismatchEnvelope(db, err);
         if (err instanceof RollupError) return fail(err.code, err.message, { details: err.details });
         return fail('INVALID_PARAMS', err instanceof Error ? err.message : String(err));
       } finally {

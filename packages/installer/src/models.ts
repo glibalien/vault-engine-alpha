@@ -164,7 +164,7 @@ export async function runModelsStage(input: {
 
   const preset = available.length === 0 ? 'balanced' : await prompter.select<Preset>({
     id: 'models.preset',
-    message: 'Which AI models should Vault use?',
+    message: 'Which AI models should Remembrancer use?',
     options: [
       { value: 'balanced', label: 'Balanced (recommended)', hint: describePreset('balanced', roles, available) },
       { value: 'low-cost', label: 'Low cost', hint: describePreset('low-cost', roles, available) },

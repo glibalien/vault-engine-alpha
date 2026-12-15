@@ -22,7 +22,7 @@ const TOKEN_B = 'b'.repeat(64);
 const TOKEN_C = 'c'.repeat(64);
 
 const ENGINE_ENV = [
-  '# Vault Engine, written by vault-installer.',
+  '# Remembrancer Engine, written by vault-installer.',
   `# ${SEED_ONLY_COMMENT}`,
   '',
   'VAULT_PATH=/notes',

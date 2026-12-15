@@ -74,6 +74,68 @@ describe('Engine reconnect', () => {
     expect(calls).toBe(1); // tool-level failure is not a transport error → no retry
   });
 
+  it('sends a call again after a wait when the note holds a save the Engine has not read (#856)', async () => {
+    const unread = { ok: false, error: { code: 'CONTENT_HASH_MISMATCH', message: 'not read yet', details: { unread_file_change: true, file_path: 'Projects/Alpha.md' } } };
+    const sent: string[] = [];
+    let builds = 0;
+    const factory: EngineClientFactory = () => {
+      builds += 1;
+      return {
+        transport: { close: async () => {} },
+        client: {
+          connect: async () => {},
+          callTool: async (req: { name: string }) => {
+            sent.push(req.name);
+            return sent.length < 3
+              ? { content: [{ type: 'text', text: JSON.stringify(unread) }] }
+              : envelope({ node_id: 'n1', version: 4 });
+          },
+        },
+      };
+    };
+    const waits: number[] = [];
+    const engine = new Engine(config, factory, { sleep: async (ms) => { waits.push(ms); } });
+    await engine.updateNodeFields('n1', { wiki: null });
+    expect(sent).toEqual(['update-node', 'update-node', 'update-node']);
+    expect(waits).toEqual([1500, 2000]);
+    expect(builds).toBe(1); // a refusal is no broken connection
+  });
+
+  it('after the last wait, throws the Engine\'s unread-save refusal with its details', async () => {
+    const details = { unread_file_change: true, file_path: 'Projects/Alpha.md' };
+    let calls = 0;
+    const factory: EngineClientFactory = () => ({
+      transport: { close: async () => {} },
+      client: {
+        connect: async () => {},
+        callTool: async () => {
+          calls += 1;
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code: 'CONTENT_HASH_MISMATCH', message: 'not read yet', details } }) }] };
+        },
+      },
+    });
+    const engine = new Engine(config, factory, { sleep: async () => {} });
+    await expect(engine.updateNodeFields('n1', { wiki: null })).rejects.toMatchObject({ code: 'CONTENT_HASH_MISMATCH', details });
+    expect(calls).toBe(4); // the first send and one after each of the three waits
+  });
+
+  it('does not send again a content-hash refusal about a note that moved on since it was read', async () => {
+    let calls = 0;
+    const factory: EngineClientFactory = () => ({
+      transport: { close: async () => {} },
+      client: {
+        connect: async () => {},
+        callTool: async () => {
+          calls += 1;
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code: 'CONTENT_HASH_MISMATCH', message: 'moved on', details: { current_content_hash: 'abc' } } }) }] };
+        },
+      },
+    });
+    const engine = new Engine(config, factory, { sleep: async () => { throw new Error('must not wait'); } });
+    await expect(engine.updateNodeFields('n1', { wiki: null })).rejects.toMatchObject({ code: 'CONTENT_HASH_MISMATCH' });
+    expect(calls).toBe(1);
+  });
+
   it('retains structured details from a failed tool envelope', async () => {
     const details = {
       issues: [{ code: 'REQUIRED_MISSING', field: 'context', message: 'sensitive text' }],

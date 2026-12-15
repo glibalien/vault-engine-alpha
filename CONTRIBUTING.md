@@ -1,6 +1,6 @@
-# Contributing to Vault Engine
+# Contributing to Remembrancer
 
-Vault Engine is a personal, alpha-stage system. It has
+Remembrancer is a personal, alpha-stage system. It has
 real users and production operations and a terminal installer, but it does not yet promise
 stable APIs or portable deployment defaults. Keep changes focused and ask before widening
 their scope.

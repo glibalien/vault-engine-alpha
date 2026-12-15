@@ -25,6 +25,7 @@ import type { EmbeddingIndexer } from '../../search/indexer.js';
 import { createOperation, discardOperation, finalizeOperation } from '../../undo/operation.js';
 import { buildStaleNodeEnvelope } from './stale-helpers.js';
 import { buildContentHashMismatchEnvelope } from './content-hash-helpers.js';
+import { indexedContentHash } from '../../pipeline/file-as-indexed.js';
 import { getWikiConfig, wikiWriteConfig, WIKIS_OFF_MESSAGE } from '../../wiki/config.js';
 import { ensureWikiSchema, getWikiBootstrapPlan } from '../../wiki/bootstrap.js';
 import { buildProjectDigest, fetchExistingWiki, resolveProject, type DigestProject } from '../../wiki/digest.js';
@@ -55,7 +56,7 @@ export function registerWikiWrite(
 ): void {
   server.tool(
     'wiki-write',
-    'Create or update a Project Wiki home page or sub-page. For useful wiki creation, pass managed narrative sections such as Now, Focus, Open threads, and Log; live sections are deterministic appendices. Only ve:live:* and supplied ve:managed:* marker regions are rewritten; human text outside markers is preserved. dry_run previews without schema or node mutation.',
+    'Create or update a Project Wiki home page or sub-page. For useful wiki creation, pass managed narrative sections such as Now, Focus, Open threads, and Log; live sections are deterministic appendices. Only ve:live:* and supplied ve:managed:* marker regions are rewritten; human text outside markers is preserved. dry_run previews without schema or node mutation. A page saved in an editor moments ago is refused until the Engine has read the file (CONTENT_HASH_MISMATCH with details.unread_file_change, nothing written): make the same call again a few seconds later.',
     {
       project: z.string(),
       target: z.enum(['home', 'subpage']).default('home'),
@@ -192,6 +193,9 @@ export function registerWikiWrite(
                 body: merged.body,
                 canonicalizeLinks: false,
                 expectedVersion: params.expected_version,
+                // The live write's own guard (#855), so a preview over an unread save is refused
+                // as the write would be, not built from the page as the Engine last read it.
+                expectedDiskContentHash: indexedContentHash(db, targetInfo.node!.id),
               });
               throw rollbackSignal;
             })();
@@ -260,6 +264,9 @@ export function registerWikiWrite(
             body: merged.body,
             canonicalizeLinks: false,
             expectedVersion: targetInfo.node ? params.expected_version : undefined,
+            // The page is rendered whole from what the Engine holds, human text outside the
+            // markers included, so never over a save the watcher has not read yet (#855).
+            ...(targetInfo.node ? { expectedDiskContentHash: indexedContentHash(db, targetInfo.node.id) } : {}),
           }, syncLogger, { operation_id }, fsRollback);
         });
         txn();
@@ -299,7 +306,8 @@ export function registerWikiWrite(
           }
         }
         if (err instanceof ContentHashMismatchError) {
-          discardEmptyOperation = err.currentHash === null;
+          // Nothing committed: a refusal leaves no undo record (#852, #855).
+          discardEmptyOperation = err.currentHash === null || !committed;
           return buildContentHashMismatchEnvelope(db, err);
         }
         if (err instanceof StaleNodeError) return buildStaleNodeEnvelope(db, err);

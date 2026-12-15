@@ -15,7 +15,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Engine URL')
-      .setDesc('The Vault Engine MCP endpoint (ends in /mcp).')
+      .setDesc('Engine’s MCP endpoint (ends in /mcp).')
       .addText((t) =>
         t
           .setPlaceholder('http://localhost:3334/mcp')
@@ -41,7 +41,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Curator URL')
-      .setDesc('The Vault Curator MCP endpoint (ends in /mcp). Leave the token blank to disable curator tools.')
+      .setDesc('Curator’s MCP endpoint (ends in /mcp). Leave the token blank to disable curator tools.')
       .addText((t) =>
         t
           .setPlaceholder('http://localhost:3335/mcp')

@@ -255,8 +255,9 @@ describe('archiveSource (single mode)', () => {
     seedAttachment(dir, store, relPath, { embedRef, text: 'speaker transcript' });
     const body = `Intro\n\n![[${embedRef}]]\n\nOutro`;
     writeFileSync(join(dir, 'note.md'), `---\n---\n${body}`);
+    // The file as the Engine read it: a repoint is refused over a save it has not read (#855).
     db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, ?, ?)')
-      .run('note1', 'note.md', 'note', body, 'h');
+      .run('note1', 'note.md', 'note', body, sha256(`---\n---\n${body}`));
     db.prepare('INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, ?, ?, ?)')
       .run('note1', embedRef, 'wiki-link', 'ctx');
   }
@@ -699,7 +700,7 @@ describe('archiveSource (sweep mode)', () => {
       const body = `![[${n}.m4a]]`;
       writeFileSync(join(dir, `note-${n}.md`), `---\n---\n${body}`);
       db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, ?, ?)')
-        .run(`note-${n}`, `note-${n}.md`, `note-${n}`, body, 'h');
+        .run(`note-${n}`, `note-${n}.md`, `note-${n}`, body, sha256(`---\n---\n${body}`));
       db.prepare('INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, ?, ?, ?)')
         .run(`note-${n}`, `${n}.m4a`, 'wiki-link', 'ctx');
     }

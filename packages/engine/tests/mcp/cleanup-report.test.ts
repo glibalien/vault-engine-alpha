@@ -160,7 +160,7 @@ describe('cleanup-report', () => {
     const missing = rowOf(report, 'missing-notes');
     expect(missing.title).toBe('Links to notes that do not exist (2 missing notes)');
     expect(missing.examples).toEqual([{ value: 'Dana', notes: 3 }, { value: 'Northwind', notes: 1 }]);
-    expect(rowOf(report, 'no-date')).toMatchObject({ title: 'meeting and daily-note notes with no date Vault can read', examples: [{ id: 'm3' }] });
+    expect(rowOf(report, 'no-date')).toMatchObject({ title: 'meeting and daily-note notes with no readable date', examples: [{ id: 'm3' }] });
   });
 
   it('lists exactly the notes each row counts, and its queries return the same notes', async () => {

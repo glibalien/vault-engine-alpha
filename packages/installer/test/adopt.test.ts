@@ -363,7 +363,7 @@ describe('runAdoptStage', () => {
     });
   });
 
-  it('leaves notes Vault Analyzer did not check as they are', async () => {
+  it('leaves notes the analyzer did not check as they are', async () => {
     const { state, path } = await setup();
     // N.md was added, or moved, after the Analyzer ran; it never had a final type decided.
     const engine = fakeEngineTools([...INDEXED, { file_path: 'N.md', types: ['Meeting'] }]);
@@ -373,7 +373,7 @@ describe('runAdoptStage', () => {
 
     expect(typesOf(engine)['N.md']).toEqual(['Meeting']);
     expect(typesOf(engine)['B.md']).toEqual(['meeting']);
-    expect(lines).toContainEqual(expect.stringContaining('1 note in Engine was added or moved after Vault Analyzer checked the notes, so adoption leaves it as it is: N.md'));
+    expect(lines).toContainEqual(expect.stringContaining('1 note in Engine was added or moved after the analyzer checked the notes, so adoption leaves it as it is: N.md'));
   });
 });
 
@@ -587,9 +587,9 @@ describe('adoption after the notes changed', () => {
     const engine = fakeEngineTools(INDEXED);
 
     await expect(runAdoptStage(deps(engine, new AnalyzerError('NO_USABLE_TYPE_VALUES', 'Confirmed type field contains no usable type values')).deps, state, path))
-      .rejects.toThrow('Vault Analyzer refused the notes as they are now: Confirmed type field contains no usable type values. They changed after you approved the plan');
-    await expect(runAdoptStage(deps(engine, new AnalyzerError('ANALYZER_FAILED', 'Vault Analyzer could not run: boom')).deps, state, path))
-      .rejects.toThrow(new AnalyzerError('ANALYZER_FAILED', 'Vault Analyzer could not run: boom'));
+      .rejects.toThrow('The analyzer refused the notes as they are now: Confirmed type field contains no usable type values. They changed after you approved the plan');
+    await expect(runAdoptStage(deps(engine, new AnalyzerError('ANALYZER_FAILED', 'The analyzer could not run: boom')).deps, state, path))
+      .rejects.toThrow(new AnalyzerError('ANALYZER_FAILED', 'The analyzer could not run: boom'));
   });
 });
 

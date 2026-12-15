@@ -66,7 +66,7 @@ const NO_KINDS = {
   spec: { type_field: null, folder_rules: [], type_renames: {}, exclude: [] },
   roles: { project: null, task: null, meeting: null, person: null, company: null },
   status: { project: NO_STATUS, task: NO_STATUS },
-  fields: { due: null, date: null, people: null, company: null, priority: null, scheduled: null },
+  fields: { due: null, date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null },
   journalType: 'note',
   analysis: null,
   starterTypes: [],
@@ -100,13 +100,13 @@ describe('buildReview', () => {
     });
     // In the order they run: Curator starts only after Engine has any approved keys.
     expect(summary.sudo_commands).toEqual([
-      { command: 'sudo install -m 0644 /data/installer/units/vault-engine.service /etc/systemd/system/vault-engine.service' },
+      { command: 'sudo install -m 0644 /data/installer/units/remembrancer-engine.service /etc/systemd/system/remembrancer-engine.service' },
       { command: 'sudo systemctl daemon-reload' },
-      { command: 'sudo systemctl enable --now vault-engine.service' },
-      { command: 'sudo systemctl restart vault-engine.service', when: 'only if you approve attachment extraction' },
-      { command: 'sudo install -m 0644 /data/installer/units/vault-curator.service /etc/systemd/system/vault-curator.service' },
+      { command: 'sudo systemctl enable --now remembrancer-engine.service' },
+      { command: 'sudo systemctl restart remembrancer-engine.service', when: 'only if you approve attachment extraction' },
+      { command: 'sudo install -m 0644 /data/installer/units/remembrancer-curator.service /etc/systemd/system/remembrancer-curator.service' },
       { command: 'sudo systemctl daemon-reload' },
-      { command: 'sudo systemctl enable --now vault-curator.service' },
+      { command: 'sudo systemctl enable --now remembrancer-curator.service' },
     ]);
     expect(summary.paid_calls).toContainEqual(expect.stringContaining(
       'Attachment extraction (images and scanned PDFs via Gemini; audio via Deepgram) stays off until you approve it'));
@@ -129,7 +129,7 @@ describe('buildReview', () => {
       when: 'as soon as Engine starts, before its other keys are added',
     });
     expect(summary.sudo_commands).toContainEqual({
-      command: 'sudo systemctl restart vault-engine.service',
+      command: 'sudo systemctl restart remembrancer-engine.service',
       when: 'after extraction is turned off, to add the held keys',
     });
     expect(renderReview(summary)).toContain('engine.env once Engine\'s extraction is off: ANTHROPIC_API_KEY, FIREWORKS_API_KEY, DEEPGRAM_API_KEY');
@@ -149,7 +149,7 @@ describe('buildReview', () => {
     const summary = await review(['openrouter'], { curator: null });
 
     expect(summary.files.map(file => file.path)).not.toContain('/data/curator.env');
-    expect(summary.sudo_commands.map(command => command.command).join('\n')).not.toContain('vault-curator');
+    expect(summary.sudo_commands.map(command => command.command).join('\n')).not.toContain('remembrancer-curator');
     expect(summary.env_keys.curator).toEqual([]);
     expect(summary.settings.filter(setting => setting.setting.startsWith('curator.'))).toEqual([]);
     expect(summary.paid_calls.join('\n')).not.toContain('Curator calls models');
@@ -237,6 +237,9 @@ describe('buildReview', () => {
       { setting: 'vault.companyField', value: null },
       { setting: 'vault.priorityField', value: null },
       { setting: 'vault.scheduledField', value: null },
+      { setting: 'vault.taskProjectField', value: null },
+      { setting: 'vault.taskBlockedByField', value: null },
+      { setting: 'vault.taskCompletedField', value: null },
       { setting: 'vault.wikiDir', value: 'Wikis' },
       { setting: 'vault.topicDir', value: 'Topics' },
     ];
@@ -337,11 +340,11 @@ describe('buildReview', () => {
   it('lists the Obsidian plugin folder when the install may add the plugin', async () => {
     const obsidian = { ...vault(), obsidian: true } as VaultPlan;
     const plugin = (summary: Awaited<ReturnType<typeof review>>) =>
-      summary.files.find(file => file.path === '/notes/.obsidian/plugins/vault-engine/');
+      summary.files.find(file => file.path === '/notes/.obsidian/plugins/remembrancer/');
 
     expect(plugin(await review(['anthropic'], { vault: obsidian }))?.purpose)
-      .toMatch(/^only if you agree at the end: the Vault Engine Obsidian plugin .*data\.json \(private\); a plugin already there is not replaced without asking$/);
-    expect(plugin(await review(['anthropic'], { vault: obsidian, obsidianPlugin: true }))?.purpose).toMatch(/^the Vault Engine Obsidian plugin/);
+      .toMatch(/^only if you agree at the end: the Remembrancer Obsidian plugin .*data\.json \(private\); a plugin already there is not replaced without asking$/);
+    expect(plugin(await review(['anthropic'], { vault: obsidian, obsidianPlugin: true }))?.purpose).toMatch(/^the Remembrancer Obsidian plugin/);
     expect(plugin(await review(['anthropic'], { vault: obsidian, obsidianPlugin: false }))).toBeUndefined();
     expect(plugin(await review(['anthropic']))).toBeUndefined();
     expect(plugin(await review(['anthropic'], { vault: { ...obsidian, managedByEngine: true } as VaultPlan }))).toBeUndefined();
@@ -354,7 +357,7 @@ describe('buildReview', () => {
     expect(text).toContain('engine.env: ANTHROPIC_API_KEY, DEEPGRAM_API_KEY');
     expect(text).toContain('engine.env also has EXTRACTION_ENABLED=false');
     expect(text).toContain('curator.env: ANTHROPIC_API_KEY');
-    expect(text).toContain('sudo systemctl restart vault-engine.service  (only if you approve attachment extraction)');
+    expect(text).toContain('sudo systemctl restart remembrancer-engine.service  (only if you approve attachment extraction)');
     expect(text).toContain('curator.dailyBudgetCents = 100');
     expect(text).toContain('Back up 10 Markdown files');
   });
@@ -446,7 +449,7 @@ describe('plan output', () => {
       expect(code).toBe(0);
       return JSON.parse(stdout) as { obsidian_plugin: boolean | null; review: { files: Array<{ path: string }> } };
     };
-    const pluginFolder = `${join(notes, '.obsidian', 'plugins', 'vault-engine')}/`;
+    const pluginFolder = `${join(notes, '.obsidian', 'plugins', 'remembrancer')}/`;
 
     const asked = await plan({ install_plugin: true });
     expect(asked.obsidian_plugin).toBe(true);

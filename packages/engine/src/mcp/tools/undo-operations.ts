@@ -9,6 +9,8 @@ import { restoreMany } from '../../undo/restore.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
 import { FieldGuessCandidateIdentityBudgetError } from '../../field-guess/candidate-contract.js';
+import { ContentHashMismatchError } from '../../pipeline/execute.js';
+import { buildContentHashMismatchEnvelope } from './content-hash-helpers.js';
 
 const paramsShape = {
   operation_ids: z.array(z.string()).optional(),
@@ -88,6 +90,8 @@ export function registerUndoOperations(
         if (error instanceof FieldGuessCandidateIdentityBudgetError) {
           return fail('INVALID_PARAMS', error.message);
         }
+        // A note the undo would write holds a save the Engine has not read yet (#855).
+        if (error instanceof ContentHashMismatchError && error.currentHash !== null) return buildContentHashMismatchEnvelope(db, error);
         throw error;
       }
 

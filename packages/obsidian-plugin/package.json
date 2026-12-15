@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Obsidian thin client for the Vault Engine MCP server.",
+  "description": "Obsidian thin client for the Remembrancer Engine MCP server.",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "npm run build -w @vault/contract -w @vault/settings-registry -w @vault/pricing -w @vault/query-core -w @vault/chat-core -w @vault/viz-ui -w @vault/board-core -w @vault/conversation-core -w @vault/chat-ui && tsc --noEmit && node esbuild.config.mjs --prod",

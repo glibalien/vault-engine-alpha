@@ -1,7 +1,7 @@
 // -- types & specs --
 export type { PreviewRef } from './preview-ref.js';
 export type { ColumnWidths, ColumnSort, ServerSortKey, TableSort, VizKind, VizQuery, VizSpec, VizRow, SortOption } from './viz-spec.js';
-export { VIZ_KINDS, isVizSpec, parseVizFence, serializeVizFence, rowsFromCallResult, CALENDAR_DATE_FALLBACKS, defaultDisplayFields, deriveVizTitle, specForTypeChange, vizQueryArgs, SORT_OPTIONS, sortOptionKey, tableSortOf, nextTableSort, tableSortLabel, withoutColumnSort, sectionField, groupByOptions, groupsByDay, foldedGroups, specWithGroupBy, specWithFoldToggled } from './viz-spec.js';
+export { VIZ_KINDS, isVizSpec, parseVizFence, serializeVizFence, rowsFromCallResult, CALENDAR_DATE_FALLBACKS, defaultDisplayFields, deriveVizTitle, specForTypeChange, vizQueryArgs, SORT_OPTIONS, sortOptionKey, tableSortOf, nextTableSort, tableSortLabel, withoutColumnSort, sortsByColumn, sectionField, groupByOptions, groupsByDay, foldedGroups, specWithGroupBy, specWithFoldToggled } from './viz-spec.js';
 export type { SortState, RowGroup, StatusScale } from './viz-state.js';
 export { STATUS_ORDER, DEFAULT_STATUS_SCALE, statusScaleFor, MISSING_BUCKET, statusColorVar, isStatus, fieldText, sortRows, filterRows, groupRows } from './viz-state.js';
 export type { ViewVocabulary } from './view-vocabulary.js';

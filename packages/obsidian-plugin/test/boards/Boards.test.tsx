@@ -938,7 +938,7 @@ describe('Boards view tabs', () => {
     await openPlus();
     const items = (): string[] => screen.getAllByRole('menuitem').map((m) => (m.textContent ?? '').trim());
     expect(items()).toEqual([
-      'Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Usage and cost',
+      'Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)',
       'One note…', 'Describe a view…',
     ]);
     unmount();
@@ -946,7 +946,7 @@ describe('Boards view tabs', () => {
     await act(async () => { renderBoards(oneBoard([card('c1', TABLE_SPEC, 0)])); });
     await waitFor(() => expect(tabIds()).toEqual(['c1']));
     await openPlus();
-    expect(items()).toEqual(['Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Usage and cost']);
+    expect(items()).toEqual(['Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)']);
   });
 
   it('a board with no views says so, and its chooser appends the first view', async () => {
@@ -1774,14 +1774,14 @@ describe('board composer — new views', () => {
     const { unmount } = await act(async () => renderBoards(empty(), { interpret: vi.fn() }));
     await waitFor(() => expect(screen.getByText(/“Empty” has no views yet/)).toBeTruthy());
     expect(chooserItems()).toEqual([
-      'Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Usage and cost',
+      'Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)',
       'One note…', 'Describe a view…',
     ]);
     unmount();
 
     await act(async () => { renderBoards(empty()); });
     await waitFor(() => expect(screen.getByText(/“Empty” has no views yet/)).toBeTruthy());
-    expect(chooserItems()).toEqual(['Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Usage and cost']);
+    expect(chooserItems()).toEqual(['Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)']);
   });
 
   it('One note… on a note with no board opens the composer on the note tool; the view it makes creates the note\'s board', async () => {
@@ -2495,5 +2495,92 @@ describe('Boards and a pin from chat (#287)', () => {
 
     expect(direct).toHaveBeenCalledTimes(1);
     expect(tabIds()).toEqual(['c1']);
+  });
+});
+
+describe('Boards shows a board asked for from outside the pane (#847)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  const noteBoards: BoardSummary[] = [{ id: 'note-board', name: 'NoteBoard', updated_at: 5, card_count: 0 }];
+  const allBoards: BoardSummary[] = [...noteBoards, { id: 'tasks', name: 'Tasks', updated_at: 1, card_count: 6 }];
+  const boardsClient = () => makeClient({
+    listForDoc: vi.fn(async () => noteBoards),
+    list: vi.fn(async () => allBoards),
+    get: vi.fn(async (id: string) => boardWith([], id, id === 'tasks' ? 'Tasks' : id)),
+  });
+
+  it('a pane opened after the request shows that board, frozen when it is not one of the note\'s', async () => {
+    const sync = new BoardSync();
+    sync.show('tasks'); // "Create the Tasks board" asks before it opens the pane
+    const docScope = makeDocScope('node-1');
+    await act(async () => { renderBoards(boardsClient(), { docScope, boardSync: sync }); });
+
+    await waitFor(() => expect(selectedBoard()).toBe('tasks'));
+    expect(document.querySelector('.vb-frozen-banner')).toBeTruthy();
+    expect(sync.takeAskedToShow()).toBeNull(); // taken once
+
+    // Frozen: moving to another note keeps it on screen.
+    await act(async () => { docScope.fire('node-2'); });
+    await act(async () => { await Promise.resolve(); });
+    expect(selectedBoard()).toBe('tasks');
+  });
+
+  it('an open pane shows the board at once', async () => {
+    const sync = new BoardSync();
+    await act(async () => { renderBoards(boardsClient(), { docScope: makeDocScope('node-1'), boardSync: sync }); });
+    await waitFor(() => expect(selectedBoard()).toBe('note-board'));
+
+    await act(async () => { sync.show('tasks'); });
+
+    await waitFor(() => expect(selectedBoard()).toBe('tasks'));
+    expect(document.querySelector('.vb-frozen-banner')).toBeTruthy();
+  });
+
+  it("one of the note's own boards keeps the pane following", async () => {
+    const sync = new BoardSync();
+    const client = makeClient({
+      listForDoc: vi.fn(async () => allBoards),
+      list: vi.fn(async () => allBoards),
+      get: vi.fn(async (id: string) => boardWith([], id, id)),
+    });
+    await act(async () => { renderBoards(client, { docScope: makeDocScope('node-1'), boardSync: sync }); });
+    await waitFor(() => expect(selectedBoard()).toBe('note-board'));
+
+    await act(async () => { sync.show('tasks'); });
+
+    await waitFor(() => expect(selectedBoard()).toBe('tasks'));
+    expect(document.querySelector('.vb-frozen-banner')).toBeFalsy();
+  });
+
+  it("a note change still looking up its board when the request lands does not replace it (Codex, #861)", async () => {
+    let releaseNote2: (() => void) | null = null;
+    const listForDoc = vi.fn(async (doc: string) => {
+      if (doc === 'node-2') await new Promise<void>((resolve) => { releaseNote2 = resolve; });
+      return doc === 'node-2' ? [{ id: 'note2-board', name: 'Note2Board', updated_at: 9, card_count: 0 }] : noteBoards;
+    });
+    const client = makeClient({ listForDoc, list: vi.fn(async () => allBoards), get: vi.fn(async (id: string) => boardWith([], id, id)) });
+    const sync = new BoardSync();
+    const docScope = makeDocScope('node-1');
+    await act(async () => { renderBoards(client, { docScope, boardSync: sync }); });
+    await waitFor(() => expect(selectedBoard()).toBe('note-board'));
+
+    // The note changes while following; its board lookup is still on its way...
+    await act(async () => { docScope.fire('node-2'); });
+    await waitFor(() => expect(releaseNote2).not.toBeNull());
+    // ...when "Create the Tasks board" asks the pane to show Tasks.
+    await act(async () => { sync.show('tasks'); });
+    await waitFor(() => expect(selectedBoard()).toBe('tasks'));
+    // The lookup lands: Tasks stays.
+    await act(async () => { releaseNote2!(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(selectedBoard()).toBe('tasks');
+    expect(document.querySelector('.vb-frozen-banner')).toBeTruthy();
+  });
+
+  it('a pane with nothing asked of it picks the note\'s board as before', async () => {
+    const sync = new BoardSync();
+    await act(async () => { renderBoards(boardsClient(), { docScope: makeDocScope('node-1'), boardSync: sync }); });
+    await waitFor(() => expect(selectedBoard()).toBe('note-board'));
+    expect(document.querySelector('.vb-frozen-banner')).toBeFalsy();
   });
 });

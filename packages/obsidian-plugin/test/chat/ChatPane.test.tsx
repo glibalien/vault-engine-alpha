@@ -479,7 +479,7 @@ describe('pin to board', () => {
     const boardSync = new BoardSync();
     let paneCards: BoardCard[] = [prior];
     const applyChange = vi.fn(async (_boardId: string, change: (cards: BoardCard[]) => BoardCard[]) => { paneCards = change(paneCards); return true; });
-    boardSync.register({ shownBoardId: () => 'b-existing', applyChange });
+    boardSync.register({ shownBoardId: () => 'b-existing', applyChange, showBoard: vi.fn() });
     render(
       <ChatPane client={fakeClient() as never} transport={tx} docScope={makeDocScope({ key: 'a.md', nodeId: 'node-a' }) as never} boardClient={bc as never} boardSync={boardSync} contextHolder={contextHolder} newBoardName={newBoardName} searchNodes={searchNodes} resolveNodes={resolveNodes} settingsClient={settingsClient as never} keys={keys} onModelRefChange={onModelRefChange} generateTitle={generateTitle} />,
     );
@@ -515,7 +515,7 @@ describe('pin to board', () => {
     bc.get.mockResolvedValue(null as never);
     const applyChange = vi.fn(async () => true);
     const boardSync = new BoardSync();
-    boardSync.register({ shownBoardId: () => 'b-existing', applyChange });
+    boardSync.register({ shownBoardId: () => 'b-existing', applyChange, showBoard: vi.fn() });
     render(
       <ChatPane client={fakeClient() as never} transport={tx} docScope={makeDocScope({ key: 'a.md', nodeId: 'node-a' }) as never} boardClient={bc as never} boardSync={boardSync} contextHolder={contextHolder} newBoardName={newBoardName} searchNodes={searchNodes} resolveNodes={resolveNodes} settingsClient={settingsClient as never} keys={keys} onModelRefChange={onModelRefChange} generateTitle={generateTitle} />,
     );

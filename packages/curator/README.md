@@ -1,11 +1,11 @@
-# Vault Curator
+# Curator
 
-Vault Curator is the autonomous AI service for a Vault Engine vault. It turns the
+Curator is the autonomous AI service for a Remembrancer vault. It turns the
 engine's structured evidence into living project and topic wikis, refreshes them on a
 schedule or on demand, and can maintain durable memories and vault organization.
 
 Curator is not a standalone vault editor. It runs beside
-[Vault Engine](../engine/README.md), reads through Engine MCP tools, and sends every
+[Engine](../engine/README.md), reads through Engine MCP tools, and sends every
 mutation back through Engine's governed write pipeline.
 
 ## What it does
@@ -17,9 +17,9 @@ mutation back through Engine's governed write pipeline.
 | Topic wikis | Wikis about people, technologies, teams, events, or other subjects, grounded in the vault and optionally attributed web research |
 | Requested pages | Named sub-pages created immediately or queued for the next full curation |
 | Human steering | Per-wiki pause controls and standing corrections that remain active until resolved |
-| Durable memory | Facts persisted during synthesis, plus optional extraction and reconciliation sweeps |
+| Memoranda (facts and memories) | Facts persisted during synthesis, plus optional extraction and reconciliation sweeps |
 | Conversation capture | A conservative, opt-in scheduled backstop for worthwhile assistant-generated chat artifacts |
-| Organization | Optional typing of untyped notes and governed moves for misfiled notes |
+| Marshal (organizing) | Optional typing of untyped notes and governed moves for misfiled notes |
 | Journal and status | A monthly action journal, run history, queue health, token usage, and cost reporting |
 
 ## Before you start
@@ -27,7 +27,7 @@ mutation back through Engine's governed write pipeline.
 You need:
 
 - The Node.js version pinned in the monorepo's `.nvmrc` (currently Node 24).
-- A working Vault Engine checkout and running Engine MCP server.
+- A working Remembrancer checkout and running Engine MCP server.
 - An Engine service token for Curator.
 - At least one model in the Engine's `Settings/Models/` catalog and the matching
   provider API key.
@@ -236,7 +236,7 @@ two additions confirmed one after the other both stay.
 when the topic is the note's own title, since the wiki needs a topic note of its own. A
 create with `paused` is refused (`WIKI_EXISTS`) when the topic already has a wiki, so it
 never updates one by accident. Both calls queue the build and reply at once with `outcome:
-"queued"`; `curator-status` with `project` set to the topic follows it. Vault Engine for
+"queued"`; `curator-status` with `project` set to the topic follows it. Remembrancer for
 Obsidian's "Create topic wiki from this note" command runs the same chain.
 
 A project wiki follows its project note, not its title. When a project is renamed, Curator moves
@@ -1654,10 +1654,10 @@ home written before that the next time the Engine writes it.
 
 ```mermaid
 flowchart LR
-    callers["CLI · MCP clients"] --> curator["Vault Curator\nLLM orchestration · schedule · OAuth"]
+    callers["CLI · MCP clients"] --> curator["Curator\nLLM orchestration · schedule · OAuth"]
     curator --> providers["Anthropic · Fireworks · OpenRouter · OpenAI"]
     curator --> cdb[("Curator SQLite\nruns · controls · ledgers")]
-    curator -->|"evidence reads and governed writes"| engine["Vault Engine\ndeterministic system of record"]
+    curator -->|"evidence reads and governed writes"| engine["Engine\ndeterministic system of record"]
     engine <--> vault[("Markdown vault + Engine SQLite")]
 ```
 

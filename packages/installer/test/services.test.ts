@@ -7,7 +7,7 @@ import { fakeHost, replayPrompter } from './helpers.js';
 
 const STAGED = '/data/installer/units/vault-engine.service';
 const TARGET = '/etc/systemd/system/vault-engine.service';
-const UNIT = '[Unit]\nDescription=Vault Engine\n';
+const UNIT = '[Unit]\nDescription=Remembrancer Engine\n';
 
 /** A machine where `files` exist and systemctl reports `states`; records sudo commands. */
 function machine(files: Record<string, string>, states: { enabled?: string; active?: string; show?: string } = {}) {

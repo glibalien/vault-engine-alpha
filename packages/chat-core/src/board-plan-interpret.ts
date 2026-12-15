@@ -220,7 +220,7 @@ Op rules:
 - A plan contains EITHER card-level ops OR exactly one create_board — never both.
 - Creating a board is heavier than adding cards — use create_board only when the request clearly asks for a NEW board.
 - summary: 60 chars max, a human label for the whole change.
-- Usage and cost views cannot be created here — they are added from the board's + menu.
+- Tally views (usage and cost) cannot be created here — they are added from the board's + menu.
 
 Spec rules (for add_viz / replace_viz specs):
 ${vizSpecRules(vocab.vault)}

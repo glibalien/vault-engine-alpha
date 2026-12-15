@@ -27,20 +27,24 @@ function unreadFileChange(db: Database.Database, err: ContentHashMismatchError):
   return row !== undefined && row.content_hash === err.expectedHash ? { file_path: row.file_path } : null;
 }
 
-export function buildContentHashMismatchEnvelope(db: Database.Database, err: ContentHashMismatchError) {
+/** The refusal's words and details, for a tool that builds its own failure (#855). */
+export function describeContentHashMismatch(db: Database.Database, err: ContentHashMismatchError): { message: string; details: Record<string, unknown> } {
   const unread = unreadFileChange(db, err);
   if (unread !== null) {
-    return fail(
-      'CONTENT_HASH_MISMATCH',
-      `"${unread.file_path}" holds a change the Engine has not read yet, so nothing was written to it. `
+    return {
+      message: `"${unread.file_path}" holds a change the Engine has not read yet, so nothing was written to it. `
         + 'The Engine reads a saved file within a few seconds: try again then. '
         + 'If this keeps happening, the file as saved is one the Engine cannot read (broken frontmatter, for one).',
-      { details: { ...buildContentHashMismatchDetails(db, err), unread_file_change: true, file_path: unread.file_path } },
-    );
+      details: { ...buildContentHashMismatchDetails(db, err), unread_file_change: true, file_path: unread.file_path },
+    };
   }
-  return fail(
-    'CONTENT_HASH_MISMATCH',
-    `Node ${err.nodeId} changed on disk since you read it — reload or overwrite.`,
-    { details: buildContentHashMismatchDetails(db, err) },
-  );
+  return {
+    message: `Node ${err.nodeId} changed on disk since you read it — reload or overwrite.`,
+    details: buildContentHashMismatchDetails(db, err),
+  };
+}
+
+export function buildContentHashMismatchEnvelope(db: Database.Database, err: ContentHashMismatchError) {
+  const { message, details } = describeContentHashMismatch(db, err);
+  return fail('CONTENT_HASH_MISMATCH', message, { details });
 }

@@ -106,16 +106,16 @@ export async function planInstall(context: PlanContext): Promise<PlannedInstall>
   let vault: VaultPlan | null = null;
   let structure: StructurePlan | null = null;
   if (preflight.some(check => check.id === 'build' && check.status === 'fail')) {
-    prompter.warn('Your notes cannot be read until Vault is built. Run `npm ci && npm run build` in the Vault folder, then start again.');
+    prompter.warn('Your notes cannot be read until Remembrancer is built. Run `npm ci && npm run build` in the Remembrancer folder, then start again.');
   } else {
     const analyzer = createAnalyzerRunner(context.analyzerCommand ?? analyzerCommandForRepo(repoRoot));
     step('folder');
     vault = await runVaultStage({ host, prompter: defaults, analyzer, cwd: context.cwd, dataDir, repoRoot });
     if (vault.managedByEngine && context.installing) {
-      throw new InstallRefusedError('Vault Engine has used this folder before. This installer version installs into new folders only.');
+      throw new InstallRefusedError('Remembrancer has used this folder before. This installer version installs into new folders only.');
     }
     if (vault.managedByEngine) {
-      prompter.warn('Vault has already been used on this folder, so its notes are left as they are.');
+      prompter.warn('Remembrancer has already been used on this folder, so its notes are left as they are.');
     } else {
       step('notes');
       structure = quick

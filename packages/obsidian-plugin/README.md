@@ -1,7 +1,7 @@
-# Vault Engine for Obsidian
+# Remembrancer for Obsidian
 
-Vault Engine for Obsidian (`vault-obsidian`, often shortened to VEfO) is the desktop
-client for [Vault Engine](../engine/README.md). It adds Engine-backed search, live
+Remembrancer for Obsidian (`vault-obsidian`; older notes call it VEfO) is the desktop
+client for [Engine](../engine/README.md). It adds Engine-backed search, live
 query cards, boards, persistent conversations, and an MCP-powered chat surface to
 Obsidian without creating a second copy of vault state.
 
@@ -14,9 +14,9 @@ Engine (see [Task tools](#task-tools)) in Obsidian's `data.json`.
 
 | Surface | Capabilities |
 | --- | --- |
-| Vault Engine view | Run and edit live table, kanban, list, and calendar cards against the graph |
+| Remembrancer view | Run and edit live table, kanban, list, and calendar cards against the graph |
 | Vault Chat | Stream model responses, call discovered Engine/Curator tools, inspect tool traces, choose models per conversation, and manage context chips |
-| Boards | Boards hold several views (table, kanban, list, calendar, note, overview, usage), shown as tabs in an Obsidian Bases-style layout; switch between a note's boards, link boards to the active note and optionally follow it |
+| Boards | Boards hold several views (table, kanban, list, calendar, note, overview, and the Tally of usage and cost), shown as tabs in an Obsidian Bases-style layout; switch between a note's boards, link boards to the active note and optionally follow it |
 | Conversations | Persist messages and UI state in Engine; link, follow, archive, unarchive, attach, and delete conversations |
 | Search | Open a fast Engine-backed search modal with lexical, semantic, or hybrid ranking |
 | Models | Discover provider catalogs, add model notes, enable or disable catalog entries, and choose a model in chat |
@@ -34,7 +34,7 @@ You need:
 - An Engine service token.
 - At least one enabled model in Engine's `Settings/Models/` catalog and the
   matching provider API key if you want chat.
-- An optional running [Vault Curator](../curator/README.md) endpoint and scoped token
+- An optional running [Curator](../curator/README.md) endpoint and scoped token
   if you want Curator tools in chat.
 
 ## Build and install
@@ -60,19 +60,40 @@ the production bundle in this directory:
 Copy those three files into your vault's plugin folder:
 
 ```bash
-mkdir -p "/absolute/path/to/vault/.obsidian/plugins/vault-engine"
+mkdir -p "/absolute/path/to/vault/.obsidian/plugins/remembrancer"
 cp packages/obsidian-plugin/main.js \
    packages/obsidian-plugin/styles.css \
    packages/obsidian-plugin/manifest.json \
-   "/absolute/path/to/vault/.obsidian/plugins/vault-engine/"
+   "/absolute/path/to/vault/.obsidian/plugins/remembrancer/"
 ```
 
 In Obsidian, enable community plugins, reload installed plugins if necessary, and
-enable **Vault Engine**.
+enable **Remembrancer**.
+
+### Moving from the Vault Engine plugin
+
+The plugin's ID was `vault-engine` before the product was renamed. Obsidian sees the new ID
+as a different plugin, so its files can't be copied over the former ones: Obsidian would
+stop loading the plugin without a message. Move it once on each computer instead, with the
+plugin built and Obsidian closed:
+
+```bash
+node scripts/move-obsidian-plugin.mjs "/absolute/path/to/vault"           # says what would change
+node scripts/move-obsidian-plugin.mjs "/absolute/path/to/vault" --apply   # changes it
+```
+
+It copies the new files and your `data.json` into `plugins/remembrancer/`, swaps the ID in
+the list of enabled plugins, and renames the plugin's hotkeys and ribbon icons. Open panes
+keep their places. The former folder stays, turned off, until you uninstall "Vault Engine"
+in Obsidian. On a second computer where a sync service already brought some of this, the
+script does only the rest. Settings already saved in `plugins/remembrancer/` are never
+replaced.
+
+The two can't run together. If both are turned on, Remembrancer says so and stays off.
 
 ## Configure the connection
 
-Open **Settings → Vault Engine** and set:
+Open **Settings → Remembrancer** and set:
 
 | Setting | Purpose |
 | --- | --- |
@@ -110,7 +131,7 @@ The plugin registers four ribbon actions and these command-palette entries:
 
 | Command | Result |
 | --- | --- |
-| Open Vault Engine view | Opens the live query-card surface |
+| Open Remembrancer view | Opens the live query-card surface |
 | Open Vault Chat view | Opens persistent MCP chat |
 | Open Vault Boards view | Opens saved boards and board composition |
 | Search vault | Opens the Engine-backed search modal |
@@ -193,7 +214,7 @@ the streaming relay adapter.
 
 ## The wiki panel
 
-Run **Vault Engine: Open wiki panel** from the command palette. The right sidebar (#545; it was
+Run **Remembrancer: Open wiki panel** from the command palette. The right sidebar (#545; it was
 called the provenance inspector, and its view type and command ids are unchanged, so saved
 layouts and hotkeys keep working) follows the note you're editing, as Backlinks and Outline do.
 The pin in its header keeps it on one note; unpinning moves it to the note that is active then.
@@ -595,26 +616,27 @@ Engine unreachable they still know your status names. Until the plugin has conne
 and until the vault map and the type key it uses are this Engine's (read from it, or the kept
 copy), the command says so and makes nothing: a note written under a guessed type key would not
 be a task to Engine. A task kind whose schema names its files by a template
-is not supported yet; the command says so.
+(`filename_template`, such as `{date} - {title}.md`) names the note by it, as `create-node` does
+(#845): the title, today in the vault's zone, and the task's own text fields. A template that
+needs a field the task has no value for is refused, naming the field.
 
-Engine applies a schema default only to a required field, so a task an AI caller makes with
-`create-node` gets the other defaults only if the caller passes them (`create-node` takes
-`$now` as a value).
+A task an AI caller makes with `create-node` gets every default the task kind has, as one
+made here does (#842): both read a default's date tokens (`$now`) with the same rule.
 
 ### The Tasks board
 
 **Create the Tasks board** saves one board named Tasks, with these views of your task kind,
-built from the vault map's names. Pick it in the Boards pane ("Show all boards…"). It is a
-board like any other: change its views, remove them, add your own. A board is Engine's, so
-this command needs Engine.
+built from the vault map's names, and shows it in the Boards pane, opening the pane when it
+is closed. Run again, it shows the board it made. It is a board like any other: change its
+views, remove them, add your own. A board is Engine's, so this command needs Engine.
 
 ![The Tasks board's Today view, with fictional content](docs/images/tasks-board.png)
 
 | View | Shows |
 | --- | --- |
-| Today | Tasks to do that are scheduled for today or earlier, or have no scheduled day and are due today, earlier or never |
-| Upcoming | Tasks to do scheduled in the next seven days, in sections by day |
-| Overdue | Tasks not done whose due day has passed |
+| Today | Tasks to do that are scheduled for today or earlier, or have no scheduled day and are due today, earlier or never, highest priority first |
+| Upcoming | Tasks to do scheduled in the next seven days, in sections by day, highest priority first in each |
+| Overdue | Tasks not done whose due day has passed, oldest first |
 | By project | Tasks to do, in sections by the project field |
 | Board | Tasks not done, as a Kanban by status |
 | Calendar | Tasks not done, by scheduled day |
@@ -622,15 +644,19 @@ this command needs Engine.
 "To do" is an active or blocked status; "not done" adds the backlog statuses. A view is left
 out when the vault map names no field it needs (no By project without `taskProjectField`), and
 Today, Upcoming and Calendar go by the due day in a vault with no scheduled field. A board
-named Tasks that is there already is left alone.
+named Tasks that is there already is left alone. Any list can be put in order by one of its
+properties from its Sort menu (#846); priority sorts by what the values mean (urgent before
+low) when they are the usual words.
 
 The day filters follow today. A view's saved filter can hold `$today`, `$today+7d` or
 `$today-1d` wherever a field is compared with a day (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), and
 Engine reads it as the real day, in your configured time zone, each time the view asks: "Today"
 is about today whenever you open it, and a view left open shows the new day within half a
 minute of midnight. Any view can use them. Ask the Boards composer for "tasks due this week"
-and it writes them; in the filter bar such a bound shows as a fixed chip ("due < tomorrow"),
-not in the date editor. They are `query-nodes`' own, so a chat model or any other caller over
+and it writes them, or make one in the filter bar: each end of a date filter is a date, today,
+or a number of days from or before today, so "due in the next 7 days" is from today to 7 days
+from today (#846). A bound the date editor can't hold (a strict "before", `lt`) shows as a
+fixed chip beside it ("due < tomorrow"). They are `query-nodes`' own, so a chat model or any other caller over
 MCP can use them too, and means the same day. They need an Engine with #843: an older one
 compares them as text and finds nothing.
 
@@ -696,7 +722,7 @@ callback/source-range behavior and theme compatibility still need a host check.
 | `src/tasks/` | Task tools: the one module that writes task notes (`task-writer.ts`), reading a line as a task, what a new task note holds, the task dialog (its form worked out from the schema, the note picker), the day menu, the task panel (its view, and the relationships worked out from Obsidian's cache), and the commands |
 | `src/models/` | Model discovery, catalog management, and modals |
 | `src/llm/` | Catalog-to-provider resolution and Engine streaming-relay fetch |
-| `src/view/` | General Vault Engine query-card view |
+| `src/view/` | General query-card view |
 | `test/` | Vitest and React Testing Library coverage mirroring the source domains |
 
 ## Development

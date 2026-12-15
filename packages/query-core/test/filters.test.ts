@@ -60,6 +60,12 @@ describe("buildFieldFilters", () => {
       .toEqual({ fields: { estimate: { lte: 5 } }, join_filters: [] });
     expect(build([{ field: "estimate", state: { min: "", max: "" } }])).toEqual({ fields: {}, join_filters: [] });
   });
+  it("a day that follows today goes out as written, for Engine to read (#846)", () => {
+    expect(build([{ field: "due", state: { gte: "$today", lte: "$today+7d" } }]).fields)
+      .toEqual({ due: { gte: "$today", lte: "$today+7d" } });
+    expect(parseFieldFilterOps(field("due", { type: "date" }), { gte: "$today-1d", lte: "2026-12-31" }))
+      .toEqual({ state: { gte: "$today-1d", lte: "2026-12-31" }, consumed: ["gte", "lte"] });
+  });
   it("date from/to → gte/lte; blanks omitted", () => {
     expect(build([{ field: "due", state: { gte: "2026-01-01", lte: "" } }]))
       .toEqual({ fields: { due: { gte: "2026-01-01" } }, join_filters: [] });

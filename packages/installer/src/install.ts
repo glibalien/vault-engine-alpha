@@ -62,7 +62,7 @@ export async function runInstall(context: InstallContext): Promise<number> {
   const saved = await loadState(path);
   if (saved && await configurationWritten(context, saved, path)) return continueInstall(context, saved, path);
 
-  prompter.intro('Vault Installer');
+  prompter.intro('Remembrancer Installer');
   if (prompter.interactive) prompter.welcome('install');
   let planned;
   try {
@@ -144,7 +144,7 @@ async function configurationWritten(context: PlanContext, state: InstallState, p
 
 async function continueInstall(context: InstallContext, state: InstallState, path: string): Promise<number> {
   const { prompter } = context;
-  prompter.intro('Vault Installer · picking up where you left off');
+  prompter.intro('Remembrancer Installer · picking up where you left off');
   const done = INSTALL_STEPS.filter(step => stageDone(state, step.id));
   prompter.note([
     `Notes folder: ${state.plan.vault?.path}`,
@@ -217,13 +217,13 @@ function stageDone(state: Pick<InstallState, 'plan' | 'stages'>, id: string): bo
 function finish({ host, prompter }: { host: Host; prompter: Prompter }, state: InstallState): number {
   const backup = state.stages.backup?.directory ? `Backup of your notes: ${state.stages.backup.directory}` : 'Backup: skipped, as you chose.';
   prompter.success([
-    `✓ Vault Engine is running    http://localhost:${state.plan.services.engine_port}/mcp`,
-    ...(state.plan.curator ? [`✓ Vault Curator is running   http://localhost:${state.plan.services.curator_port}/mcp`] : []),
+    `✓ Engine is running    http://localhost:${state.plan.services.engine_port}/mcp`,
+    ...(state.plan.curator ? [`✓ Curator is running   http://localhost:${state.plan.services.curator_port}/mcp`] : []),
     '✓ Your notes are organized and your settings are saved',
     '✓ Everything was checked and works',
     '',
     backup,
-  ].join('\n'), 'Vault is ready');
+  ].join('\n'), 'Remembrancer is ready');
   prompter.outro(`The installation is complete and verified. Run \`${installerCommand(host, 'status', state.plan.data_dir)}\` any time to check on it.`);
   return EXIT_OK;
 }
@@ -278,7 +278,7 @@ async function runBackupStage(context: { host: Host; prompter: Prompter; now: Da
   await saveState(path, state);
 }
 
-const APPROVAL_QUESTION = { message: 'Ready? Install Vault with this plan?', initialValue: false } as const;
+const APPROVAL_QUESTION = { message: 'Ready? Install Remembrancer with this plan?', initialValue: false } as const;
 
 /**
  * Quick setup's review, after the user declines to install: offer to adjust the kinds of

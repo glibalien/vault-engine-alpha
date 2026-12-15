@@ -1,7 +1,7 @@
 # /etc/systemd/system/vault-engine-model-tests.service
 # Replace YOUR_USER and /path/to/vault-engine during installation.
 [Unit]
-Description=Vault Engine real-model integration tests
+Description=Remembrancer Engine real-model integration tests
 
 [Service]
 Type=oneshot

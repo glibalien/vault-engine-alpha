@@ -16,6 +16,7 @@ function fakeEditor(text: string, from: Pos, to: Pos = from) {
     cursor: to,
     getCursor: (which?: string) => which === 'from' ? from : to,
     getLine: (n: number) => lines[n] ?? '',
+    getValue: () => lines.join('\n'),
     lineCount: () => lines.length,
     replaceRange: vi.fn((replacement: string, start: Pos, end: Pos) => {
       const before = lines[start.line]!.slice(0, start.ch);
@@ -93,6 +94,36 @@ describe('convertLineToTask (#814)', () => {
     const { vault, convert } = setup();
     await convert(fakeEditor('- [x] Call the buyer', { line: 0, ch: 0 }));
     expect(frontmatterOf(vault.notes.get('Tasks/Call the buyer.md')!)).toMatchObject({ status: 'done', completedDate: '2026-12-13' });
+  });
+
+  it('writes a reference-style link inline as it moves, since its definition stays in the note (#836)', async () => {
+    const { vault, convert } = setup();
+    const editor = fakeEditor(
+      '- Read [the guide][guide]\n  - see [the guide][guide] before Friday\n  - and [Spec] too\n\n[guide]: https://example.com/spec\n[spec]: <https://example.com/a b> "The spec"',
+      { line: 0, ch: 0 }, { line: 2, ch: 5 },
+    );
+    await convert(editor);
+    expect(editor.lines[0]).toBe('- [[Read the guide]]');
+    // The definitions stay in the note.
+    expect(editor.lines).toContain('[guide]: https://example.com/spec');
+    const task = vault.notes.get('Tasks/Read the guide.md')!;
+    expect(task.endsWith(
+      '---\n\n- see [the guide](https://example.com/spec) before Friday\n- and [Spec](<https://example.com/a b> "The spec") too\n\nLinks: [the guide](https://example.com/spec)\n',
+    )).toBe(true);
+  });
+
+  it('a ticked line stays a done task when the note defines its checkbox letter, and fenced text stays as typed (Codex, #865)', async () => {
+    const { vault, convert } = setup();
+    const editor = fakeEditor(
+      '- [x] Finish the report\n  ```\n  [x] literal\n  ```\n\n[x]: https://example.com/done',
+      { line: 0, ch: 0 }, { line: 3, ch: 5 },
+    );
+    await convert(editor);
+    expect(editor.lines[0]).toBe('- [[Finish the report]]');
+    const task = vault.notes.get('Tasks/Finish the report.md')!;
+    expect(task).toContain('status: done');
+    expect(task).toContain('```\n[x] literal\n```');
+    expect(task).not.toContain('example.com/done');
   });
 
   it('with several lines selected, the first is the task and the others its body; the link replaces them all', async () => {

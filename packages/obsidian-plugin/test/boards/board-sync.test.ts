@@ -10,9 +10,37 @@ function pane(boardId: string | null, cards: BoardCard[] = []) {
     cards,
     shownBoardId: () => boardId,
     applyChange: vi.fn(async (_boardId: string, change: CardsChange) => { p.cards = change(p.cards); return true; }),
+    showBoard: vi.fn((_boardId: string) => {}),
   };
   return p satisfies BoardPaneSync;
 }
+
+describe('BoardSync.show (#847)', () => {
+  it('has the open pane show the board, and keeps nothing for a later pane', () => {
+    const sync = new BoardSync();
+    const open = pane('b1');
+    sync.register(open);
+    sync.show('tasks');
+    expect(open.showBoard).toHaveBeenCalledWith('tasks');
+    expect(sync.takeAskedToShow()).toBeNull();
+  });
+
+  it('keeps the board for the next pane to open when none is open, and gives it once', () => {
+    const sync = new BoardSync();
+    const unregister = sync.register(pane('b1'));
+    unregister();
+    sync.show('tasks');
+    expect(sync.takeAskedToShow()).toBe('tasks');
+    expect(sync.takeAskedToShow()).toBeNull();
+  });
+
+  it('a later request replaces one no pane has taken yet', () => {
+    const sync = new BoardSync();
+    sync.show('first');
+    sync.show('second');
+    expect(sync.takeAskedToShow()).toBe('second');
+  });
+});
 
 describe('BoardSync', () => {
   it('has the pane showing the board make the change, and leaves other panes alone', async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseYaml, stringifyYaml } from 'obsidian';
 import { partsIn } from '../../src/tasks/day-time.js';
 import {
-  availableName, creationFields, cutTitle, fitsFileName, isEmptyValue, MAX_NAME_BYTES, taskFileName, taskNoteText,
+  availableName, creationFields, cutTitle, fitsFileName, isEmptyValue, MAX_NAME_BYTES, taskFileName, taskNoteText, newTaskFileName,
 } from '../../src/tasks/new-task.js';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
 import { TASK_SCHEMA } from './fixtures.js';
@@ -157,5 +157,20 @@ describe('a new task beside the one a task plugin makes (#814)', () => {
   it('a kind with no defaults gets the type key alone', () => {
     const bare: TaskSchema = { type: 'todo', directory: null, filenameTemplate: null, fields: [] };
     expect(taskNoteText('types', ['todo'], creationFields(bare, {}, PARTS), '', stringifyYaml)).toBe('---\ntypes:\n  - todo\n---\n');
+  });
+});
+
+describe('newTaskFileName: a new task note\'s name, by title or by the kind\'s template (#845)', () => {
+  it('is the title made safe when the kind has no template', () => {
+    expect(newTaskFileName(null, 'Call: the buyer?', {}, '2026-12-13')).toEqual({ name: 'Call- the buyer-' });
+  });
+
+  it('fills the template as create-node does, drops its `.md` and makes the result safe the same way', () => {
+    expect(newTaskFileName('{date} - {title}.md', 'Call: the buyer', {}, '2026-12-13')).toEqual({ name: '2026-12-13 - Call- the buyer' });
+    expect(newTaskFileName('{client}/{title}.md', 'Kickoff', { client: 'Acme' }, '2026-12-13')).toEqual({ name: 'Acme-Kickoff' });
+  });
+
+  it('names the fields a template needs and the task lacks', () => {
+    expect(newTaskFileName('{client} - {title}.md', 'Kickoff', {}, '2026-12-13')).toEqual({ missing: ['client'] });
   });
 });

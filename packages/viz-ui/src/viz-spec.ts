@@ -65,14 +65,20 @@ export interface VizSpec {
   show_link_counts?: boolean;
   /** Per-view pixel widths; flat maps are legacy Kanban widths and new writes use kind groups. */
   column_widths?: ColumnWidths;
-  /** Table: sort by a column the Engine can't order by, applied on the client to the loaded rows.
-   *  It replaces `query.sort_by` as the order shown; the query's sort still picks which rows load
-   *  when the result is cut off. A toolbar Sort pick or a Name-header click clears it. Other kinds
-   *  ignore it. Absent: rows keep the query's order. */
+  /** Table or list (#846): sort by a field the Engine can't order by, applied on the client to the
+   *  loaded rows. It replaces `query.sort_by` as the order shown; the query's sort still picks which
+   *  rows load when the result is cut off. A toolbar Sort pick of an Engine order or a Name-header
+   *  click clears it. A table picks it by its column headers, a list from the Sort menu's
+   *  properties. Kanban and calendar ignore it. Absent: rows keep the query's order. */
   column_sort?: ColumnSort;
 }
 
-/** A table column sort the client applies: a display field (or `title`, for Name during a search). */
+/** Whether a kind of view shows `column_sort` (#846: lists too, not only tables). */
+export function sortsByColumn(kind: VizKind): boolean {
+  return kind === 'table' || kind === 'list';
+}
+
+/** A column sort the client applies: a display field (or `title`, for Name during a search). */
 export interface ColumnSort {
   field: string;
   order: 'asc' | 'desc';

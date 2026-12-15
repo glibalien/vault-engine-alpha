@@ -94,6 +94,25 @@ export function fieldText(value: unknown): string {
   return String(value);
 }
 
+/** How a priority value is drawn: a dot by rank, `other` for a value the chip has no rank for. */
+export type PriorityTone = 'low' | 'normal' | 'high' | 'urgent' | 'other';
+
+/** Common priority words by rank. Vaults name priorities their own way; a value not here gets a
+ *  neutral dot and its name on hover, and is sorted as text. */
+const PRIORITY_TONES: Readonly<Record<string, PriorityTone>> = {
+  lowest: 'low', low: 'low', minor: 'low', trivial: 'low',
+  normal: 'normal', medium: 'normal', moderate: 'normal', default: 'normal',
+  high: 'high', major: 'high', important: 'high',
+  highest: 'urgent', urgent: 'urgent', critical: 'urgent', blocker: 'urgent', asap: 'urgent',
+};
+
+export function priorityTone(value: string): PriorityTone {
+  return PRIORITY_TONES[value.trim().toLowerCase()] ?? 'other';
+}
+
+/** A priority's place by what it means, lowest first: ascending puts low first, descending urgent. */
+const PRIORITY_RANK: Readonly<Record<Exclude<PriorityTone, 'other'>, number>> = { low: 0, normal: 1, high: 2, urgent: 3 };
+
 function statusRank(value: string, scale: StatusScale): number {
   const i = scale.order.indexOf(value.toLowerCase());
   return i === -1 ? scale.order.length : i;
@@ -117,17 +136,21 @@ export function sortRows(rows: readonly VizRow[], sort: SortState, scale: Status
   }
   const val = (r: VizRow): string =>
     (sort.key === 'title' ? r.title : fieldText(r.fields[sort.key])).toLowerCase();
+  const filled = rows.some((r) => val(r) !== '');
   // When every non-empty value is a known status, sort by board order instead of lexically.
-  const statusy = rows.every((r) => { const v = val(r); return v === '' || scale.order.includes(v); })
-    && rows.some((r) => val(r) !== '');
+  const statusy = filled && rows.every((r) => { const v = val(r); return v === '' || scale.order.includes(v); });
+  // When every non-empty value is a known priority word, sort by what it means (#846), as the task
+  // chips rank them: "urgent" above "low", not after it by spelling.
+  const priorityish = !statusy && filled && rows.every((r) => { const v = val(r); return v === '' || priorityTone(v) !== 'other'; });
+  const rank = (v: string): number => statusy ? statusRank(v, scale) : PRIORITY_RANK[priorityTone(v) as Exclude<PriorityTone, 'other'>];
   return [...rows].sort((a, b) => {
     const av = val(a);
     const bv = val(b);
-    if (statusy && sort.key !== 'title') {
+    if ((statusy || priorityish) && sort.key !== 'title') {
       // Empty/missing values always sort last, independent of direction (mirrors groupRows' MISSING_BUCKET).
       if (av === '' && bv !== '') return 1;
       if (bv === '' && av !== '') return -1;
-      const d = statusRank(av, scale) - statusRank(bv, scale);
+      const d = rank(av) - rank(bv);
       if (d !== 0) return d * sort.dir;
     }
     return av < bv ? -sort.dir : av > bv ? sort.dir : 0;

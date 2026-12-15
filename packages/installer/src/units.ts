@@ -1,7 +1,16 @@
 import { join } from 'node:path';
 
-export const ENGINE_UNIT = 'vault-engine.service';
-export const CURATOR_UNIT = 'vault-curator.service';
+/** The services' names, as systemd units. A plan saves the names its install uses. */
+export interface ServiceUnits {
+  engine: string;
+  curator: string;
+}
+
+/** What a new install names its services. */
+export const SERVICE_UNITS: ServiceUnits = { engine: 'remembrancer-engine.service', curator: 'remembrancer-curator.service' };
+/** What installs made when the product was called Vault Engine named them, and still do. */
+export const FORMER_SERVICE_UNITS: ServiceUnits = { engine: 'vault-engine.service', curator: 'vault-curator.service' };
+
 export const UNIT_DIR = '/etc/systemd/system';
 
 export class UnitError extends Error {
@@ -10,6 +19,8 @@ export class UnitError extends Error {
 
 export interface ServiceSpec {
   unit: string;
+  /** Engine's unit, which Curator's starts after. */
+  engineUnit: string;
   user: string;
   nodePath: string;
   repoRoot: string;
@@ -33,7 +44,7 @@ export function curatorCommand(spec: Pick<ServiceSpec, 'nodePath' | 'repoRoot'>)
  */
 export function renderEngineUnit(spec: ServiceSpec): string {
   return renderUnit({
-    description: 'Vault Engine',
+    description: 'Remembrancer Engine',
     after: ['network-online.target'],
     wants: ['network-online.target'],
     spec,
@@ -45,10 +56,10 @@ export function renderEngineUnit(spec: ServiceSpec): string {
 
 export function renderCuratorUnit(spec: ServiceSpec): string {
   return renderUnit({
-    description: 'Vault Curator',
+    description: 'Remembrancer Curator',
     // Curator connects to Engine lazily and reconnects, so Engine's warm-up is fine.
-    after: ['network-online.target', ENGINE_UNIT],
-    wants: ['network-online.target', ENGINE_UNIT],
+    after: ['network-online.target', spec.engineUnit],
+    wants: ['network-online.target', spec.engineUnit],
     spec,
     command: curatorCommand(spec),
     environmentFile: join(spec.dataDir, 'curator.env'),

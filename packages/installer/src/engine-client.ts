@@ -1,10 +1,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { retryUnreadSave, type UnreadSaveSleep } from '@vault/contract';
 import type { Secret } from './secret.js';
 
 export class EngineToolError extends Error {
   override readonly name = 'EngineToolError';
-  constructor(readonly code: string, message: string) {
+  constructor(readonly code: string, message: string, readonly details?: unknown) {
     super(message);
   }
 }
@@ -25,22 +26,35 @@ export interface CallOptions {
 interface Envelope<T> {
   ok: boolean;
   data?: T;
-  error?: { code?: string; message?: string };
+  error?: { code?: string; message?: string; details?: unknown };
 }
+
+/** Sends one call to a service and returns the text of its answer. */
+export type SendCall = (tool: string, args: Record<string, unknown>, options: CallOptions) => Promise<string>;
 
 /**
  * An MCP client for Engine's HTTP endpoint with a bearer service token. Each call opens
  * and closes its own session; the installer makes few calls.
  */
 export function engineClient(url: string, token: Secret): EngineCall {
-  return async <T>(tool: string, args: Record<string, unknown> = {}, options: CallOptions = {}): Promise<T> => {
-    const { text } = await callTool(url, token, 'Engine', tool, args, options);
-    const envelope = JSON.parse(text) as Envelope<T>;
-    if (!envelope.ok) {
-      throw new EngineToolError(envelope.error?.code ?? 'UNKNOWN', `${tool} failed: ${envelope.error?.message ?? 'no message'}`);
-    }
-    return envelope.data as T;
-  };
+  return engineCallOver(async (tool, args, options) => (await callTool(url, token, 'Engine', tool, args, options)).text);
+}
+
+/**
+ * Engine's envelope over any way of sending a call: the data, or the failure thrown as an
+ * {@link EngineToolError}. A refusal because a note's file holds a save Engine has not read yet
+ * (a note being edited while the installer adopts it) wrote nothing and clears within about five
+ * seconds, so the call is sent again after a wait (#856).
+ */
+export function engineCallOver(send: SendCall, sleep?: UnreadSaveSleep): EngineCall {
+  return async <T>(tool: string, args: Record<string, unknown> = {}, options: CallOptions = {}): Promise<T> =>
+    retryUnreadSave(async () => {
+      const envelope = JSON.parse(await send(tool, args, options)) as Envelope<T>;
+      if (!envelope.ok) {
+        throw new EngineToolError(envelope.error?.code ?? 'UNKNOWN', `${tool} failed: ${envelope.error?.message ?? 'no message'}`, envelope.error?.details);
+      }
+      return envelope.data as T;
+    }, sleep);
 }
 
 /** Curator's tools answer with their JSON payload itself, not Engine's envelope. */

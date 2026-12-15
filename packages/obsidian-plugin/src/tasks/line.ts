@@ -154,6 +154,19 @@ const CODE_SPAN = /(`+)[\s\S]*?\1/g;
  * kept as they are, since nothing inside them is a link or a tag, whatever it looks like.
  */
 export function outsideCode(text: string, change: (prose: string) => string): string {
+  return outsideFences(text, (line) => {
+    let out = '';
+    let at = 0;
+    for (const span of line.matchAll(CODE_SPAN)) {
+      out += change(line.slice(at, span.index)) + span[0];
+      at = span.index + span[0].length;
+    }
+    return out + change(line.slice(at));
+  });
+}
+
+/** `text` with `change` applied to each line outside a fenced block; the blocks are kept as they are. */
+function outsideFences(text: string, change: (line: string) => string): string {
   let fence: string | null = null;
   return text.split('\n').map((line) => {
     const mark = FENCE.exec(line)?.[1];
@@ -163,13 +176,7 @@ export function outsideCode(text: string, change: (prose: string) => string): st
       return line;
     }
     if (mark !== undefined) { fence = mark; return line; }
-    let out = '';
-    let at = 0;
-    for (const span of line.matchAll(CODE_SPAN)) {
-      out += change(line.slice(at, span.index)) + span[0];
-      at = span.index + span[0].length;
-    }
-    return out + change(line.slice(at));
+    return change(line);
   }).join('\n');
 }
 
@@ -199,6 +206,85 @@ function rewriteProseLinks(text: string, rewrite: (link: WrittenLink) => string 
       try { decoded = decodeURI(raw); } catch { /* Not an encoded address: as written. */ }
       return rewrite({ ...split(decoded), alias: shown.trim() !== '' ? shown : null, embed: bang === '!' }) ?? all;
     });
+}
+
+/** A reference-style link's definition (`[label]: address "title"`), as the note gives it. */
+export interface ReferenceDefinition {
+  address: string;
+  title: string | null;
+}
+
+/** A label as CommonMark matches it: case and runs of white space do not count. */
+const labelKey = (label: string): string => label.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** `[label]: <address> "title"` on its own line, indented at most three spaces. */
+const DEFINITION = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|\(([^)\n]*)\)))?[ \t]*$/;
+
+/**
+ * The reference-style link definitions of a note's text (#836), outside code. The first one for a
+ * label wins, as CommonMark reads them.
+ */
+export function referenceDefinitions(text: string): Map<string, ReferenceDefinition> {
+  const found = new Map<string, ReferenceDefinition>();
+  outsideCode(text, (prose) => {
+    for (const line of prose.split('\n')) {
+      const match = DEFINITION.exec(line);
+      if (!match) continue;
+      const key = labelKey(match[1]!);
+      if (found.has(key)) continue;
+      found.set(key, { address: match[2] ?? match[3]!, title: match[4] ?? match[5] ?? match[6] ?? null });
+    }
+    return prose;
+  });
+  return found;
+}
+
+/**
+ * One pass over a line, left to right, so whatever starts first wins. Kept as they are: what a
+ * reference label is never read inside (Codex, #865): an escaped character (`\\[` is text), a
+ * code span, a list item's checkbox (`- [x]`, even with an `x` defined), a wikilink, an inline
+ * link with its address and title (the `[guide]` in `?filter[guide]=1` is part of the address),
+ * and an address written out. Otherwise a reference link: `![text][label]`, `[text][]` or
+ * `[label]`, whose text may hold a code span or an escape, and that is not an inline link or a
+ * definition (`[label]:`).
+ */
+const REFERENCE_SCAN = new RegExp([
+  `(?<kept>${[
+    String.raw`\\[\s\S]`,
+    String.raw`(?<ticks>\`+)[\s\S]*?\k<ticks>`,
+    String.raw`^\s*(?:>\s?)*(?:[-*+]|\d+[.)])\s+\[.\](?=\s|$)`,
+    WIKILINK.source,
+    MARKDOWN_LINK.source,
+    BARE_ADDRESS.source,
+  ].join('|')})`,
+  String.raw`(?<bang>!?)\[(?<shown>(?:\`[^\`\n]*\`|\\.|[^\]\n\`\\])+)\](?:\[(?<label>[^\]\n]*)\])?(?![(:\[])`,
+].join('|'), 'gi');
+
+interface ReferenceScanGroups { kept?: string; bang?: string; shown?: string; label?: string }
+
+/**
+ * `text` with each reference-style link whose label `definitions` defines written inline (#836):
+ * `[the guide][guide]` becomes `[the guide](https://example.com/spec)`. Text moved out of its note
+ * leaves the definitions behind, so a reference-style link in it would lead nowhere; inline, it
+ * keeps its address and is read like any other link. A label with no definition, code, and
+ * what `REFERENCE_SCAN` keeps are left as they are. Give it the moving text whole, not line by line,
+ * so a fenced block that spans lines stays code (Codex, #865).
+ */
+export function inlineReferenceLinks(text: string, definitions: ReadonlyMap<string, ReferenceDefinition>): string {
+  if (definitions.size === 0) return text;
+  return outsideFences(text, line => line.replace(REFERENCE_SCAN, (all: string, ...rest: unknown[]) => {
+    const { kept, bang = '', shown, label } = rest[rest.length - 1] as ReferenceScanGroups;
+    if (kept !== undefined || shown === undefined) return all;
+    // Part of a wikilink (`[[…]]`): not a reference link.
+    if (shown.startsWith('[')) return all;
+    // `[text][label]`, the collapsed `[text][]`, or the shortcut `[label]`.
+    const key = labelKey(label !== undefined && label.trim() !== '' ? label : shown);
+    const definition = definitions.get(key);
+    if (definition === undefined) return all;
+    const address = /[\s()<>]/.test(definition.address) ? `<${definition.address}>` : definition.address;
+    const title = definition.title === null ? '' : ` "${definition.title.replace(/"/g, '\\"')}"`;
+    return `${bang}[${shown}](${address}${title})`;
+  }));
 }
 
 /**

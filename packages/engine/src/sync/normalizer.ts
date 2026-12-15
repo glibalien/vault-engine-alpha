@@ -18,7 +18,7 @@ import { computeFieldOrdering, frontmatterKeyOrder } from '../renderer/field-ord
 import { readFileOrNull } from '../pipeline/file-writer.js';
 import { readExplicitNullFields } from '../fields/explicit-null.js';
 import { sha256 } from '../indexer/hash.js';
-import { executeMutation } from '../pipeline/execute.js';
+import { ContentHashMismatchError, executeMutation } from '../pipeline/execute.js';
 import { keptFileFields, readFileFields } from '../pipeline/kept-file-fields.js';
 import { settingsNoteDomain } from '../settings/hook.js';
 import type { WriteLockManager } from './write-lock.js';
@@ -40,6 +40,8 @@ export interface SweepStats {
   scanned: number;
   skipped_excluded: number;
   skipped_quiescent: number;
+  /** Notes whose file holds a save the Engine has not read: left for the next sweep (#855). */
+  skipped_unread: number;
   skipped_canonical: number;
   skipped_missing: number;
   rewritten: number;
@@ -66,6 +68,7 @@ export function runNormalizerSweep(
     scanned: 0,
     skipped_excluded: 0,
     skipped_quiescent: 0,
+    skipped_unread: 0,
     skipped_canonical: 0,
     skipped_missing: 0,
     rewritten: 0,
@@ -135,7 +138,8 @@ export function runNormalizerSweep(
       }
 
       // 3. Render from DB state for staleness check
-      const renderedHash = renderFromDb(db, node.id, readFileOrNull(absPath));
+      const onDisk = readFileOrNull(absPath);
+      const renderedHash = renderFromDb(db, node.id, onDisk);
       if (renderedHash === null) {
         stats.errored++;
         continue;
@@ -144,6 +148,14 @@ export function runNormalizerSweep(
       // 4. Staleness check — skip if canonical
       if (renderedHash === node.content_hash) {
         stats.skipped_canonical++;
+        continue;
+      }
+
+      // A save the watcher has not read yet is left for the next sweep (#855), in a dry run too, so
+      // its counts are what a sweep would do (Codex, #864). The write checks again under the lock.
+      if (node.content_hash && onDisk !== null && sha256(onDisk) !== node.content_hash) {
+        console.log(`[normalizer] ${dryRun ? 'Would skip' : 'Skipped'} (holds a save not read yet): ${node.file_path}`);
+        stats.skipped_unread++;
         continue;
       }
 
@@ -161,16 +173,26 @@ export function runNormalizerSweep(
       const base = basename(node.file_path);
       const title = base.endsWith('.md') ? base.slice(0, -3) : base;
 
-      executeMutation(db, writeLock, vaultPath, {
-        source: 'normalizer',
-        node_id: node.id,
-        file_path: node.file_path,
-        title,
-        types,
-        fields,
-        body: nodeRow.body,
-        raw_field_texts: rawFieldTexts,
-      }, syncLogger);
+      // Rendered whole from the database, so never over a save the watcher has not read yet
+      // (#855): such a note is left as it is, and the next sweep reads it again.
+      try {
+        executeMutation(db, writeLock, vaultPath, {
+          source: 'normalizer',
+          node_id: node.id,
+          file_path: node.file_path,
+          title,
+          types,
+          fields,
+          body: nodeRow.body,
+          raw_field_texts: rawFieldTexts,
+          ...(node.content_hash ? { expectedDiskContentHash: node.content_hash } : {}),
+        }, syncLogger);
+      } catch (err) {
+        if (!(err instanceof ContentHashMismatchError)) throw err;
+        console.log(`[normalizer] Skipped (holds a save not read yet): ${node.file_path}`);
+        stats.skipped_unread++;
+        continue;
+      }
 
       // Suppress the watcher's debounced fs event for this file
       writeLock.markRecentWrite(absPath);
@@ -189,7 +211,7 @@ export function runNormalizerSweep(
   console.log(
     `[normalizer] Complete: ${stats.scanned} scanned, ${stats.rewritten} ${dryRun ? 'would rewrite' : 'rewritten'}, ` +
     `${stats.skipped_canonical} already canonical, ${stats.skipped_excluded} excluded, ` +
-    `${stats.skipped_quiescent} quiescent, ${stats.skipped_missing} missing, ${stats.errored} errors`,
+    `${stats.skipped_quiescent} quiescent, ${stats.skipped_unread} not read yet, ${stats.skipped_missing} missing, ${stats.errored} errors`,
   );
 
   if (!dryRun) {
@@ -200,6 +222,7 @@ export function runNormalizerSweep(
       scanned: stats.scanned,
       skipped_excluded: stats.skipped_excluded,
       skipped_quiescent: stats.skipped_quiescent,
+      skipped_unread: stats.skipped_unread,
       skipped_canonical: stats.skipped_canonical,
       skipped_missing: stats.skipped_missing,
       rewritten: stats.rewritten,

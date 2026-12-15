@@ -203,7 +203,7 @@ async function planContext(args: PlanArgs | InstallArgs, io: CliIo, deps: CliDep
 
 async function runPlan(args: PlanArgs, io: CliIo, context: PlanContext): Promise<number> {
   const { host, prompter } = context;
-  prompter.intro('Vault Installer · practice run');
+  prompter.intro('Remembrancer Installer · practice run');
   if (prompter.interactive) prompter.welcome('plan');
   const { preflight, report } = await planInstall(context);
   await showPlan(prompter, report);

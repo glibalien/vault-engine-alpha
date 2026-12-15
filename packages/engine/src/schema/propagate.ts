@@ -12,7 +12,8 @@ import { loadSchemaContext } from '../pipeline/schema-context.js';
 import { resolveDefaultValue } from '../validation/resolve-default.js';
 import type { FileContext } from '../validation/resolve-default.js';
 import { safeVaultPath } from '../pipeline/safe-path.js';
-import { assertMutationFilePresent, executeMutation } from '../pipeline/execute.js';
+import { assertMutationFilePresent, ContentHashMismatchError, executeMutation } from '../pipeline/execute.js';
+import { assertFileAsIndexed, fileIsAsIndexed, indexedContentHash } from '../pipeline/file-as-indexed.js';
 import { PipelineError } from '../pipeline/types.js';
 import { SchemaValidationError, groupValidationIssues, type PerNodeIssue, type ValidationGroup } from './errors.js';
 import type { WriteLockManager } from '../sync/write-lock.js';
@@ -34,6 +35,10 @@ export interface PropagationResult {
   /** IDs of nodes re-rendered through the pipeline (embedding refresh
    *  targets — the caller enqueues them after the transaction commits). */
   changed_node_ids: string[];
+  /** Notes left as they are because their file holds a save the Engine has not read yet (#855).
+   *  The watcher reads each against the new schema within seconds; its file catches up at its
+   *  next write, as any note edited by hand does. */
+  skipped_unread: Array<{ node_id: string; file_path: string }>;
   // Preview-mode augmentations (present iff opts.preview was true):
   validation_groups?: ValidationGroup[];
   orphaned_field_names?: Array<{ field: string; count: number }>;
@@ -139,6 +144,8 @@ function rerenderNodeThroughPipeline(
     fsRollback?: { push(undo: () => void): void };
     /** Fields the operation changed in the database before this re-render (#501). */
     touchedFields?: readonly string[];
+    /** The file must still hash to this, or the write is refused (#855). */
+    expectedDiskContentHash?: string;
   },
 ): { node_id: string; file_path: string; file_written: boolean } | null {
   const state = preLoaded ?? loadNodeState(db, nodeId);
@@ -172,6 +179,7 @@ function rerenderNodeThroughPipeline(
     raw_field_texts: state.rawFieldTexts,
     db_only: opts?.dbOnly === true,
     ...(opts?.touchedFields !== undefined ? { touchedFields: opts.touchedFields } : {}),
+    ...(opts?.expectedDiskContentHash !== undefined ? { expectedDiskContentHash: opts.expectedDiskContentHash } : {}),
   }, syncLogger, undoCtx, opts?.fsRollback);
 
   return {
@@ -211,6 +219,7 @@ export function propagateSchemaChange(
     defaults_populated: 0,
     fields_orphaned: 0,
     changed_node_ids: [],
+    skipped_unread: [],
   };
   const renderChanged = diff.renderChanged ?? diff.changed;
 
@@ -241,10 +250,43 @@ export function propagateSchemaChange(
   const perNodeIssues: PerNodeIssue[] = [];
   const fsUndos: Array<() => void> = [];
 
+  /** A note's values of the removed claims, orphaned by this change: logged and counted. */
+  const recordOrphans = (nodeId: string, state: NonNullable<ReturnType<typeof loadNodeState>>, now: number): void => {
+    const orphanedInThisNode = diff.removed.filter(
+      f => Object.hasOwn(state.currentFields, f) || state.explicitNullFields.has(f),
+    );
+    if (orphanedInThisNode.length === 0) return;
+    if (!preview) {
+      insertLog.run(nodeId, now, 'fields-orphaned', JSON.stringify({
+        source: 'propagation',
+        trigger,
+        orphaned_fields: orphanedInThisNode,
+        node_types: state.types,
+      }));
+    }
+    result.fields_orphaned += orphanedInThisNode.length;
+    if (preview) {
+      for (const f of orphanedInThisNode) {
+        orphanCounts.set(f, (orphanCounts.get(f) ?? 0) + 1);
+      }
+    }
+  };
+
   const runLoop = db.transaction(() => {
     for (const nodeId of nodeIds) {
       const state = loadNodeState(db, nodeId);
       if (!state) continue;
+
+      // A note whose file holds a save the Engine has not read yet is left as it is (#855): it
+      // would be rendered whole from the database over that save. One busy note never holds up
+      // a schema change across hundreds; the watcher reads it against the new schema.
+      // Its values of a removed claim are orphaned all the same (the claim goes for every note),
+      // so they are counted, and a change that orphans them still needs its confirmation (Codex, #864).
+      if (!fileIsAsIndexed(db, vaultPath, nodeId, state.file_path)) {
+        recordOrphans(nodeId, state, Date.now());
+        result.skipped_unread.push({ node_id: nodeId, file_path: state.file_path });
+        continue;
+      }
 
       // Cache merge results by sorted type-set key
       const typeKey = [...state.types].sort().join(',');
@@ -286,9 +328,19 @@ export function propagateSchemaChange(
       try {
         pipelineResult = rerenderNodeThroughPipeline(
           db, writeLock, vaultPath, nodeId, adoptionDefaults, syncLogger, state,
-          { dbOnly: preview, operation_id: opts.operation_id, fsRollback: fsUndos },
+          {
+            dbOnly: preview, operation_id: opts.operation_id, fsRollback: fsUndos,
+            // Checked again under the write lock: a save can land after the check above.
+            ...(preview ? {} : { expectedDiskContentHash: indexedContentHash(db, nodeId) }),
+          },
         );
       } catch (err) {
+        // A file that differs is a save not read yet: skipped. A missing file is refused, as before.
+        if (err instanceof ContentHashMismatchError && err.currentHash !== null) {
+          recordOrphans(nodeId, state, Date.now());
+          result.skipped_unread.push({ node_id: nodeId, file_path: state.file_path });
+          continue;
+        }
         if (err instanceof PipelineError && err.validation) {
           for (const issue of err.validation.issues) {
             perNodeIssues.push({
@@ -322,25 +374,7 @@ export function propagateSchemaChange(
       }
 
       // Post-mutation emission: fields-orphaned (one row per node, listing all)
-      const orphanedInThisNode = diff.removed.filter(
-        f => Object.hasOwn(state.currentFields, f) || state.explicitNullFields.has(f),
-      );
-      if (orphanedInThisNode.length > 0) {
-        if (!preview) {
-          insertLog.run(nodeId, now, 'fields-orphaned', JSON.stringify({
-            source: 'propagation',
-            trigger,
-            orphaned_fields: orphanedInThisNode,
-            node_types: state.types,
-          }));
-        }
-        result.fields_orphaned += orphanedInThisNode.length;
-        if (preview) {
-          for (const f of orphanedInThisNode) {
-            orphanCounts.set(f, (orphanCounts.get(f) ?? 0) + 1);
-          }
-        }
-      }
+      recordOrphans(nodeId, state, now);
 
       if (pipelineResult.file_written) {
         result.nodes_rerendered++;
@@ -420,9 +454,11 @@ export function rerenderNodesWithField(
   let rerendered = 0;
   const changedNodeIds: string[] = [];
   for (const nodeId of nodeIds) {
+    // The field's stored values changed for every note at once, so a note that holds a save the
+    // Engine has not read refuses the whole change rather than being left half renamed (#855).
     const pipelineResult = rerenderNodeThroughPipeline(
       db, writeLock, vaultPath, nodeId, {}, syncLogger, undefined,
-      { fsRollback, touchedFields: [fieldName, ...previousNames] },
+      { fsRollback, touchedFields: [fieldName, ...previousNames], expectedDiskContentHash: indexedContentHash(db, nodeId) },
     );
     if (pipelineResult?.file_written) {
       rerendered++;
@@ -464,5 +500,6 @@ export function assertFieldRerenderFilesPresent(
     assertMutationFilePresent(db, vaultPath, {
       source: 'propagation', node_id: nodeId, file_path: node.file_path, db_only: false,
     });
+    assertFileAsIndexed(db, vaultPath, nodeId, node.file_path);
   }
 }

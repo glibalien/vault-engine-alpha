@@ -78,7 +78,7 @@ export function createServer(db: Database.Database, ctx?: {
   /** Tools this session sees; defaults to `full`. See src/mcp/tool-surface.ts. */
   surface?: ToolSurface;
 }): McpServer {
-  const server = new McpServer({ name: 'vault-engine', version: '0.1.0' });
+  const server = new McpServer({ name: 'remembrancer-engine', version: '0.1.0' });
   treatBlankOptionalParamsAsAbsent(server);
   registerToolsForSurface(server, ctx?.surface ?? 'full', () => registerAllTools(server, db, ctx));
   registerPrompts(server);

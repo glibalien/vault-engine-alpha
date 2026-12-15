@@ -11,6 +11,8 @@ export interface BoardPaneSync {
    *  board has landed. Resolves true once the save has landed, or false when the pane no
    *  longer shows `boardId`. */
   applyChange(boardId: string, change: CardsChange): Promise<boolean>;
+  /** Show `boardId` in this pane, as a pick from "Show all boards…" would (#847). */
+  showBoard(boardId: string): void;
 }
 
 /**
@@ -30,11 +32,31 @@ export interface BoardPaneSync {
 export class BoardSync {
   private readonly panes = new Set<BoardPaneSync>();
   private readonly tails = new Map<string, Promise<unknown>>();
+  /** A board asked to be shown while no Boards pane was open, for the next one to open. */
+  private asked: string | null = null;
 
   /** Register a pane; returns its unregister function. */
   register(pane: BoardPaneSync): () => void {
     this.panes.add(pane);
     return () => { this.panes.delete(pane); };
+  }
+
+  /**
+   * Show `boardId` in the open Boards pane, or in the next one to open (#847). A pane picks its
+   * own board (the one linked to the note being edited, or one picked in it), so a command that
+   * makes a board and then opens the pane ("Create the Tasks board") had no way to show it.
+   */
+  show(boardId: string): void {
+    const pane = this.panes.values().next().value;
+    if (pane) { this.asked = null; pane.showBoard(boardId); }
+    else this.asked = boardId;
+  }
+
+  /** The board asked for before this pane opened, given once. */
+  takeAskedToShow(): string | null {
+    const asked = this.asked;
+    this.asked = null;
+    return asked;
   }
 
   /** Apply `change` to the board through the pane showing it, or with `direct` when no

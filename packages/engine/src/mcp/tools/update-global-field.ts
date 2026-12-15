@@ -14,6 +14,8 @@ import type { SyncLogger } from '../../sync/sync-logger.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
 import { createOperation, finalizeOperation } from '../../undo/operation.js';
 import { captureGlobalFieldSnapshot } from '../../undo/global-field-snapshot.js';
+import { ContentHashMismatchError } from '../../pipeline/execute.js';
+import { buildContentHashMismatchEnvelope } from './content-hash-helpers.js';
 
 const fieldTypeEnum = z.enum(['string', 'number', 'date', 'boolean', 'reference', 'enum', 'list']);
 
@@ -111,6 +113,9 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
 
         return ok({ ...wireResult, operation_id });
       } catch (err) {
+        // A note the re-render would write holds a save the Engine has not read yet (#855). A
+        // missing file is refused as it always was.
+        if (err instanceof ContentHashMismatchError && err.currentHash !== null) return buildContentHashMismatchEnvelope(db, err);
         if (err instanceof ClassificationError) return fail(err.code, err.message, {details:err.details as Record<string,unknown>});
         if (err instanceof TypeChangeRequiresDiscardError) {
           return fail(

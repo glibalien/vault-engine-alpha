@@ -27,6 +27,8 @@ import type { EmbeddingIndexer } from '../../search/indexer.js';
 import type { SyncLogger } from '../../sync/sync-logger.js';
 import type { ExtractorRegistry } from '../../extraction/registry.js';
 import { describePipelineError, ok, fail, type Issue, type ErrorCode } from './errors.js';
+import { ContentHashMismatchError } from '../../pipeline/execute.js';
+import { describeContentHashMismatch } from './content-hash-helpers.js';
 
 export const ARCHIVE_DIR = '.vault-engine/archive';
 
@@ -445,6 +447,8 @@ export async function archiveSource(deps: ArchiveDeps, params: ArchiveParams): P
     return { ok: true, data: { archived: r }, warnings };
   } catch (err) {
     if (err instanceof ArchiveAbort) return { ok: false, ...err.outcome };
+    // A note the repoint would rewrite holds a save the Engine has not read yet (#855).
+    if (err instanceof ContentHashMismatchError && err.currentHash !== null) return { ok: false, code: 'CONTENT_HASH_MISMATCH', ...describeContentHashMismatch(deps.db, err) };
     const described = describePipelineError(err);
     if (described) return { ok: false, code: described.code, message: described.message, details: described.details };
     return { ok: false, code: 'INTERNAL_ERROR', message: err instanceof Error ? err.message : String(err) };
@@ -595,7 +599,9 @@ function runSweep(
       } catch (err) {
         const message = err instanceof ArchiveAbort
           ? err.outcome.message
-          : (describePipelineError(err)?.message ?? (err instanceof Error ? err.message : String(err)));
+          : err instanceof ContentHashMismatchError && err.currentHash !== null
+            ? describeContentHashMismatch(db, err).message
+            : (describePipelineError(err)?.message ?? (err instanceof Error ? err.message : String(err)));
         errors.push({ vault_path: c.vault_path, error: message });
       }
     }

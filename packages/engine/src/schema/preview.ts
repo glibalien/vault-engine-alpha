@@ -34,6 +34,8 @@ export interface SchemaPreviewBaseFields {
     nodes_rerendered: number;
     defaults_populated: number;
     fields_orphaned: number;
+    /** Notes the change would leave as they are: their file holds a save not read yet (#855). */
+    skipped_unread?: Array<{ node_id: string; file_path: string }>;
   };
 }
 
@@ -168,6 +170,7 @@ function previewSchemaMutation(
         nodes_rerendered: prop.nodes_rerendered,
         defaults_populated: prop.defaults_populated,
         fields_orphaned: prop.fields_orphaned,
+        ...(prop.skipped_unread.length > 0 ? { skipped_unread: prop.skipped_unread } : {}),
       };
       base.orphaned_field_names = prop.orphaned_field_names ?? [];
       propagationGroups = prop.validation_groups ?? [];

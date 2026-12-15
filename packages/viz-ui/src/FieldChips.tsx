@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useDismissOnOutside } from "./use-dismiss-on-outside.js";
 import type { Schema, SchemaField, FilterChip, CallerFragment } from "@vault/query-core";
-import { widgetForField, summarizeFragment } from "@vault/query-core";
+import { MAX_RELATIVE_DAYS, relativeDayLabel, relativeDayOffset, relativeDayToken, widgetForField, summarizeFragment } from "@vault/query-core";
 import { ReferenceAutocomplete } from "./ReferenceAutocomplete.js";
 import { useVizClient } from "./viz-client-context.js";
 
@@ -94,6 +94,69 @@ function NumberEditor({
   );
 }
 
+/** What a date bound is: none, a date, today, or a count of days after or before today. */
+type BoundKind = "date" | "today" | "ahead" | "ago";
+
+function boundKind(value: string): BoundKind {
+  const offset = relativeDayOffset(value);
+  if (offset === null) return "date";
+  return offset === 0 ? "today" : offset > 0 ? "ahead" : "ago";
+}
+
+/**
+ * One end of a date range: a date, or a day counted from today (#846), which Engine reads as a
+ * date each time the view runs, so a saved "next 7 days" stays about the coming week.
+ */
+function DayBound({ label, value, onChange }: { label: "from" | "to"; value: string; onChange: (value: string) => void }) {
+  const kind = boundKind(value);
+  const offset = relativeDayOffset(value);
+  const [days, setDays] = useState(offset === null || offset === 0 ? "1" : String(Math.abs(offset)));
+  // The count follows the bound when it changes from outside (another view, a reset).
+  useEffect(() => {
+    if (offset !== null && offset !== 0 && Number(days) !== Math.abs(offset)) setDays(String(Math.abs(offset)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offset]);
+
+  function pick(next: BoundKind) {
+    if (next === "date") onChange("");
+    else if (next === "today") onChange(relativeDayToken(0));
+    else onChange(relativeDayToken(next === "ahead" ? 1 : -1));
+  }
+  function count(text: string) {
+    setDays(text);
+    // A count being typed (empty, 0, too many digits) waits: the bound stays as it was.
+    const n = Number(text);
+    if (!/^\d+$/.test(text) || n < 1 || n > MAX_RELATIVE_DAYS) return;
+    onChange(relativeDayToken(kind === "ago" ? -n : n));
+  }
+
+  return (
+    <span className="fchip-bound">
+      <select aria-label={`${label}: kind of day`} value={kind} onChange={(e) => pick(e.target.value as BoundKind)}>
+        <option value="date">date</option>
+        <option value="today">today</option>
+        <option value="ahead">days from today</option>
+        <option value="ago">days before today</option>
+      </select>
+      {kind === "date" && (
+        <input type="date" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
+      )}
+      {(kind === "ahead" || kind === "ago") && (
+        <input
+          type="number"
+          aria-label={`${label}: days`}
+          title={relativeDayLabel(value) ?? undefined}
+          min={1}
+          max={MAX_RELATIVE_DAYS}
+          step={1}
+          value={days}
+          onChange={(e) => count(e.target.value)}
+        />
+      )}
+    </span>
+  );
+}
+
 function DateEditor({
   chip,
   onSet,
@@ -106,19 +169,9 @@ function DateEditor({
 
   return (
     <span className="fchip-editor">
-      <input
-        type="date"
-        aria-label="from"
-        value={gte}
-        onChange={(e) => onSet({ gte: e.target.value, lte })}
-      />
+      <DayBound label="from" value={gte} onChange={(value) => onSet({ gte: value, lte })} />
       <span className="fop">→</span>
-      <input
-        type="date"
-        aria-label="to"
-        value={lte}
-        onChange={(e) => onSet({ gte, lte: e.target.value })}
-      />
+      <DayBound label="to" value={lte} onChange={(value) => onSet({ gte, lte: value })} />
     </span>
   );
 }

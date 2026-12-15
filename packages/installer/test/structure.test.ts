@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAnalyzerRunner } from '../src/analyzer.js';
-import { AnswersError, type StructureAnswers } from '../src/answers.js';
+import { AnswersError, AnswersSchema, type StructureAnswers } from '../src/answers.js';
 import { createScriptedPrompter, type Prompter } from '../src/prompter.js';
 import { runModelsStage } from '../src/models.js';
 import { buildPlanReport, renderStructure } from '../src/report.js';
@@ -100,10 +100,15 @@ describe('runStructureStage', () => {
     expect(plan.starterTypes).toEqual([
       // A new type comes with a new status field unless the answers say otherwise.
       { name: 'initiative', role: 'project', claims: ['status', 'due', 'people involved', 'company'] },
-      { name: 'task', role: 'task', claims: ['state', 'due', 'project'] },
+      { name: 'task', role: 'task', claims: ['state', 'due', 'project', 'blocked by', 'completed'] },
       { name: 'contact', role: 'person', claims: ['company'] },
     ]);
-    expect(plan.starterFields.map(field => field.name)).toEqual(['status', 'due', 'people involved', 'company', 'state', 'project']);
+    expect(plan.starterFields.map(field => field.name)).toEqual(['status', 'due', 'people involved', 'company', 'state', 'project', 'blocked by', 'completed']);
+    // The new task kind's task-tool lines (#844): links to other tasks, and a day.
+    expect(plan.starterFields.find(field => field.name === 'blocked by')).toMatchObject({ field_type: 'list', list_item_type: 'reference', reference_target: 'task' });
+    expect(plan.starterFields.find(field => field.name === 'completed')).toEqual({ name: 'completed', field_type: 'date' });
+    // ...and the map names them, so a vault that starts empty gets working task tools.
+    expect(plan.fields).toMatchObject({ taskProject: 'project', taskBlockedBy: 'blocked by', taskCompleted: 'completed' });
     expect(plan.starterFields.find(field => field.name === 'project')).toMatchObject({ reference_target: 'initiative' });
     expect(plan.starterFields.find(field => field.name === 'people involved')).toMatchObject({ reference_target: 'contact' });
     expect(plan.starterFields.find(field => field.name === 'state')).toMatchObject({ field_type: 'enum' });
@@ -239,7 +244,7 @@ describe('runStructureStage', () => {
 
     expect(plan.unmanagedFields.map(field => field.name)).toEqual(['due', 'status']);
     // The new task type gets no status field: the notes use the name in mixed shapes.
-    expect(plan.starterTypes.find(type => type.name === 'task')?.claims).toEqual(['project']);
+    expect(plan.starterTypes.find(type => type.name === 'task')?.claims).toEqual(['project', 'blocked by', 'completed']);
     expect(plan.status).toEqual({ project: NO_STATUS, task: NO_STATUS });
     expect(plan.warnings).toEqual(expect.arrayContaining([
       expect.stringContaining('new task kind does not get a due line'),
@@ -394,7 +399,7 @@ describe('runStructureStage', () => {
     const answered = await headless(files, { source: 'field', active_statuses: ['active'] });
 
     expect(defaulted.plan.status.project.active).toEqual([]);
-    expect(defaulted.plan.warnings).toEqual([expect.stringContaining('Vault looked at only those')]);
+    expect(defaulted.plan.warnings).toEqual([expect.stringContaining('Remembrancer looked at only those')]);
     expect(answered.plan.status.project.active).toEqual(['active']);
   });
 
@@ -516,7 +521,7 @@ describe('runStructureStage interactively, after Adjust', () => {
 
     const plan = await stages(prompter, root);
 
-    expect(rejections).toEqual(['No note has a "kind" line at the top, so Vault cannot tell kinds apart by it.']);
+    expect(rejections).toEqual(['No note has a "kind" line at the top, so Remembrancer cannot tell kinds apart by it.']);
     expect(plan.spec.type_field).toBe('type');
     expect(spinners.stopped).toBe(spinners.started);
   });
@@ -646,7 +651,7 @@ describe('runStructureStage interactively, designating the map', () => {
     const plan = await stages(prompter, root);
 
     expect(plan.roles).toEqual({ project: 'project', task: 'action', meeting: 'meeting', person: 'person', company: null });
-    expect(plan.starterTypes).toEqual([{ name: 'action', role: 'task', claims: ['state', 'due', 'project'] }]);
+    expect(plan.starterTypes).toEqual([{ name: 'action', role: 'task', claims: ['state', 'due', 'project', 'blocked by', 'completed'] }]);
     expect(plan.status.project).toEqual(NO_STATUS);
     expect(plan.status.task).toMatchObject({ field: 'state', starter: true, active: ['open', 'in-progress'] });
     // Task statuses are asked about as well as project ones.
@@ -709,15 +714,15 @@ describe('the notes step\'s map screen', () => {
     expect(comparable(plan)).toEqual(comparable(headlessPlan));
     expect(plan.journalSettled).toBe(true);
     expect(headlessPlan.journalSettled).toBe(false);
-    expect(plan.fields).toEqual({ due: 'due', date: null, people: 'people involved', company: null, priority: null, scheduled: null });
+    expect(plan.fields).toEqual({ due: 'due', date: null, people: 'people involved', company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null });
 
-    const screen = notes.find(note => note.title === 'What Vault found in your notes')?.message ?? '';
+    const screen = notes.find(note => note.title === 'What Remembrancer found in your notes')?.message ?? '';
     expectFits(screen);
-    expect(screen).toContain('Vault read your 6 notes without changing them.');
+    expect(screen).toContain('Remembrancer read your 6 notes without changing them.');
     expect(screen).toContain('What kind a note is\n  The "types" line at the top of each note, such as types: ');
     expect(screen).toContain('Kinds found (4), with their number of notes\n  project (2), meeting (1), person (1), task (1).\n  1 note with no kind stays as it is.');
     // The note left without a kind is not the end of it (#650).
-    expect(screen.replace(/\s+/g, ' ')).toContain('1 note with no kind stays as it is. Once Vault is installed, an AI assistant connected to it can sort it with you; the last screen says how.');
+    expect(screen.replace(/\s+/g, ' ')).toContain('1 note with no kind stays as it is. Once Remembrancer is installed, an AI assistant connected to it can sort it with you; the last screen says how.');
     expect(screen).toContain('  projects:  project (2 notes)\n             Curator can keep a wiki for each active project.');
     expect(screen).toContain('  companies: none\n             Off: project wikis list no companies.');
     expect(screen).toContain('Status of projects: the "status" line\n  still active: open; done: done; blocked: none; not started: none;\n  dropped: none');
@@ -755,12 +760,12 @@ describe('the notes step\'s map screen', () => {
     expect(asked).toEqual(expect.arrayContaining(['structure.source', 'structure.roles', 'structure.fields', 'curator.journal_type']));
     expect(plan.roles).toEqual({ project: 'project', task: 'action', meeting: 'meeting', person: 'person', company: null });
     // The new kind uses the status and due lines the notes already have.
-    expect(plan.starterTypes).toEqual([{ name: 'action', role: 'task', claims: ['status', 'due', 'project'] }]);
-    expect(plan.fields).toEqual({ due: null, date: null, people: 'people involved', company: null, priority: null, scheduled: null });
+    expect(plan.starterTypes).toEqual([{ name: 'action', role: 'task', claims: ['status', 'due', 'project', 'blocked by', 'completed'] }]);
+    expect(plan.fields).toEqual({ due: null, date: null, people: 'people involved', company: null, priority: null, scheduled: null, taskProject: 'project', taskBlockedBy: 'blocked by', taskCompleted: 'completed' });
     expect(plan.journalType).toBe('log');
     const again = notes.find(note => note.title === 'Your notes, as you set them')?.message ?? '';
     expectFits(again);
-    expect(again).toContain('  tasks:     action (a new kind; Vault creates it, with no notes yet)');
+    expect(again).toContain('  tasks:     action (a new kind, created with no notes yet)');
     expect(again).toContain('  due date of a task:        none (wikis show no due dates)');
     expect(again).toContain('Curator\'s journal, if you install Curator: log, a new kind Curator');
   });
@@ -795,7 +800,7 @@ describe('the notes step\'s map screen', () => {
 
     expect(asked.filter(id => id.startsWith('structure.'))).toEqual(['structure.type_renames']);
     expect(plan.roles.meeting).toBe('Meeting');
-    expect(notes.find(note => note.title === 'What Vault found in your notes')?.message).toContain('  meetings:  Meeting (2 notes)');
+    expect(notes.find(note => note.title === 'What Remembrancer found in your notes')?.message).toContain('  meetings:  Meeting (2 notes)');
   });
 
   it('asks how notes are typed when the Analyzer refuses the detected type field', async () => {
@@ -804,11 +809,11 @@ describe('the notes step\'s map screen', () => {
 
     const plan = await stages(prompter, root);
 
-    expect(rejections).toEqual(['The "type" line holds no value Vault can use as a kind.']);
+    expect(rejections).toEqual(['The "type" line holds no value Remembrancer can use as a kind.']);
     // Only the refused question and how notes are typed are asked; the folders take their defaults.
     expect(asked.filter(id => id.startsWith('structure.'))).toEqual(['structure.source']);
     expect(plan.spec.folder_rules).toEqual([{ directory: 'Drafts', type: 'draft' }]);
-    expect(notes.find(note => note.title === 'What Vault found in your notes')?.message)
+    expect(notes.find(note => note.title === 'What Remembrancer found in your notes')?.message)
       .toContain('What kind a note is\n  The folder a note is in: Drafts/ → draft.');
   });
 
@@ -819,16 +824,16 @@ describe('the notes step\'s map screen', () => {
     const plan = await stages(prompter, root);
 
     expect(plan.roles).toEqual({ project: null, task: null, meeting: null, person: null, company: null });
-    expect(plan.fields).toEqual({ due: null, date: null, people: null, company: null, priority: null, scheduled: null });
+    expect(plan.fields).toEqual({ due: null, date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null });
     expect(plan.starterTypes).toEqual([]);
-    const screen = notes.find(note => note.title === 'What Vault found in your notes')?.message ?? '';
+    const screen = notes.find(note => note.title === 'What Remembrancer found in your notes')?.message ?? '';
     expectFits(screen);
     expect(screen).toContain('What kind a note is\n  Not set: your notes stay as they are, without kinds.');
     expect(screen).toContain('Kinds found: none, so no note gets a kind.');
-    expect(screen.replace(/\s+/g, ' ')).toContain('no note gets a kind. Once Vault is installed, an AI assistant connected to it can sort them with you; the last screen says how.');
+    expect(screen.replace(/\s+/g, ' ')).toContain('no note gets a kind. Once Remembrancer is installed, an AI assistant connected to it can sort them with you; the last screen says how.');
     expect(screen).toContain('  projects:  none\n             Off: Curator keeps no project wikis, and nothing is filed\n             under a project.');
     expect(screen).not.toContain('Status of');
-    for (const words of ['wikis show no due dates', 'Vault reads no priority', 'Vault reads no scheduled date']) expect(screen).toContain(words);
+    for (const words of ['wikis show no due dates', 'no priority is read', 'no scheduled date is read']) expect(screen).toContain(words);
   });
 
   it('stays readable for a vault with many kinds', async () => {
@@ -842,7 +847,7 @@ describe('the notes step\'s map screen', () => {
 
     await stages(prompter, root);
 
-    const screen = notes.find(note => note.title === 'What Vault found in your notes')?.message ?? '';
+    const screen = notes.find(note => note.title === 'What Remembrancer found in your notes')?.message ?? '';
     expectFits(screen);
     expect(screen).toContain('Kinds found (20), with their number of notes');
     expect(screen).toContain(', and 8 more.');
@@ -864,11 +869,34 @@ describe('detectStructure', () => {
   });
 });
 
+describe('the task tools\' lines in an answers file (#844)', () => {
+  it('the answers file takes them, a name or none', () => {
+    const parsed = AnswersSchema.safeParse({
+      version: 1, vault: { path: '/v' },
+      structure: { fields: { taskProject: 'parent', taskBlockedBy: null, taskCompleted: 'done on' } },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it('with a task kind, an answer names a line or turns one off', async () => {
+    const { plan } = await headless({ 'Note.md': '# Note\n' }, {
+      source: 'none', roles: { task: { starter: 'task' } },
+      fields: { taskBlockedBy: null, taskCompleted: 'due' },
+    });
+    expect(plan.fields).toMatchObject({ taskProject: 'project', taskBlockedBy: null, taskCompleted: 'due' });
+  });
+
+  it('with no task kind, naming one is refused', async () => {
+    await expect(headless({ 'Note.md': '# Note\n' }, { source: 'none', fields: { taskProject: 'project' } }))
+      .rejects.toThrow(/structure\.fields: taskProject: project names a task line, and there is no task kind to read it/);
+  });
+});
+
 describe('the map\'s other fields, headless', () => {
   it('takes the fields the answers name, none included, and refuses one the notes lack', async () => {
     const { plan } = await headless(TYPES_VAULT, { fields: { due: null, priority: 'status' } });
 
-    expect(plan.fields).toEqual({ due: null, date: null, people: 'people involved', company: null, priority: 'status', scheduled: null });
+    expect(plan.fields).toEqual({ due: null, date: null, people: 'people involved', company: null, priority: 'status', scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null });
     await expect(headless(TYPES_VAULT, { fields: { company: 'organisation' } }))
       .rejects.toThrow(/structure\.fields: company: organisation is not a field your notes have or a new type adds/);
   });
@@ -876,7 +904,7 @@ describe('the map\'s other fields, headless', () => {
   it('counts the fields a new type adds as present', async () => {
     const { plan } = await headless({ 'Note.md': '# Note\n' }, { source: 'none', roles: { meeting: { starter: 'meeting' } } });
 
-    expect(plan.fields).toEqual({ due: null, date: 'date', people: 'people involved', company: null, priority: null, scheduled: null });
+    expect(plan.fields).toEqual({ due: null, date: 'date', people: 'people involved', company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null });
   });
 });
 

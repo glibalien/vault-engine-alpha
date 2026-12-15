@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Vault Engine — Architecture</title>
+<title>Remembrancer — Architecture</title>
 <style>
 /* ------------------------------------------------------------------
    Source of truth for docs/images/architecture-{dark,light}.png.
@@ -252,11 +252,11 @@ h1{font-size:27px;font-weight:600;letter-spacing:-.025em;line-height:1}
     <div class="mark">
       <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
       <div>
-        <h1>Vault Engine</h1>
+        <h1>Remembrancer</h1>
         <div class="sub">agent-native PKM · local-first · database-as-truth</div>
       </div>
     </div>
-    <p class="thesis">Vault Engine gives an AI everything it needs to work in your knowledge base — tools, search, memory, guardrails — but <b>assumes nothing about your knowledge other than that it's stored in local files</b>. Point any model at it and set it to work<br><b>cleaning years of stuff into data you</b>—<b>and AI</b>—<b>can actually use</b>.</p>
+    <p class="thesis">Remembrancer gives an AI everything it needs to work in your knowledge base — tools, search, memory, guardrails — but <b>assumes nothing about your knowledge other than that it's stored in local files</b>. Point any model at it and set it to work<br><b>cleaning years of stuff into data you</b>—<b>and AI</b>—<b>can actually use</b>.</p>
   </div>
 
   <div class="grid">
@@ -280,7 +280,7 @@ h1{font-size:27px;font-weight:600;letter-spacing:-.025em;line-height:1}
         <div class="peer">
           <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01M9.5 16.5h5"/></svg>AI — any MCP-capable model</h3>
           <div class="who">Uses the shared chat loop, or connects straight to the engine over the network. Resident agents run unattended. <span style="font-family:var(--mono);font-size:11.5px">discover-models</span> lists a provider's live catalog and <span style="font-family:var(--mono);font-size:11.5px">add-model</span> adds one, pricing and capabilities filled in.</div>
-          <div class="chips"><span class="chip">Anthropic</span><span class="chip">OpenRouter</span><span class="chip">Fireworks</span><span class="chip">OpenAI</span><span class="chip on">vault-curator (resident)</span></div>
+          <div class="chips"><span class="chip">Anthropic</span><span class="chip">OpenRouter</span><span class="chip">Fireworks</span><span class="chip">OpenAI</span><span class="chip on">Curator (resident)</span></div>
         </div>
       </div>
 
@@ -329,7 +329,7 @@ h1{font-size:27px;font-weight:600;letter-spacing:-.025em;line-height:1}
         <div class="engine">
           <div class="ehead">
             <div>
-              <h2>Vault Engine</h2>
+              <h2>Engine</h2>
               <div class="role">System of record. Every change goes through one pipeline. The engine itself never generates text.</div>
             </div>
           </div>
@@ -352,7 +352,7 @@ h1{font-size:27px;font-weight:600;letter-spacing:-.025em;line-height:1}
           <div class="gx l"><div class="ga"></div><div class="gl">typed writes,<br>one pipeline</div></div>
         </div>
         <div class="sat cur">
-          <div class="st2"><h3>Vault Curator</h3></div>
+          <div class="st2"><h3>Curator</h3></div>
           <div class="lead">The engine keeps the vault correct; the curator keeps it <b style="color:var(--text);font-weight:500">current</b>. It is the one caller that never asks — working the vault while you're not looking, through the same tools, validation and undo as everyone else.</div>
           <div class="subs">
             <div class="sub2"><div class="ct">Living wikis</div><div class="cd">A whole wiki per project or topic — multi-page, templated — written and kept current from your tasks, meetings and notes, at your direction.</div></div>
@@ -365,7 +365,7 @@ h1{font-size:27px;font-weight:600;letter-spacing:-.025em;line-height:1}
       <div class="side">
         <div class="aside">
           <div class="at">Optimized for optimizing</div>
-          <div class="ab" style="font-size:18px">Vault Engine lets you point AI at years of mess — random tasks and notes, half-finished files, inconsistent structure — and have it <b>type, link and clean them into usable data</b>.</div>
+          <div class="ab" style="font-size:18px">Remembrancer lets you point AI at years of mess — random tasks and notes, half-finished files, inconsistent structure — and have it <b>type, link and clean them into usable data</b>.</div>
         </div>
       </div>
       </div>
@@ -395,7 +395,7 @@ h1{font-size:27px;font-weight:600;letter-spacing:-.025em;line-height:1}
 
       <div class="dangle">
         <div class="sat vefo">
-          <div class="st2"><h3>Vault Engine for Obsidian</h3><span class="rank">optional</span></div>
+          <div class="st2"><h3>Remembrancer for Obsidian</h3><span class="rank">optional</span></div>
           <div class="lead">A plugin that puts a UI on all of this, for people who already use Obsidian. The engine and curator work the same without it.</div>
           <div class="subs">
             <div class="sub2"><div class="ct">Chat panel</div><div class="cd">Talk to your vault in-app. Context chips, tool directives, model picker, voice input.</div></div>
@@ -410,7 +410,7 @@ h1{font-size:27px;font-weight:600;letter-spacing:-.025em;line-height:1}
 
   <div class="foot">
     <div class="fitem"><div class="ft">Local-first</div><div class="fb">The database, the search index and the embeddings all live on your machine. Nothing leaves it except the API calls you set up yourself.</div></div>
-    <div class="fitem"><div class="ft">Deployment shape</div><div class="fb">Two systemd services behind one Cloudflare tunnel — <code>vault-engine :3334</code>, <code>vault-curator :3335</code>. Node ≥ 20 and a folder.</div></div>
+    <div class="fitem"><div class="ft">Deployment shape</div><div class="fb">Two systemd services behind one Cloudflare tunnel — <code style="white-space:nowrap">remembrancer-engine :3334</code>, <code style="white-space:nowrap">remembrancer-curator :3335</code>. Node ≥ 20 and a folder.</div></div>
     <div class="fitem"><div class="ft">One repo</div><div class="fb">npm-workspaces monorepo: engine · curator · Obsidian plugin, over shared <code>@vault/*</code> libraries. Dependency direction enforced in CI.</div></div>
     <div class="fitem"><div class="ft">Coming soon</div><div class="fb">Model routing — sending each request to the model best suited to it, configured the same way as everything else: in a file.</div></div>
   </div>

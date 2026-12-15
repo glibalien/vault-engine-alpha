@@ -17,7 +17,8 @@ export const STARTER_STATUS_VALUES = ['open', 'in-progress', 'blocked', 'backlog
  */
 export const STARTER_TYPE_FIELDS: Record<Role, string[]> = {
   project: ['due', 'people involved', 'company'],
-  task: ['due', 'project'],
+  // `blocked by` and `completed` give a new task kind working task tools (#844).
+  task: ['due', 'project', 'blocked by', 'completed'],
   meeting: ['project', 'people involved', 'date'],
   person: ['company'],
   company: [],
@@ -31,7 +32,10 @@ export function starterFieldDefinition(name: string, roles: Record<Role, string 
   switch (name) {
     case 'due':
     case 'date':
+    case 'completed':
       return { name, field_type: 'date' };
+    case 'blocked by':
+      return withTarget({ name, field_type: 'list', list_item_type: 'reference' }, roles.task);
     case 'project':
       return withTarget({ name, field_type: 'list', list_item_type: 'reference' }, roles.project);
     case 'people involved':

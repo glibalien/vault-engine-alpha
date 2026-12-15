@@ -1,7 +1,7 @@
 import { TFile, type App, type Editor } from 'obsidian';
 import type { VaultSettings } from '@vault/settings-registry';
 import type { TaskSchema } from '../engine/task-schema.js';
-import { readTaskLine, rewriteLinks, taskLineBody } from './line.js';
+import { inlineReferenceLinks, readTaskLine, referenceDefinitions, rewriteLinks, taskLineBody } from './line.js';
 import type { TaskWriter } from './task-writer.js';
 
 /**
@@ -36,14 +36,19 @@ export async function convertLineToTask(app: App, editor: Editor, sourcePath: st
     return lines;
   };
   const lines = read();
+  // A reference-style link in what moves would leave its definition behind in this note: it moves
+  // written inline (#836). The lines as read stay for the check before the line is replaced.
+  const definitions = referenceDefinitions(editor.getValue());
+  // Whole, so a fenced block in the selection stays code (Codex, #865); nothing it writes adds a line.
+  const moving = inlineReferenceLinks(lines.join('\n'), definitions).split('\n');
   const { vault } = deps.vault();
-  const parsed = lines.length === 0 ? null : readTaskLine(lines[0]!, schema, vault);
+  const parsed = moving.length === 0 ? null : readTaskLine(moving[0]!, schema, vault);
   if (parsed === null) { deps.notify('Nothing on this line to make a task from.'); return; }
 
   // What moves into the task was written to be read from this note. A link there that would lead
   // somewhere else from the task's folder (a relative address, a heading of this note) is written
   // again for the task, the way Obsidian writes a link from there; every other link is left as typed.
-  const body = taskLineBody(lines.slice(1), parsed.links, parsed.cutFrom);
+  const body = taskLineBody(moving.slice(1), parsed.links, parsed.cutFrom);
   const source = app.vault.getAbstractFileByPath(sourcePath);
   const bodyAt = (taskPath: string): string => rewriteLinks(body, (link) => {
     const dest = link.path === ''

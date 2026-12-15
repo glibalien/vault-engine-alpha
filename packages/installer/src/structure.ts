@@ -33,6 +33,7 @@ import {
   fieldNameTaken,
   MAP_FIELD_LABELS,
   MAP_FIELDS,
+  TASK_TOOL_FIELDS,
   mapFieldCandidates,
   NO_STATUS,
   proposeVaultMap,
@@ -129,7 +130,7 @@ export async function runStructureStage(deps: StructureStageDeps): Promise<Struc
   const { prompter } = deps;
   if (!prompter.interactive) return planStructure(deps);
   const plan = await detectStructure(deps);
-  prompter.note(renderMapScreen(deps.vault, plan), 'What Vault found in your notes');
+  prompter.note(renderMapScreen(deps.vault, plan), 'What Remembrancer found in your notes');
   return await prompter.confirm(MAP_QUESTION) ? plan : adjustStructure(deps);
 }
 
@@ -141,7 +142,7 @@ export async function runStructureStage(deps: StructureStageDeps): Promise<Struc
 export async function adjustStructure(deps: StructureStageDeps): Promise<StructurePlan> {
   const { prompter } = deps;
   for (;;) {
-    prompter.info('Each question starts from what Vault found; press Enter to keep it.');
+    prompter.info('Each question starts from what Remembrancer found; press Enter to keep it.');
     const plan = await planStructure(deps);
     prompter.note(renderMapScreen(deps.vault, plan), 'Your notes, as you set them');
     if (await prompter.confirm(MAP_QUESTION)) return plan;
@@ -219,10 +220,10 @@ export async function planStructure(deps: StructureStageDeps): Promise<Structure
   };
   const additions = planAdditions(analysis, roles, starters, status, warnings);
   // A new type's own fields count as present: the plan creates them.
-  const fields = await chooseMapFields(prompter, fieldNamesOf(analysis, additions.starterFields.map(field => field.name)));
+  const fields = await chooseMapFields(prompter, fieldNamesOf(analysis, additions.starterFields.map(field => field.name)), roles.task !== null);
 
   for (const claim of analysis?.needs_review.ambiguous_claims ?? []) {
-    warnings.push(`The ${claim.field} line appears only on notes of more than one kind (${claim.candidate_types.join(', ')}), so Vault ties it to no kind yet; the notes keep it.`);
+    warnings.push(`The ${claim.field} line appears only on notes of more than one kind (${claim.candidate_types.join(', ')}), so Remembrancer ties it to no kind yet; the notes keep it.`);
   }
 
   // Interactively the journal kind is part of the map, asked (under Adjust) before Curator
@@ -262,7 +263,7 @@ async function chooseTyping(deps: StructureStageDeps): Promise<{
   for (;;) {
     let source = await prompter.select<TypingSource>({
       id: 'structure.source',
-      message: 'How can Vault tell what kind of note each one is (a meeting, a person, a project…)?',
+      message: 'How can Remembrancer tell what kind of note each one is (a meeting, a person, a project…)?',
       options: [
         { value: 'field', label: 'A line at the top of each note', hint: 'a property such as type: meeting' },
         { value: 'folders', label: 'The folder each note is in', hint: 'such as Meetings/ and People/' },
@@ -278,7 +279,7 @@ async function chooseTyping(deps: StructureStageDeps): Promise<{
       // no second `types` key is added. A starter field of the same name could then never
       // be created, so such a field cannot hold types.
       if (PLAN_FIELD_NAMES.has(spec.type_field)) {
-        prompter.rejectAnswer('structure.type_field', `The ${spec.type_field} field cannot hold note types: Vault gives some kinds of notes a ${spec.type_field} field of their own. Choose another field, or type notes by their folders.`);
+        prompter.rejectAnswer('structure.type_field', `The ${spec.type_field} field cannot hold note types: Remembrancer gives some kinds of notes a ${spec.type_field} field of their own. Choose another field, or type notes by their folders.`);
         continue;
       }
       spec.type_key = spec.type_field;
@@ -371,7 +372,7 @@ async function applyTagRules(
       delete spec.tag_rules;
       // Interactive runs ask again; headless runs stop with an answers error.
       prompter.rejectAnswer('structure.tag_rules', error.code === 'TYPE_FIELD_TARGET_COLLISION'
-        ? `Some notes with these tags already have a "${typeKeyOf(spec)}" line, so Vault cannot also sort them by their tags.`
+        ? `Some notes with these tags already have a "${typeKeyOf(spec)}" line, so Remembrancer cannot also sort them by their tags.`
         : typingRefusal(error, spec));
     }
   }
@@ -382,12 +383,12 @@ function typingRefusal(error: AnalyzerError, spec: AnalyzeSpec): string {
   const line = spec.type_field === null ? null : `"${spec.type_field}"`;
   switch (error.code) {
     case 'TYPE_FIELD_NOT_FOUND':
-      return `No note has a ${line} line at the top, so Vault cannot tell kinds apart by it.`;
+      return `No note has a ${line} line at the top, so Remembrancer cannot tell kinds apart by it.`;
     case 'TYPE_FIELD_TARGET_COLLISION':
-      return `Some of these notes already have a "types" line, so Vault cannot also sort them by ${line ?? 'folder'}.`;
+      return `Some of these notes already have a "types" line, so Remembrancer cannot also sort them by ${line ?? 'folder'}.`;
     case 'NO_USABLE_TYPE_VALUES':
       return line !== null && spec.folder_rules.length === 0
-        ? `The ${line} line holds no value Vault can use as a kind.`
+        ? `The ${line} line holds no value Remembrancer can use as a kind.`
         : 'This way of sorting gives no note a kind.';
     default:
       return error.message;
@@ -502,7 +503,7 @@ async function askTypeEdits(
   if (schemas.length === 0) return {};
   const chosen = await prompter.multiselect({
     id: 'structure.type_renames',
-    message: 'These are the kinds of notes Vault found. Tick any you want to rename, merge, or remove. (Most people tick none.)',
+    message: 'These are the kinds of notes Remembrancer found. Tick any you want to rename, merge, or remove. (Most people tick none.)',
     options: schemas.map(schema => ({ value: schema.name, label: schema.name, hint: count(schema.evidence.typed_documents, 'note') })),
     initialValues: [],
   });
@@ -614,7 +615,7 @@ async function resolveCollisions(
     for (const collision of collisions) {
       const keep = await prompter.select<string>({
         id: 'structure.type_renames',
-        message: `Your notes use ${collision.names.join(' and ')} as kinds (${count(collision.documents, 'note')}). Vault cannot keep two kinds whose names differ only in capital letters, so they become one. Which name should it have?`,
+        message: `Your notes use ${collision.names.join(' and ')} as kinds (${count(collision.documents, 'note')}). Remembrancer cannot keep two kinds whose names differ only in capital letters, so they become one. Which name should it have?`,
         options: collision.names.map(name => ({ value: name, label: name })),
         initialValue: collision.names.find(name => name === name.toLowerCase()) ?? collision.names[0] as string,
         mustAsk: true,
@@ -646,13 +647,13 @@ async function chooseFieldTypes(deps: StructureStageDeps, spec: AnalyzeSpec, ana
         const samples = field.evidence.sample_values.slice(0, 3).map(value => JSON.stringify(value)).join(', ');
         chosen[field.name] = await prompter.select<ReviewFieldChoice>({
           id: 'structure.review_fields',
-          message: `Your notes use the ${field.name} line in more than one way${samples ? ` (for example ${samples})` : ''}. How should Vault treat it?`,
+          message: `Your notes use the ${field.name} line in more than one way${samples ? ` (for example ${samples})` : ''}. How should Remembrancer treat it?`,
           options: [
-            { value: 'unmanaged', label: 'Leave it as it is', hint: 'notes keep these values untouched; Vault does not check or sort them' },
+            { value: 'unmanaged', label: 'Leave it as it is', hint: 'notes keep these values untouched; Remembrancer does not check or sort them' },
             ...options.map(option => ({
               value: option.option,
               label: `As ${describeFieldType(option)}`,
-              hint: 'every value fits; Vault rewrites each in that form and checks new ones',
+              hint: 'every value fits; Remembrancer rewrites each in that form and checks new ones',
             })),
           ],
           initialValue: 'unmanaged',
@@ -757,11 +758,11 @@ async function chooseKinds(
     id: 'structure.roles',
     async ask() {
       prompter.note([
-        'Vault and Curator give extra help with these five kinds of notes.',
+        'Engine and Curator give extra help with these five kinds of notes.',
         'Here is how your notes match up:',
         '',
         ...ROLES.map(role => `${PLURALS[role]}: ${detected[role] ?? 'none'}`),
-      ].join('\n'), 'Kinds Vault gives extra help');
+      ].join('\n'), 'Kinds Remembrancer gives extra help');
       const accept = await prompter.confirm({ message: 'Keep these?', initialValue: true, active: 'Keep', inactive: 'Change' });
       if (accept) return detected;
       const chosen: Partial<Record<Role, KindAnswer>> = {};
@@ -772,7 +773,7 @@ async function chooseKinds(
           message: `Which kind of note are your ${PLURALS[role]}? (${KIND_USES[role]})`,
           options: [
             ...typeNames.map(name => ({ value: name, label: name, hint: noteCount(name) })),
-            { value: NEW_CHOICE, label: 'Add a starter kind…', hint: 'a new kind under a name you choose; Vault creates it, with a few optional lines' },
+            { value: NEW_CHOICE, label: 'Add a starter kind…', hint: 'a new kind under a name you choose; Remembrancer creates it, with a few optional lines' },
             { value: NONE_CHOICE, label: 'None', hint: KIND_OFF_WORDS[role] },
           ],
           initialValue: detected[role] ?? NONE_CHOICE,
@@ -885,7 +886,7 @@ async function chooseStatusFields(
     id: 'structure.status_fields',
     async ask() {
       prompter.note([
-        'Vault tells open work from finished work by a status line in the notes.',
+        'Remembrancer tells open work from finished work by a status line in the notes.',
         '',
         ...kinds.map(kind => `${PLURALS[kind]} (${roles[kind]}): ${describeStatusField(detected[kind])}`),
       ].join('\n'), 'Status lines');
@@ -991,9 +992,9 @@ function newStatusFieldProblem(analysis: AnalyzeReport | null, name: string, typ
 /** A field named status whose values cannot hold a status, as a warning. */
 function statusShapeProblem(analysis: AnalyzeReport | null): string | null {
   const review = analysis?.needs_review.ambiguous_fields.find(field => field.name === 'status');
-  if (review) return 'Your notes use the status line in more than one way, so Vault leaves it as it is and reads no status from it until that is fixed.';
+  if (review) return 'Your notes use the status line in more than one way, so Remembrancer leaves it as it is and reads no status from it until that is fixed.';
   const other = analysis?.proposal.global_fields.find(field => field.name === 'status' && field.field_type !== 'string' && field.field_type !== 'enum');
-  if (other) return `Your status line holds ${describeFieldType(other)}, so Vault reads no status from it: a status is text.`;
+  if (other) return `Your status line holds ${describeFieldType(other)}, so Remembrancer reads no status from it: a status is text.`;
   return null;
 }
 
@@ -1044,7 +1045,7 @@ async function chooseStatusMeanings(
   const questions = MEANING_QUESTIONS[kind];
   const { values, restricted, incomplete } = statusValues(analysis, choice);
   if (incomplete) {
-    warnings.push(`Your ${choice.field} line has more than ${count(values.length, 'value')}; Vault looked at only those, so check which ${kind} statuses mean active.`);
+    warnings.push(`Your ${choice.field} line has more than ${count(values.length, 'value')}; Remembrancer looked at only those, so check which ${kind} statuses mean active.`);
   }
   const preselected = detectActiveStatuses(values, kind);
   const statuses = await prompter.decide<string[]>({
@@ -1129,20 +1130,24 @@ async function chooseStatusGroups(
 }
 
 /**
- * The map's other field names (due date, date, people, company, priority, scheduled date),
- * each a line among `names` (the notes' own and those the plan adds) found by name, or
- * none. Each can be changed to any of those lines, or to none.
+ * The map's other field names (due date, date, people, company, priority, scheduled date,
+ * and the task tools' project, blocked-by and completed-day lines), each a line among `names`
+ * (the notes' own and those the plan adds) found by name, or none. Each can be changed to any
+ * of those lines, or to none. With no task kind, the task tools' lines are none and not asked
+ * about: nothing would read them (#844).
  */
-async function chooseMapFields(prompter: Prompter, names: readonly string[]): Promise<Record<MapField, string | null>> {
+async function chooseMapFields(prompter: Prompter, names: readonly string[], hasTaskKind: boolean): Promise<Record<MapField, string | null>> {
+  const asked = hasTaskKind ? [...MAP_FIELDS] : MAP_FIELDS.filter(field => !TASK_TOOL_FIELDS.has(field));
   const detected = detectMapFields(names);
+  if (!hasTaskKind) for (const field of TASK_TOOL_FIELDS) detected[field] = null;
   const answered = await prompter.decide<Partial<Record<MapField, string | null>>>({
     id: 'structure.fields',
     async ask() {
       if (names.length === 0) return detected;
-      prompter.note(MAP_FIELDS.map(field => `${MAP_FIELD_LABELS[field]}: ${detected[field] ?? 'none'}`).join('\n'), 'Other lines Vault reads');
+      prompter.note(asked.map(field => `${MAP_FIELD_LABELS[field]}: ${detected[field] ?? 'none'}`).join('\n'), 'Other lines Remembrancer reads');
       if (await prompter.confirm({ message: 'Keep these?', initialValue: true, active: 'Keep', inactive: 'Change' })) return detected;
       const chosen: Partial<Record<MapField, string | null>> = {};
-      for (const field of MAP_FIELDS) {
+      for (const field of asked) {
         const value = await prompter.select<string>({
           id: 'structure.fields',
           message: `Which line holds ${FIELD_QUESTIONS[field]}?`,
@@ -1162,6 +1167,10 @@ async function chooseMapFields(prompter: Prompter, names: readonly string[]): Pr
   for (const field of MAP_FIELDS) {
     const answer = answered[field];
     if (answer === undefined) continue;
+    if (answer !== null && !asked.includes(field)) {
+      prompter.rejectAnswer('structure.fields', `${field}: ${answer} names a task line, and there is no task kind to read it.`);
+      continue;
+    }
     if (answer !== null && !names.includes(answer)) {
       prompter.rejectAnswer('structure.fields', `${field}: ${answer} is not a field your notes have or a new type adds.`);
       continue;
@@ -1179,6 +1188,9 @@ const FIELD_QUESTIONS: Record<MapField, string> = {
   company: 'the company a note is about (a link to its note)',
   priority: 'a task\'s priority',
   scheduled: 'the date a task is scheduled for',
+  taskProject: 'the project a task belongs to (a link to its note)',
+  taskBlockedBy: 'the tasks a task waits on (links to their notes)',
+  taskCompleted: 'the day a task was done',
 };
 
 interface Additions {

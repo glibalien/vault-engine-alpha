@@ -1,3 +1,4 @@
+import { fillFilenameTemplate, missingTemplateNames } from '@vault/contract';
 import type { TaskField, TaskSchema } from '../engine/task-schema-shape.js';
 import { resolveDefault, type DayTimeParts } from './day-time.js';
 
@@ -19,6 +20,25 @@ const REMOVED = /[#^[\]]/g;
  */
 export function taskFileName(title: string): string {
   return title.replace(REPLACED, '-').replace(REMOVED, '').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '');
+}
+
+/**
+ * A new task note's file name, without `.md` (#845). With no template, its title made safe for a
+ * file name. When the task kind names its notes by a template (`filename_template`), the template
+ * filled in by the rule `create-node` uses (`fillFilenameTemplate` in `@vault/contract`: the
+ * title, `today`, and the text fields the task is made with), then made safe the same way. A
+ * template that needs a field the task has no text for gives the names it needs instead.
+ */
+export function newTaskFileName(
+  template: string | null,
+  title: string,
+  fields: Readonly<Record<string, unknown>>,
+  today: string,
+): { name: string } | { missing: string[] } {
+  if (template === null) return { name: taskFileName(title) };
+  const filled = fillFilenameTemplate(template, title, fields, today);
+  if (filled === null) return { missing: missingTemplateNames(template, fields) };
+  return { name: taskFileName(filled.replace(/\.md$/i, '')) };
 }
 
 /** The longest title a task takes from a line of text, in characters. */

@@ -11,6 +11,10 @@
  * What comes back after the wait is the Engine's answer to the note as saved. A call that named
  * the version it read is then usually refused as stale (`STALE_NODE`): reading the save moved the
  * version. That is the truth, and each view already has its own way through it.
+ *
+ * `@vault/contract` has the same rule for the Curator and the installer (`retryUnreadSave`,
+ * #856). This package may import no other workspace package, so it keeps this copy: keep the
+ * waits in step.
  */
 import type { Envelope } from './types.js';
 

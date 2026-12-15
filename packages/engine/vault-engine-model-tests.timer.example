@@ -1,6 +1,6 @@
 # /etc/systemd/system/vault-engine-model-tests.timer
 [Unit]
-Description=Run Vault Engine real-model integration tests weekly
+Description=Run Remembrancer Engine real-model integration tests weekly
 
 [Timer]
 OnCalendar=Sun *-*-* 03:30:00

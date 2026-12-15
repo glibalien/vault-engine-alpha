@@ -5,7 +5,6 @@
  */
 import type { FilterChip, LinkTarget, Schema, SchemaField } from "./types.js";
 import { widgetForField } from "./schema.js";
-import { isRelativeDay } from "./relative-days.js";
 
 export function initialFilterState(field: SchemaField): Record<string, unknown> {
   switch (widgetForField(field)) {
@@ -56,9 +55,9 @@ export function parseFieldFilterOps(
       };
     }
     case "date": {
-      // A day that follows today (`$today+7d`) is no date the range editor can show or keep: the
-      // bound stays with the caller's filter, shown as a fixed chip, and is never edited away.
-      const consumed = ["gte", "lte"].filter(k => ops[k] != null && String(ops[k]) !== "" && !isRelativeDay(ops[k]));
+      // A bound is a date or a day that follows today (`$today+7d`): the editor shows and keeps
+      // either (#846), and Engine reads the second each time the query runs.
+      const consumed = ["gte", "lte"].filter(k => ops[k] != null && String(ops[k]) !== "");
       if (!consumed.length) return null;
       const bound = (k: string): string => consumed.includes(k) ? String(ops[k]) : "";
       return { state: { gte: bound("gte"), lte: bound("lte") }, consumed };

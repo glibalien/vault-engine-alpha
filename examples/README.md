@@ -2,7 +2,7 @@
 
 ## `messy-vault/`
 
-A made-up notes dump, the kind Vault Engine is meant to sort (#650). Nothing in it is real:
+A made-up notes dump, the kind Remembrancer is meant to sort (#650). Nothing in it is real:
 every person, company, book and recipe is invented. It is about 150 notes exported from
 three apps, each in its own folder and its own style, holding the same five kinds of note
 mixed together: meetings, recipes, book notes, journal entries and contacts.

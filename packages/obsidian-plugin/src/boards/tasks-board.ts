@@ -39,6 +39,8 @@ export function tasksBoardViews(v: ViewVocabulary): VizSpec[] {
     status !== null && values.length > 0 ? { [status]: { one_of: [...new Set(values)] } } : {};
   const { scheduledField: scheduled, dueField: due, priorityField: priority, taskProjectField: project } = v;
   const tomorrow = '$today+1d';
+  // Highest priority first, by what the values mean (#846: urgent above low, not by spelling).
+  const highestFirst = priority === null ? {} : { column_sort: { field: priority, order: 'desc' as const } };
   const views: VizSpec[] = [];
 
   if (scheduled !== null || due !== null) {
@@ -50,7 +52,10 @@ export function tasksBoardViews(v: ViewVocabulary): VizSpec[] {
           { fields: { [scheduled]: { lt: tomorrow } } },
           dueByToday === null ? { fields: { [scheduled]: { exists: false } } } : { all: [{ fields: { [scheduled]: { exists: false } } }, dueByToday] },
         ] };
-    views.push({ kind: 'list', title: 'Today', query: { types, fields: withStatus(toDo), where, limit: LIMIT }, display_fields: named(priority, due) });
+    views.push({
+      kind: 'list', title: 'Today', query: { types, fields: withStatus(toDo), where, limit: LIMIT }, display_fields: named(priority, due),
+      ...highestFirst,
+    });
   }
   const upcoming = scheduled ?? due;
   if (upcoming !== null) {
@@ -58,6 +63,7 @@ export function tasksBoardViews(v: ViewVocabulary): VizSpec[] {
       kind: 'list', title: 'Upcoming', group_by: upcoming,
       query: { types, fields: { ...withStatus(toDo), [upcoming]: { gte: '$today', lt: '$today+8d' } }, limit: LIMIT },
       display_fields: named(priority, upcoming === due ? null : due),
+      ...highestFirst,
     });
   }
   if (due !== null) {
@@ -65,6 +71,8 @@ export function tasksBoardViews(v: ViewVocabulary): VizSpec[] {
       kind: 'list', title: 'Overdue',
       query: { types, fields: { ...withStatus(notDone), [due]: { lt: '$today' } }, limit: LIMIT },
       display_fields: named(due, priority),
+      // Oldest first (#846).
+      column_sort: { field: due, order: 'asc' },
     });
   }
   if (project !== null) {
@@ -90,8 +98,9 @@ export function tasksBoardViews(v: ViewVocabulary): VizSpec[] {
 }
 
 export type TasksBoardResult =
-  | { made: true; views: number }
-  | { made: false; reason: 'no-task-kind' | 'exists' };
+  | { made: true; views: number; id: string }
+  | { made: false; reason: 'exists'; id: string }
+  | { made: false; reason: 'no-task-kind' };
 
 /**
  * Save the Tasks board, unless the vault names no task kind or a board of that name is there
@@ -100,8 +109,9 @@ export type TasksBoardResult =
 export async function makeTasksBoard(client: Pick<BoardClient, 'list' | 'save'>, v: ViewVocabulary, makeId: () => string): Promise<TasksBoardResult> {
   const views = tasksBoardViews(v);
   if (views.length === 0) return { made: false, reason: 'no-task-kind' };
-  if ((await client.list()).some(board => board.name.trim().toLowerCase() === TASKS_BOARD_NAME.toLowerCase())) return { made: false, reason: 'exists' };
+  const there = (await client.list()).find(board => board.name.trim().toLowerCase() === TASKS_BOARD_NAME.toLowerCase());
+  if (there) return { made: false, reason: 'exists', id: there.id };
   const cards = views.reduce<BoardCard[]>((all, spec) => addCard(all, spec, makeId), []);
-  await client.save({ name: TASKS_BOARD_NAME, cards });
-  return { made: true, views: views.length };
+  const { id } = await client.save({ name: TASKS_BOARD_NAME, cards });
+  return { made: true, views: views.length, id };
 }

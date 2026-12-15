@@ -1,10 +1,10 @@
-# Vault Curator Package Guidance
+# Curator Package Guidance
 
 ## Scope and role
 
-This file extends the root `AGENTS.md` for `packages/curator/**`. Vault Curator is a major
+This file extends the root `AGENTS.md` for `packages/curator/**`. Curator is a major
 service in the monorepo: an autonomous AI application that maintains project wikis,
-memories, and organization through Vault Engine. It is both an MCP client of the Engine and
+memories, and organization through Engine. It is both an MCP client of the Engine and
 an OAuth-protected MCP server for external callers.
 
 Read `README.md` for the product narrative and `DEPLOY.md` for production setup. Before
@@ -47,7 +47,10 @@ from, deploy from, or run it; all current Curator work lives here.
   `evidence_hash`, synthesize, write, and stamp only after every required write succeeds.
 - `src/engine.ts` — typed Engine MCP client. It may reconnect once on transport failure but
   must not retry tool-level `{ ok: false }` results or request timeouts (the Engine may still
-  finish a timed-out call, so resending it can apply a write twice).
+  finish a timed-out call, so resending it can apply a write twice). The one exception is the
+  Engine's refusal of a note whose file holds a save it has not read yet
+  (`details.unread_file_change`): it wrote nothing and clears within about five seconds, so the
+  client waits and sends the call again (`retryUnreadSave` in `@vault/contract`, #856).
 - `src/synthesize.ts`, `src/page-synthesis.ts`, and `src/llm/` — prompt and model work.
 - `src/reconciliation-*`, `src/reconcile*`, and `src/topology*` — wiki identity/topology
   planning, validation, and governed repair.

@@ -53,7 +53,7 @@ export function buildAuthConfig(
  */
 export function stubServerFactory(): ServerFactory {
   return () => {
-    const server = new McpServer({ name: 'vault-curator', version: '0.1.0' });
+    const server = new McpServer({ name: 'remembrancer-curator', version: '0.1.0' });
     server.registerTool(
       'ping',
       {
@@ -106,7 +106,7 @@ export function curatorServerFactory(depsProvider: () => Promise<CoreDeps>, star
         error: { code: 'SHUTTING_DOWN', message: 'Curator is shutting down. Retry after it restarts.' } }) }] };
 
   return () => {
-    const server = new McpServer({ name: 'vault-curator', version: '0.1.0' });
+    const server = new McpServer({ name: 'remembrancer-curator', version: '0.1.0' });
 
     server.registerTool('preview-wiki-refresh', { description: 'Free check before rebuilding one page of a project wiki: its home or a sub-page. Takes the output_revision_id of the page\'s latest build, which inspect-provenance with select:"node" returns. Says what would be rewritten, with which model, or why it can\'t run, and returns the guard refresh-wiki-page needs. A paused wiki can be rebuilt this way. No model call or capture reservation. Requires curate:read.',
       inputSchema: previewHomeRefreshInput }, fresh(makePreviewHomeRefreshHandler, homeRefreshDeps));

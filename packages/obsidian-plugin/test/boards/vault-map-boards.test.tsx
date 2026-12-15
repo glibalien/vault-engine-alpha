@@ -120,7 +120,7 @@ describe('the presets with the vault map at its defaults', () => {
     await renderWith(client, vocabulary);
     await waitFor(() => expect(tabIds()).toEqual(['c0']));
     await openPlus();
-    expect(menuItems()).toEqual(['Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Usage and cost']);
+    expect(menuItems()).toEqual(['Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)']);
     await act(async () => { fireEvent.click(document.querySelector('.vb-plus') as HTMLElement); });
     expect(await addFromPlus(client, 'Kanban')).toEqual(TODAY_KANBAN);
     expect(await addFromPlus(client, 'List')).toEqual(TODAY_LIST);
@@ -249,14 +249,14 @@ describe('the presets with a vault\'s own names', () => {
     await renderWith(client, { ...OTHER, taskType: null });
     await waitFor(() => expect(tabIds()).toEqual(['c0']));
     await openPlus();
-    expect(menuItems()).toEqual(['Table', 'Calendar', 'Vault overview', 'Usage and cost']);
+    expect(menuItems()).toEqual(['Table', 'Calendar', 'Vault overview', 'Tally (usage and cost)']);
     expect(document.querySelector('.vb-error')).toBeNull();
   });
 
   it('the empty board\'s chooser leaves them out too', async () => {
     await renderWith(boardClient([]), { ...OTHER, taskType: null });
     await waitFor(() => expect(chooserItems().length).toBeGreaterThan(0));
-    expect(chooserItems()).toEqual(['Table', 'Calendar', 'Vault overview', 'Usage and cost']);
+    expect(chooserItems()).toEqual(['Table', 'Calendar', 'Vault overview', 'Tally (usage and cost)']);
   });
 
   it('offer List but not Kanban when the vault has no task status field', async () => {
@@ -264,7 +264,7 @@ describe('the presets with a vault\'s own names', () => {
     await renderWith(client, { ...OTHER, taskStatusField: null });
     await waitFor(() => expect(tabIds()).toEqual(['c0']));
     await openPlus();
-    expect(menuItems()).toEqual(['Table', 'List', 'Calendar', 'Vault overview', 'Usage and cost']);
+    expect(menuItems()).toEqual(['Table', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)']);
     await act(async () => { fireEvent.click(document.querySelector('.vb-plus') as HTMLElement); });
     expect(await addFromPlus(client, 'List')).toEqual({ kind: 'list', title: '', query: { types: ['todo'] }, display_fields: ['deadline'] });
   });

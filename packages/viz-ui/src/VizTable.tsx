@@ -495,6 +495,11 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
         // empty <span> collapses to zero, making the click target invisible.
         content = isStatus(text, scale) ? <StatusPill value={text} /> : <span className="mono">{text || ' '}</span>;
       }
+      // A change confirmed from the review pill is committed after its editor has closed, so a
+      // refusal is shown here, under the value, until the cell is edited again (#857).
+      if (isErrorThisCell && cellEdit.cellError) {
+        content = <>{content}<CellErrorMsg error={cellEdit.cellError} lead="Not saved" /></>;
+      }
     }
 
     const handleClick = () => {
@@ -569,6 +574,11 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
       // Editable, not currently editing: plain title text. Plain click → edit
       // (handleClick); ⌘/Ctrl-click or middle-click → open the note (when wired).
       content = effectiveTitle;
+      // A rename commits after its editor has closed and snaps back when refused, so the
+      // refusal is shown under the title until it is edited again (#857).
+      if (isErrorTitle && cellEdit.cellError) {
+        content = <>{content}<CellErrorMsg error={cellEdit.cellError} lead="Not renamed" /></>;
+      }
     }
 
     // A draft row has no node to open — ⌘/Ctrl-click must fall through to edit.

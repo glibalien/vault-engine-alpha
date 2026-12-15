@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { renderCuratorUnit, renderEngineUnit, UnitError, type ServiceSpec } from '../src/units.js';
 
 const SPEC: ServiceSpec = {
-  unit: 'vault-engine.service',
+  unit: 'remembrancer-engine.service',
+  engineUnit: 'remembrancer-engine.service',
   user: 'sam',
   nodePath: '/srv/sam/.local/share/mise/installs/node/24.11.0/bin/node',
   repoRoot: '/srv/sam/vault-suite',
@@ -15,7 +16,7 @@ describe('service units', () => {
     expect(renderEngineUnit(SPEC)).toBe([
       '# Written by vault-installer.',
       '[Unit]',
-      'Description=Vault Engine',
+      'Description=Remembrancer Engine',
       'After=network-online.target',
       'Wants=network-online.target',
       '',
@@ -39,9 +40,9 @@ describe('service units', () => {
   });
 
   it('starts Curator after Engine', () => {
-    const unit = renderCuratorUnit({ ...SPEC, unit: 'vault-curator.service', port: 3335 });
+    const unit = renderCuratorUnit({ ...SPEC, unit: 'remembrancer-curator.service', port: 3335 });
 
-    expect(unit).toContain('After=network-online.target vault-engine.service\nWants=network-online.target vault-engine.service\n');
+    expect(unit).toContain('After=network-online.target remembrancer-engine.service\nWants=network-online.target remembrancer-engine.service\n');
     expect(unit).toContain('EnvironmentFile=/srv/sam/vault-suite-data/curator.env\n');
     expect(unit).toContain('ExecStart=/srv/sam/.local/share/mise/installs/node/24.11.0/bin/node /srv/sam/vault-suite/packages/curator/dist/server.js\n');
     expect(unit).toContain('Restart=always\n');

@@ -239,7 +239,7 @@ function expectReport<T>(schema: z.ZodType<T>, data: unknown): T {
   if (!parsed.success) {
     throw new AnalyzerError(
       'UNEXPECTED_REPORT',
-      'Vault Analyzer returned a report this installer does not understand; rebuild the repository.',
+      'The analyzer returned a report this installer does not understand; rebuild the repository.',
     );
   }
   return parsed.data;
@@ -252,13 +252,13 @@ async function runAnalyzer(command: AnalyzerCommand, args: string[]): Promise<un
     const err: Buffer[] = [];
     child.stdout.on('data', chunk => out.push(chunk));
     child.stderr.on('data', chunk => err.push(chunk));
-    child.on('error', error => reject(new AnalyzerError('ANALYZER_FAILED', `Vault Analyzer could not run: ${error.message}`)));
+    child.on('error', error => reject(new AnalyzerError('ANALYZER_FAILED', `The analyzer could not run: ${error.message}`)));
     child.on('close', code => {
       const text = Buffer.concat(out).toString('utf8');
       // Exit codes 1 and 2 still carry a JSON envelope on stdout.
       if (code !== 0 && !text.trim()) {
         const detail = Buffer.concat(err).toString('utf8').trim() || `exit code ${code}`;
-        reject(new AnalyzerError('ANALYZER_FAILED', `Vault Analyzer could not run: ${detail}`));
+        reject(new AnalyzerError('ANALYZER_FAILED', `The analyzer could not run: ${detail}`));
         return;
       }
       resolve(text);
@@ -268,10 +268,10 @@ async function runAnalyzer(command: AnalyzerCommand, args: string[]): Promise<un
   try {
     envelope = JSON.parse(stdout);
   } catch {
-    throw new AnalyzerError('ANALYZER_FAILED', 'Vault Analyzer did not return JSON.');
+    throw new AnalyzerError('ANALYZER_FAILED', 'The analyzer did not return JSON.');
   }
   const parsed = EnvelopeSchema.safeParse(envelope);
-  if (!parsed.success) throw new AnalyzerError('ANALYZER_FAILED', 'Vault Analyzer returned an unexpected envelope.');
+  if (!parsed.success) throw new AnalyzerError('ANALYZER_FAILED', 'The analyzer returned an unexpected envelope.');
   if (!parsed.data.ok) throw new AnalyzerError(parsed.data.error.code, parsed.data.error.message);
   return parsed.data.data;
 }

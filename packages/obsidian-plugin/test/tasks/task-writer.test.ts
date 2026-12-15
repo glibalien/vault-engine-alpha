@@ -30,7 +30,6 @@ describe('TaskWriter.unavailable: why a task cannot be made (#814)', () => {
       // The schema is known but the vault map or the type key is still the plugin's default: a note
       // written now could carry the wrong type key, and Engine would not read it as a task.
       [{ ready: false }, 'Task tools need one connection to Engine first, to learn your task fields.'],
-      [{ schema: { ...TASK_SCHEMA, filenameTemplate: '{{date}} {{title}}' } }, "Task notes here are named by a template, which task tools can't follow yet."],
     ];
     for (const [options, message] of cases) {
       const vault = fakeVault();
@@ -78,6 +77,23 @@ describe('TaskWriter.create: a task note made inside Obsidian', () => {
     expect(await writer.create({ title: '買'.repeat(100), fields: {} })).toBeNull();
     expect(notify).toHaveBeenCalledWith('That title is too long to name a note by. Shorten it.');
     expect(vault.app.vault.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the file by the kind's template, as create-node does (#845)", async () => {
+    const vault = fakeVault({}, ['Tasks']);
+    const { writer, notify } = writerFor(vault, { schema: { ...TASK_SCHEMA, filenameTemplate: '{date} - {title}.md' } });
+    expect(writer.unavailable()).toBeNull();
+    expect((await writer.create({ title: 'Call: the buyer', fields: {} }))?.file.path).toBe('Tasks/2026-12-13 - Call- the buyer.md');
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('refuses a task its template needs a field for, naming the field, and makes it once given (#845)', async () => {
+    const vault = fakeVault({}, ['Tasks']);
+    const { writer, notify } = writerFor(vault, { schema: { ...TASK_SCHEMA, filenameTemplate: '{client} - {title}.md' } });
+    expect(await writer.create({ title: 'Call the buyer', fields: {} })).toBeNull();
+    expect(notify).toHaveBeenCalledWith('Task notes here are named by “{client} - {title}.md”, which needs client. Give the task it first.');
+    expect(vault.app.vault.create).not.toHaveBeenCalled();
+    expect((await writer.create({ title: 'Call the buyer', fields: { client: 'Acme' } }))?.file.path).toBe('Tasks/Acme - Call the buyer.md');
   });
 
   it('gives a taken title the next free number, and says which name it used', async () => {

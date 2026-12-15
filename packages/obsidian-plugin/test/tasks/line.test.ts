@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { outsideCode, readTaskLine, rewriteLinks, taskLineBody, type WrittenLink } from '../../src/tasks/line.js';
+import { inlineReferenceLinks, outsideCode, readTaskLine, referenceDefinitions, rewriteLinks, taskLineBody, type WrittenLink } from '../../src/tasks/line.js';
 import { MAX_NAME_BYTES, MAX_TITLE_LENGTH } from '../../src/tasks/new-task.js';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
 import { TASK_SCHEMA, VAULT } from './fixtures.js';
@@ -180,5 +180,68 @@ describe('rewriteLinks: links in text that moves to another note', () => {
     expect(rewriteLinks(text, link => link.path === './spec.md' ? '[[Notes/spec]]' : link.path === '' ? '[[Today#Details]]' : null))
       .toBe('Read [[Notes/spec]], see [[Today#Details]] and ask [[Avery]].');
     expect(rewriteLinks(text, () => null)).toBe(text);
+  });
+});
+
+describe('reference-style links, written inline when text moves into a task (#836)', () => {
+  const note = [
+    'Text [the guide][guide], [a spec][] and [Spec] and [missing][nope].',
+    '',
+    '[guide]: https://example.com/spec',
+    '  [A  SPEC]: <https://example.com/a b> \'Spec "one"\'',
+    '[spec]: https://example.com/second',
+    '[guide]: https://example.com/ignored',
+    '```',
+    '[fenced]: https://example.com/fenced',
+    '```',
+  ].join('\n');
+  const defs = referenceDefinitions(note);
+
+  it('reads every definition outside code, the first for a label winning, labels by case and spacing', () => {
+    expect([...defs.keys()]).toEqual(['guide', 'a spec', 'spec']);
+    expect(defs.get('guide')).toEqual({ address: 'https://example.com/spec', title: null });
+    expect(defs.get('a spec')).toEqual({ address: 'https://example.com/a b', title: 'Spec "one"' });
+  });
+
+  it('writes full, collapsed and shortcut forms inline, and leaves an undefined label', () => {
+    expect(inlineReferenceLinks('Text [the guide][guide], [a spec][] and [Spec] and [missing][nope].', defs)).toBe(
+      'Text [the guide](https://example.com/spec), [a spec](<https://example.com/a b> "Spec \\"one\\"") and [Spec](https://example.com/second) and [missing][nope].',
+    );
+  });
+
+  it('leaves wikilinks, inline links, images written inline, code and definitions themselves alone', () => {
+    const text = '[[guide]] [x](https://a.example) ![pic][guide] `[guide]` [guide]: https://example.com/spec';
+    expect(inlineReferenceLinks(text, defs)).toBe('[[guide]] [x](https://a.example) ![pic](https://example.com/spec) `[guide]` [guide]: https://example.com/spec');
+  });
+
+  it('leaves a list item\'s checkbox, an inline link\'s address and an address written out alone (Codex, #865)', () => {
+    const more = referenceDefinitions('[x]: https://example.com/done\n[guide]: https://example.com/spec');
+    expect(inlineReferenceLinks('- [x] Finish [guide]', more)).toBe('- [x] Finish [guide](https://example.com/spec)');
+    expect(inlineReferenceLinks('> 1. [x] Finish', more)).toBe('> 1. [x] Finish');
+    expect(inlineReferenceLinks('[search](https://example.com/?filter[guide]=1) and [guide]', more))
+      .toBe('[search](https://example.com/?filter[guide]=1) and [guide](https://example.com/spec)');
+    expect(inlineReferenceLinks('see https://example.com/?filter[guide]=1 or <https://example.com/[guide]>', more))
+      .toBe('see https://example.com/?filter[guide]=1 or <https://example.com/[guide]>');
+  });
+
+  it('leaves an escaped bracket as text, and reads a link whose text holds code whole (Codex, #865)', () => {
+    expect(inlineReferenceLinks('Write \\[guide] literally, then [guide]', defs))
+      .toBe('Write \\[guide] literally, then [guide](https://example.com/spec)');
+    // An escaped backslash before it: the bracket is a link again.
+    expect(inlineReferenceLinks('a \\\\[guide]', defs)).toBe('a \\\\[guide](https://example.com/spec)');
+    expect(inlineReferenceLinks('Read [the `guide`][guide] and `[guide]`', defs))
+      .toBe('Read [the `guide`](https://example.com/spec) and `[guide]`');
+    expect(inlineReferenceLinks('See [a \\] b][guide]', defs)).toBe('See [a \\] b](https://example.com/spec)');
+  });
+
+  it('keeps a fenced block that spans lines as code when given the text whole (Codex, #865)', () => {
+    const text = '- see [guide]\n  ```\n  [guide]\n  ```\n  and [guide]';
+    expect(inlineReferenceLinks(text, defs)).toBe(
+      '- see [guide](https://example.com/spec)\n  ```\n  [guide]\n  ```\n  and [guide](https://example.com/spec)',
+    );
+  });
+
+  it('changes nothing in a note with no definitions', () => {
+    expect(inlineReferenceLinks('[guide] and [x][y]', new Map())).toBe('[guide] and [x][y]');
   });
 });

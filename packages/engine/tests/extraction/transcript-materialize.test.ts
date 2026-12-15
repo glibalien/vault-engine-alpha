@@ -13,6 +13,7 @@ import { getSchemaDefinition, createSchemaDefinition } from '../../src/schema/cr
 import { createGlobalField } from '../../src/global-fields/crud.js';
 import { ensureTranscriptSchema, materializeTranscript, TRANSCRIPTS_OFF_MESSAGE } from '../../src/mcp/tools/materialize-transcript.js';
 import { setStoredSettings } from '../../src/settings/store.js';
+import { sha256 } from '../../src/indexer/hash.js';
 
 describe('upgradeForMaterializedTranscripts', () => {
   let db: Database.Database;
@@ -93,8 +94,9 @@ describe('repointEmbedRefs', () => {
     // Referencing note with an embed of the (now materialized) attachment.
     const body = 'Intro\n\n![[Attachments/rec.mp3]]\n\nOutro';
     writeFileSync(join(dir, 'note.md'), `# note\n\n${body}`);
+    // The file as the Engine read it: a repoint is refused over a save it has not read (#855).
     db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, ?, ?)')
-      .run('ref1', 'note.md', 'note', body, 'stale-hash');
+      .run('ref1', 'note.md', 'note', body, sha256(`# note\n\n${body}`));
     // The embed is indexed as a relationship (target = the ref string).
     db.prepare('INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, ?, ?, ?)')
       .run('ref1', 'Attachments/rec.mp3', 'wiki-link', 'ctx');
@@ -374,7 +376,7 @@ describe('materializeTranscript (core)', () => {
   it('repoints a referencing note\'s embed to the new node by default', () => {
     const body = 'Notes\n\n![[Attachments/rec.mp3]]';
     db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, ?, ?)')
-      .run('note9', 'note9.md', 'note9', body, 'stale');
+      .run('note9', 'note9.md', 'note9', body, sha256(body));
     writeFileSync(join(dir, 'note9.md'), body);
     db.prepare('INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, ?, ?, ?)')
       .run('note9', 'Attachments/rec.mp3', 'wiki-link', 'ctx');

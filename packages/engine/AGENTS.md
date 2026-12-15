@@ -1,8 +1,8 @@
-# Vault Engine Package Guidance
+# Engine Package Guidance
 
 ## Scope and authoritative context
 
-This file extends the root `AGENTS.md` for `packages/engine/**`. Vault Engine is the
+This file extends the root `AGENTS.md` for `packages/engine/**`. Engine is the
 database-authoritative knowledge-graph engine and primary MCP tool surface.
 
 Before implementation work, read the relevant sections of `CLAUDE.md` in this directory

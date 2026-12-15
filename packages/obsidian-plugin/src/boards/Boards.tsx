@@ -53,9 +53,9 @@ function pickPresentation(spec: VizSpec): Partial<VizSpec> {
   };
 }
 
-/** A table showing a column sort (#393): its query's sort_by / sort_order are not the order shown. */
+/** A table or list showing a column sort (#393, #846): its query's sort_by / sort_order are not the order shown. */
 function hasColumnSort(spec: VizSpec): boolean {
-  return spec.kind === 'table' && tableSortOf(spec)?.client === true;
+  return (spec.kind === 'table' || spec.kind === 'list') && tableSortOf(spec)?.client === true;
 }
 
 /**
@@ -120,7 +120,7 @@ export function queryViewPresets(v: ViewVocabulary): readonly ViewPreset[] {
 
 export const OTHER_VIEW_PRESETS: readonly ViewPreset[] = [
   { key: 'stats', label: 'Vault overview', icon: 'b-stats', spec: () => ({ kind: 'stats', title: 'Vault overview' }) },
-  { key: 'spend', label: 'Usage and cost', icon: 'b-coins', spec: () => ({ kind: 'spend', title: 'Usage and cost', range: 'month' }) },
+  { key: 'spend', label: 'Tally (usage and cost)', icon: 'b-coins', spec: () => ({ kind: 'spend', title: 'Tally', range: 'month' }) },
 ];
 
 /** Views that need a target or an argument first: the + menu opens the composer on that tool. */
@@ -134,7 +134,7 @@ const VIEW_KIND_ICON: Record<string, IconName> = {
 };
 
 const OTHER_KIND_LABEL: Record<string, string> = {
-  node: 'Note', stats: 'Vault overview', spend: 'Usage and cost',
+  node: 'Note', stats: 'Vault overview', spend: 'Tally',
 };
 
 /** A view's tab label: its title, else the layout's label. */
@@ -294,6 +294,13 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
   const queryPresets = useMemo(() => queryViewPresets(vocabulary), [vocabulary]);
   // The active note's linked boards (or all boards when there is no docScope).
   const [summaries, setSummaries] = useState<BoardSummary[]>([]);
+  // The note's boards as of the latest render, for a show request from outside the pane (#847).
+  const summariesRef = useRef(summaries);
+  summariesRef.current = summaries;
+  // Bumped by each board something outside the pane asks it to show (#847). A pick of the note's
+  // board that started before the bump (the mount's, or a note change's) and lands after it is
+  // dropped, so it never replaces the board asked for.
+  const shownOnRequestRef = useRef(0);
   const [selectedId, setSelectedId] = useState<string>('');
   // The selection as of the latest render, for async handlers that must not override a newer one.
   const selectedIdRef = useRef(selectedId);
@@ -363,14 +370,33 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
   // Mount: resolve the active doc, load its boards, and (following) select its most-recent board.
   useEffect(() => {
     void (async () => {
+      const requests = shownOnRequestRef.current;
       lastDocKey.current = docScope?.currentKey() ?? null;
       const id = docScope ? await docScope.current() : null;
       setDocNodeId(id); docNodeIdRef.current = id;
       const list = await loadSummaries(id);
-      setSelectedId(pickFollowBoard(list) ?? '');
+      if (shownOnRequestRef.current !== requests) return; // shown on request while this loaded (#847)
+      const asked = boardSync?.takeAskedToShow() ?? null;
+      if (asked !== null) showAskedBoard(asked, list);
+      else setSelectedId(pickFollowBoard(list) ?? '');
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * Show a board something outside the pane asked for ("Create the Tasks board", #847), as a
+   * pick from "Show all boards…" does: a board that is not one of the note's freezes the pane.
+   */
+  function showAskedBoard(id: string, noteBoards: BoardSummary[]): void {
+    shownOnRequestRef.current += 1;
+    if (!noteBoards.some((s) => s.id === id)) setFollow(false);
+    setBoardMenuOpen(false);
+    setMenuOpen(false);
+    setMode({ kind: 'idle' });
+    setSelectedId(id);
+  }
+  const showAskedBoardRef = useRef(showAskedBoard);
+  showAskedBoardRef.current = showAskedBoard;
 
   // Active-document changes: always refresh the note's boards; re-resolve the selection only while
   // following (frozen keeps the current selection as you browse). Re-subscribe when `follow` flips.
@@ -385,10 +411,12 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
       const key = ds.currentKey();
       if (key === lastDocKey.current) return;
       lastDocKey.current = key;
+      const requests = shownOnRequestRef.current;
       const id = await ds.current();
       setDocNodeId(id); docNodeIdRef.current = id;
       const list = await loadSummaries(id);
-      if (follow) setSelectedId(pickFollowBoard(list) ?? '');
+      // `follow` is this subscription's: a board shown on request meanwhile froze the pane (#847).
+      if (follow && shownOnRequestRef.current === requests) setSelectedId(pickFollowBoard(list) ?? '');
       setRefreshNonce((n) => n + 1);
     })());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -718,6 +746,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
       await flushPendingSave(); // land it (and any save before it) now, so the caller can report it saved
       return true;
     },
+    showBoard: (boardId) => showAskedBoardRef.current(boardId, summariesRef.current),
   }), [boardSync, flushPendingSave]);
 
   function handleSpecChange(card_id: string, next: BoardCardSpec): void {

@@ -5,7 +5,7 @@
 // given its types + optional caller override".
 
 import type Database from 'better-sqlite3';
-import { createFieldMap } from '../fields/field-map.js';
+import { fillFilenameTemplate } from '@vault/contract';
 import { calendarDate, hostTimeZone, wikiTimeZone } from '../wiki/today.js';
 
 export interface ResolveDirectoryInput {
@@ -90,9 +90,10 @@ export function resolveFilename(
 }
 
 /**
- * Expand a `filename_template` against `{title}`, `{date}` (`today`, YYYY-MM-DD;
- * defaults to today in this host's zone), and string-valued fields. Returns null
- * if any `{var}` is unresolved.
+ * Expand a `filename_template` against `{title}`, `{date}` (`today`, YYYY-MM-DD; defaults to
+ * today in this host's zone), and string-valued fields. Returns null if any `{var}` is
+ * unresolved. The rule is `fillFilenameTemplate` in `@vault/contract`, which the Obsidian
+ * plugin's task tools use too (#845).
  */
 export function evaluateTemplate(
   template: string,
@@ -100,19 +101,5 @@ export function evaluateTemplate(
   fields: Record<string, unknown>,
   today: string = calendarDate(Date.now(), hostTimeZone()),
 ): string | null {
-  const vars = createFieldMap<string>({ title, date: today });
-  for (const [k, v] of Object.entries(fields)) {
-    if (typeof v === 'string') vars[k] = v;
-  }
-
-  let result = template;
-  const missing = template.match(/\{(\w+)\}/g);
-  if (missing) {
-    for (const m of missing) {
-      const varName = m.slice(1, -1);
-      if (!Object.hasOwn(vars, varName)) return null;
-      result = result.replace(m, vars[varName]);
-    }
-  }
-  return result;
+  return fillFilenameTemplate(template, title, fields, today);
 }

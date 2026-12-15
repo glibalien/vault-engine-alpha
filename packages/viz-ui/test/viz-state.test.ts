@@ -54,6 +54,16 @@ describe('sortRows', () => {
     expect(sortRows(input, { key: 'due', dir: 1 }).map((r) => r.id)).toEqual(['c', 'b', 'a']);
     expect(input.map((r) => r.id)).toEqual(['a', 'b', 'c']);
   });
+  it('sorts priority words by what they mean, empty last either way (#846)', () => {
+    const p = [row('a', 'A', { priority: 'Low' }), row('b', 'B', { priority: 'urgent' }), row('c', 'C', { priority: '' }),
+      row('d', 'D', { priority: 'high' }), row('e', 'E', { priority: 'medium' }), row('f', 'F', { priority: 'critical' })];
+    // Words of one rank (critical, urgent) fall back to their spelling.
+    expect(sortRows(p, { key: 'priority', dir: 1 }).map((r) => r.id)).toEqual(['a', 'e', 'd', 'f', 'b', 'c']);
+    expect(sortRows(p, { key: 'priority', dir: -1 }).map((r) => r.id)).toEqual(['b', 'f', 'd', 'e', 'a', 'c']);
+    // A word with no rank: the field is sorted as text, as before.
+    const own = [row('a', 'A', { priority: 'p2' }), row('b', 'B', { priority: 'high' }), row('c', 'C', { priority: 'p1' })];
+    expect(sortRows(own, { key: 'priority', dir: 1 }).map((r) => r.fields.priority)).toEqual(['high', 'p1', 'p2']);
+  });
   it('falls back to lexical sort when any status value is off-enum', () => {
     const mixed = [row('a', 'A', { status: 'done' }), row('b', 'B', { status: 'in-review' }), row('c', 'C', { status: 'open' })];
     expect(sortRows(mixed, { key: 'status', dir: 1 }).map((r) => r.fields.status)).toEqual(['done', 'in-review', 'open']);

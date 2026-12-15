@@ -169,7 +169,7 @@ it('groups sources by how they were used and keeps exact metadata in technical d
   const listed = screen.getByText('Listed').closest('details')!;
   expect(within(listed).getByRole('button', { name: 'Task B' })).toBeTruthy();
   expect(within(listed).getByText(/task list · most active/)).toBeTruthy();
-  expect(screen.getByText('Memories').closest('details')).toBeTruthy();
+  expect(screen.getByText('Memoranda').closest('details')).toBeTruthy();
   const internal = screen.getByText('Instructions & format').closest('details')!;
   expect(within(internal).getByText('Curator instructions')).toBeTruthy();
   // One note read, one listed and one memory: three traceable sources.
@@ -218,7 +218,7 @@ it('loads memory text when the memories group is opened', async () => {
     if (req.arguments.select !== 'output') return defaultCall(req);
     return Promise.resolve(env(withInputs([memory('1'), memory('2')])));
   });
-  const group = (await screen.findByText('Memories')).closest('details')!;
+  const group = (await screen.findByText('Memoranda')).closest('details')!;
   expect(within(group).getByText('Memory #2')).toBeTruthy();
   expect(reads).toEqual([]);
   group.open = true;

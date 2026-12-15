@@ -88,7 +88,7 @@ function renderAuthForm(
 <head><title>Authorize - vault-curator</title></head>
 <body>
   <h1>Authorize</h1>
-  <p>Approving gives access to Vault Curator, which reads this vault and spends its model budget, to: <strong>${escapeHtml(describeDestination(params.redirectUri))}</strong></p>
+  <p>Approving gives access to Curator, which reads this vault and spends its model budget, to: <strong>${escapeHtml(describeDestination(params.redirectUri))}</strong></p>
   <p>Your browser will be sent to <code>${escapeHtml(params.redirectUri)}</code>. Approve only a connection you started yourself.</p>
   <p>${client.client_name
     ? `The client calls itself &quot;${escapeHtml(client.client_name)}&quot;. Any client can register under any name, so the name proves nothing.`

@@ -105,8 +105,8 @@ describe('runPreflight', () => {
       expect(results.find(result => result.id === 'launchd')).toMatchObject({ status: 'fail', title: 'No login session' });
     });
 
-    it('finds an earlier install by its launchd agents', async () => {
-      const agent = '/srv/tester/Library/LaunchAgents/vault-engine.plist';
+    it.each(['remembrancer-engine', 'vault-engine'])('finds an earlier install by its launchd agents (%s)', async label => {
+      const agent = `/srv/tester/Library/LaunchAgents/${label}.plist`;
       const results = await runPreflight(mac({
         pathExists: async path => path === agent || path.endsWith('/dist/analyzer/cli.js'),
       }), OPTIONS);
@@ -157,6 +157,16 @@ describe('runPreflight', () => {
     expect(statusOf(results, 'disk')).toBe('warn');
     expect(statusOf(results, 'network')).toBe('warn');
     expect(hasFailures(results)).toBe(false);
+  });
+
+  it.each(['remembrancer-engine', 'remembrancer-curator', 'vault-engine', 'vault-curator'])('finds an earlier install by its %s service', async name => {
+    const unit = `/etc/systemd/system/${name}.service`;
+    const results = await runPreflight(fakeHost({
+      pathExists: async path => path === '/run/systemd/system' || path.endsWith('/dist/analyzer/cli.js') || path === unit,
+    }), OPTIONS);
+
+    // `install` stops on this, so a second Engine never starts beside the first.
+    expect(results.find(result => result.id === 'existing')).toMatchObject({ status: 'warn', detail: expect.stringContaining(unit) });
   });
 
   it('fails on busy ports unless an existing installation explains them', async () => {

@@ -1,4 +1,4 @@
-# How memories work
+# Memoranda: how memories work
 
 A plain-language map of where memories come from, how the Engine keeps them, and who
 reads them, with one real wiki build traced end to end. Written for #289 on

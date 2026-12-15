@@ -9,6 +9,7 @@ import type Database from 'better-sqlite3';
 import { existsSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { executeMutation } from '../pipeline/execute.js';
+import { assertFileAsIndexed } from '../pipeline/file-as-indexed.js';
 import { catalogIdentity, sameCatalogIdentity, shareCatalogs, type CatalogIdentity, type SharedCatalogs } from '../pipeline/shared-catalogs.js';
 import { executeDeletion } from '../pipeline/delete.js';
 import { WriteLockManager } from '../sync/write-lock.js';
@@ -316,6 +317,8 @@ export function restoreOperation(
       // cached model catalog, as a tool write or delete does (#595). The hook ignores
       // every other path.
       for (const path of restoredFilePaths(fileEffects)) notifyToolWrite(path);
+    } else if (opts.simulate && !opts.preflight) {
+      simulateRestoreFileHashes(db, vaultPath, fileEffects);
     }
   }
 
@@ -610,6 +613,19 @@ function removeMovedFromFile(
   });
 }
 
+/** Each note global-field restores rewrite, with the fields whose values they put back on it. */
+function globalFieldNodeFields(actions: readonly GlobalFieldRestoreFileAction[]): Map<string, Set<string>> {
+  const nodeFields = new Map<string, Set<string>>();
+  for (const action of actions) {
+    for (const nodeId of action.nodeIds) {
+      const fields = nodeFields.get(nodeId) ?? new Set<string>();
+      for (const field of action.fieldNames ?? []) fields.add(field);
+      nodeFields.set(nodeId, fields);
+    }
+  }
+  return nodeFields;
+}
+
 function applyGlobalFieldFileActions(
   db: Database.Database,
   writeLock: WriteLockManager,
@@ -624,16 +640,10 @@ function applyGlobalFieldFileActions(
   }
 
   const schemaNames = new Set<string>();
-  // Each note, with the fields whose values a restore put back on it.
-  const nodeFields = new Map<string, Set<string>>();
   for (const action of actions) {
     for (const schemaName of action.schemaNames) schemaNames.add(schemaName);
-    for (const nodeId of action.nodeIds) {
-      const fields = nodeFields.get(nodeId) ?? new Set<string>();
-      for (const field of action.fieldNames ?? []) fields.add(field);
-      nodeFields.set(nodeId, fields);
-    }
   }
+  const nodeFields = globalFieldNodeFields(actions);
 
   for (const schemaName of [...schemaNames].sort()) {
     if (!renderRestoredSchemaFile(db, vaultPath, schemaName)) blockedSchemas.add(schemaName);
@@ -680,10 +690,51 @@ function renderRestoredNodeFile(
   /** Fields whose lines only the note's file held before the operation (#656). */
   fileOnly: readonly FileField[] = [],
 ): void {
+  const rendered = restoredNodeContent(db, vaultPath, nodeId, touched, movedFromContent, fileOnly);
+  if (!rendered) return;
+  const tmpDir = join(vaultPath, '.vault-engine', 'tmp');
+  writeLock.withLockSync(rendered.absPath, () => {
+    atomicWriteFile(rendered.absPath, rendered.content, tmpDir);
+  });
+  // The stored hash is the file's as the Engine last wrote it (#852). A node restore's database
+  // write already stored its render's hash, but a global field's restore changes values without
+  // one, so its notes kept the hash from before the undo, and every later tool write to them was
+  // refused as an unread save (found on #855).
+  db.prepare('UPDATE nodes SET content_hash = ? WHERE id = ?').run(sha256(rendered.content), nodeId);
+}
+
+/**
+ * A simulated restore (a multi-operation preview) writes no files, so it stores the hash each
+ * note's file would have, as the live restore does after writing it: a later operation's conflict
+ * check in the same preview then reads what the live undo will (Codex, #864). The outer preview
+ * transaction rolls it back. Same notes, order and inputs as `applyRestoreFileEffects`.
+ */
+function simulateRestoreFileHashes(db: Database.Database, vaultPath: string, effects: RestoreFileEffects): void {
+  const store = db.prepare('UPDATE nodes SET content_hash = ? WHERE id = ?');
+  const nodeFields = globalFieldNodeFields(effects.globalFieldActions);
+  for (const nodeId of [...nodeFields.keys()].sort()) {
+    const rendered = restoredNodeContent(db, vaultPath, nodeId, nodeFields.get(nodeId)!);
+    if (rendered) store.run(sha256(rendered.content), nodeId);
+  }
+  for (const [nodeId, { touched, moved_from, file_only }] of effects.nodeWrites) {
+    const rendered = restoredNodeContent(db, vaultPath, nodeId, touched, moved_from?.content ?? null, file_only ?? []);
+    if (rendered) store.run(sha256(rendered.content), nodeId);
+  }
+}
+
+/** The file a restore writes for a note, from the restored database state; null for a note that is gone. */
+function restoredNodeContent(
+  db: Database.Database,
+  vaultPath: string,
+  nodeId: string,
+  touched: Iterable<string>,
+  movedFromContent: string | null = null,
+  fileOnly: readonly FileField[] = [],
+): { absPath: string; content: string } | null {
   const node = db.prepare('SELECT file_path, title, body FROM nodes WHERE id = ?').get(nodeId) as
     | { file_path: string; title: string | null; body: string | null }
     | undefined;
-  if (!node) return;
+  if (!node) return null;
 
   const types = (db.prepare('SELECT schema_type FROM node_types WHERE node_id = ? ORDER BY sort_order')
     .all(nodeId) as Array<{ schema_type: string }>).map(r => r.schema_type);
@@ -770,11 +821,7 @@ function renderRestoredNodeFile(
     explicitNullFields,
     ...(keptFields.size > 0 ? { keptFields } : {}),
   });
-
-  const tmpDir = join(vaultPath, '.vault-engine', 'tmp');
-  writeLock.withLockSync(absPath, () => {
-    atomicWriteFile(absPath, content, tmpDir);
-  });
+  return { absPath, content };
 }
 
 export interface RestoreManyParams {
@@ -813,6 +860,9 @@ export function restoreMany(
   idRows.sort((a, b) => b.timestamp - a.timestamp);
 
   const inCall = new Set(idRows.map(r => r.operation_id));
+  // Before anything commits, preview included: no note the undo would write or remove holds a
+  // save the Engine has not read (#855).
+  assertRestoredFilesAsIndexed(db, vaultPath, idRows.map(r => r.operation_id), inCall, params.resolve_conflicts);
   // Dry-run must reject the same combined definition state as live undo.
   // Multi-operation live undo also needs this rollback-only pass because its
   // ordinary per-operation transactions commit independently.
@@ -881,6 +931,65 @@ export function restoreMany(
   if (keptFiles.length) aggregate.kept_files = keptFiles;
 
   return aggregate;
+}
+
+/**
+ * Refuse an undo that would write or remove a note whose file holds a save the Engine has not
+ * read yet (#855): a restore renders each note whole from its snapshot (or removes a note the
+ * operation made), and a save made seconds ago is no part of either. Undo has never treated such
+ * an edit as a conflict, and a multi-operation undo commits operation by operation, so this runs
+ * once, for every note the call could touch, before anything commits. A note that no longer
+ * exists has nothing on disk the Engine holds, so a restore that makes it again is not checked.
+ * A note it moves back is not checked either (above), nor one it leaves alone: a conflicted note
+ * not resolved `revert`, as `restoreOperation` decides it (Codex, #864).
+ * The refusal is the tools' own (`CONTENT_HASH_MISMATCH` with `unread_file_change`).
+ */
+function assertRestoredFilesAsIndexed(
+  db: Database.Database,
+  vaultPath: string,
+  operationIds: readonly string[],
+  operationsInThisCall: Set<string>,
+  resolveConflicts: RestoreOptions['resolve_conflicts'],
+): void {
+  const nodeIds = new Set<string>();
+  const resolution = new Map<string, 'revert' | 'skip'>();
+  for (const r of resolveConflicts ?? []) resolution.set(r.node_id, r.action);
+  // A note the restore moves back to another path is not written over: its current file is
+  // kept when it changed since the operation (`kept_files`, #509), so it is not checked here.
+  const snapshots = db.prepare(`
+    SELECT s.node_id FROM undo_snapshots s
+    LEFT JOIN nodes n ON n.id = s.node_id
+    WHERE s.operation_id = ? AND (n.file_path IS NULL OR s.was_deleted = 1 OR n.file_path = s.file_path)
+  `);
+  const fieldSnapshots = tableExists(db, 'undo_global_field_snapshots')
+    // An undone create-global-field (`was_new`) removes the definition and writes no note; every
+    // other global-field restore rewrites the notes it recorded (`restoreGlobalFieldSnapshot`).
+    ? db.prepare('SELECT node_fields FROM undo_global_field_snapshots WHERE operation_id = ? AND was_new = 0')
+    : null;
+  for (const operationId of operationIds) {
+    const conflicted = new Set(
+      detectConflicts(db, vaultPath, operationId, getSnapshots(db, operationId), operationsInThisCall).map(c => c.node_id),
+    );
+    for (const row of snapshots.all(operationId) as Array<{ node_id: string }>) {
+      if (conflicted.has(row.node_id) && resolution.get(row.node_id) !== 'revert') continue;
+      nodeIds.add(row.node_id);
+    }
+    // A global field's restore rewrites the notes it recorded whatever their conflicts say.
+    for (const row of (fieldSnapshots?.all(operationId) ?? []) as Array<{ node_fields: string }>) {
+      let entries: unknown;
+      try { entries = JSON.parse(row.node_fields); } catch { continue; }
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        const nodeId = (entry as { node_id?: unknown } | null)?.node_id;
+        if (typeof nodeId === 'string') nodeIds.add(nodeId);
+      }
+    }
+  }
+  const current = db.prepare('SELECT file_path FROM nodes WHERE id = ?');
+  for (const nodeId of nodeIds) {
+    const node = current.get(nodeId) as { file_path: string } | undefined;
+    if (node) assertFileAsIndexed(db, vaultPath, nodeId, node.file_path);
+  }
 }
 
 function preflightRestoreOperations(

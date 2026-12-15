@@ -29,6 +29,17 @@ export interface BulkBarProps {
 
 // ── Plan label helper (mirrors engine's bulk-bar.ts planLabel) ────────────────
 
+/** How many failed rows the outcome names before it counts the rest. */
+const FAILED_ROWS_NAMED = 3;
+
+/** The rows a link edit could not change, named so the user can find them (#857). */
+export function failedRows(titles: readonly string[] | undefined): string {
+  if (!titles || titles.length === 0) return "";
+  const named = titles.slice(0, FAILED_ROWS_NAMED).map((title) => `“${title}”`).join(", ");
+  const rest = titles.length - FAILED_ROWS_NAMED;
+  return rest > 0 ? ` (${named} and ${rest} more)` : ` (${named})`;
+}
+
 function planLabel(plan: VizBulkAPI["plan"]): string | null {
   if (!plan) return null;
   if (isLinkPlan(plan)) {
@@ -175,7 +186,7 @@ export function BulkBar({ bulk, schema }: BulkBarProps) {
             <>, {outcome.stale} skipped (changed elsewhere)</>
           )}
           {outcome.unchanged != null && outcome.unchanged > 0 && <>, {outcome.unchanged} unchanged</>}
-          {outcome.failed != null && outcome.failed > 0 && <>, {outcome.failed} failed</>}
+          {outcome.failed != null && outcome.failed > 0 && <>, {outcome.failed} failed{failedRows(outcome.failedTitles)}</>}
           {outcome.uncertain != null && outcome.uncertain > 0 && (
             <>, {outcome.uncertain} uncertain (the request failed{outcome.error ? `: ${outcome.error}` : ""})</>
           )}

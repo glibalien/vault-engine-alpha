@@ -26,6 +26,11 @@ reported first in both, and a write that changes nothing is not refused in eithe
 pipeline calls a write a no-op only while the file is the indexed one). A rename or a
 move holds every note whose links it rewrites to the same requirement: the live write
 passes each one's indexed hash, and previews check it with the existing presence check.
+The other writers that render a note whole follow suit (#855), and their previews agree with
+their writes: `materialize-transcript`'s and `archive-source`'s dry runs refuse a note their
+repoint would rewrite, an undo's dry run refuses as its live call does, an `update-global-field`
+type change's preview refuses, and an `update-schema` dry run lists in
+`propagation.skipped_unread` the notes its commit would leave as they are.
 Existing validation-preview payloads are retained for invalid proposals; version guards
 are not evaluated when live validation would stop before them.
 

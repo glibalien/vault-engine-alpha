@@ -1,6 +1,6 @@
 # @vault/viz-ui
 
-`@vault/viz-ui` is the shared React library for live Vault Engine cards. It renders
+`@vault/viz-ui` is the shared React library for live Remembrancer cards. It renders
 tables, kanban boards, lists, calendars, node previews, vault statistics, and spend
 reports while using Engine MCP calls for all data and mutation.
 
@@ -43,9 +43,18 @@ limit cut the result off, a note says so. A toolbar pick or a Name click clears
 `column_sort`; clicking the sorted column again flips its direction. A table with no saved
 sort shows rows in the order the query returned them. While a search's rows come back ranked
 by relevance (each hit carries a `score`), query-nodes ignores `sort_by`, so every header sorts
-the loaded rows; a search the Engine can't rank (no embedder) keeps the server sort. Other kinds ignore
+the loaded rows; a search the Engine can't rank (no embedder) keeps the server sort. A list
+takes `column_sort` too (#846, `sortsByColumn`): it has no headers, so its Sort menu lists the
+view's properties under "By a property", a pick sorts ascending and a second pick of the same
+reverses it, and sections keep the order within each. Kanban and calendar ignore
 `column_sort`. A missing, malformed, or orphaned `column_sort` (its column no longer shown)
 is ignored, so older views open unchanged.
+
+A client sort reads values by meaning where it can (`sortRows`): a field whose values are all
+known status words sorts in board order, and one whose values are all common priority words
+(low, medium, high, urgent and the like; `priorityTone`, the words the task chips rank) sorts
+by rank, so descending puts urgent first (#846). Either way an empty value sorts last, and a
+field holding any other word sorts as text.
 
 ### Editing one note
 
@@ -79,7 +88,7 @@ keeps the button.
   at an item or row), never part of a table, list or code block; Expand shows the rest and is
   saved on the spec.
 - `stats` — vault status and watcher health.
-- `spend` — Usage and cost: this month or the last 30 days (resolved when it loads), provider-reported and estimated cost, Curator's spend today against its cap, spend per day and the top drivers. No model call.
+- `spend` — the Tally (usage and cost): this month or the last 30 days (resolved when it loads), provider-reported and estimated cost, Curator's spend today against its cap, spend per day and the top drivers. No model call.
 
 The retired `evidence` and `project-health` kinds (#281) parse as unknown, so a saved card
 of either kind shows as unrecognized instead of disappearing.
@@ -155,8 +164,11 @@ wherever a field is compared with a day (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), 
 the query. `vizQueryArgs` sends it as the view holds it, and Engine reads it as the real day,
 in the owner's time zone, each time the view asks (#843), so a saved "today" view is about
 today on any day, and a view left open shows the new day at its next 30-second poll. No date
-is worked out in the client. In the filter bar such a bound is a fixed chip ("due < tomorrow")
-and never enters the date editor.
+is worked out in the client. In the filter bar the date editor holds a `gte` or `lte` bound of
+either kind (#846): each end picks a date, today, or a count of days from or before today
+(`DayBound` in `FieldChips.tsx`, writing `relativeDayToken`), and a count being typed is sent
+only once it is a whole number from 1 to 9999. Any other operator with such a day stays a fixed
+chip ("due < tomorrow").
 
 A table or list with a `group_by` shows one section per value of that field, headed by the
 value and its row count: status values in their board order, the rest alphabetically, rows with
@@ -263,7 +275,7 @@ state and its own **Rebuild…** (paid, confirmed in the host's dialog; the row 
 gets `mod-cta`). With a `WikiControlApi` (`curator-status` and `set-wiki-paused`),
 `useWikiStatus` reads the wiki's live status and `WikiSection` shows its controls: a **Scheduled
 builds** toggle (pause and resume), the last full build and today's budget. Below come collapsible
-sections: **Changed since this build**, **Sources** (Read, Listed, Memories, Your corrections, Wiki
+sections: **Changed since this build**, **Sources** (Read, Listed, Memoranda, Your corrections, Wiki
 context, Instructions & format), **Pages built from this note** (`PagesBuiltFrom`, which reads
 `find-affected-outputs` only while open; **See what it was built from** goes to the host's
 `onReviewBuild`, which shows that build with `backTo`), **History** and Technical details. On a

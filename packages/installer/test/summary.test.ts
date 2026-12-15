@@ -81,16 +81,16 @@ describe('on macOS', () => {
 
     expect(report.services).toMatchObject({ service_manager: 'launchd', service_dir: agents });
     expect(report.review.sudo_commands).toEqual([
-      { command: `cp ${staged}/vault-engine.plist ${agents}/vault-engine.plist` },
-      { command: `launchctl bootstrap gui/$(id -u) ${agents}/vault-engine.plist` },
-      { command: 'launchctl kickstart -k gui/$(id -u)/vault-engine', when: 'only if you approve attachment extraction' },
-      { command: `cp ${staged}/vault-curator.plist ${agents}/vault-curator.plist` },
-      { command: `launchctl bootstrap gui/$(id -u) ${agents}/vault-curator.plist` },
+      { command: `cp ${staged}/remembrancer-engine.plist ${agents}/remembrancer-engine.plist` },
+      { command: `launchctl bootstrap gui/$(id -u) ${agents}/remembrancer-engine.plist` },
+      { command: 'launchctl kickstart -k gui/$(id -u)/remembrancer-engine', when: 'only if you approve attachment extraction' },
+      { command: `cp ${staged}/remembrancer-curator.plist ${agents}/remembrancer-curator.plist` },
+      { command: `launchctl bootstrap gui/$(id -u) ${agents}/remembrancer-curator.plist` },
     ]);
     expect(report.review.files.map(file => file.path)).toEqual(expect.arrayContaining([
       `${DATA_DIR}/logs/`,
-      `${agents}/vault-engine.plist`,
-      `${agents}/vault-curator.plist`,
+      `${agents}/remembrancer-engine.plist`,
+      `${agents}/remembrancer-curator.plist`,
     ]));
     expect(report.review.files.some(file => file.path.startsWith('/etc/systemd/'))).toBe(false);
 
@@ -189,13 +189,13 @@ describe('renderSummary', () => {
     expect(text).toContain('project status: none (every project counts as active)');
     expect(text).toContain([
       'New         Only what you picked: the types action item, organization; the',
-      '            fields due, project.',
+      '            fields due, project, blocked by, completed.',
     ].join('\n'));
     expectFits(text);
   });
 
   describe('the task checkbox (#488)', () => {
-    /** Two projects and ten tasks whose `field` holds only `values`, so Vault Analyzer proposes an enum. */
+    /** Two projects and ten tasks whose `field` holds only `values`, so the analyzer proposes an enum. */
     function tasksWith(values: string[], field = 'state'): Promise<string> {
       return makeTree({
         'Projects/Alpha.md': fm({ type: 'project', status: 'open' }),
@@ -306,7 +306,7 @@ describe('renderSummary', () => {
     const managed = { ...report, structure: null, vault_map: null, data_dir: `/srv/${'a-long-folder-name/'.repeat(5)}data` };
     const text = renderSummary(managed, { sudo: true });
 
-    expect(text).toMatch(/^Your notes {2}Left as they are: Vault has used this folder before\.\nBackup/);
+    expect(text).toMatch(/^Your notes {2}Left as they are: Remembrancer has used this folder before\.\nBackup/);
     expectFits(text);
   });
 });
