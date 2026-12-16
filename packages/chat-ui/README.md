@@ -91,7 +91,8 @@ parser reads them, with offsets, a list's items and a table's rows, so a host ca
 between blocks (the One note view's collapsed card does). It builds its parser on first use.
 A host can draw the renderer's preview links its own way with `VaultLinkProvider` (#564): its
 render gets each link's note, label, open action and plain element. The Obsidian plugin draws a
-link to a task as a task chip from `@vault/viz-ui`; chat-ui itself knows nothing of tasks.
+link to a task, and when asked to a note of any type, as a chip from `@vault/viz-ui`; chat-ui
+itself knows nothing of either.
 
 Non-text parts are not guessed at. `Thread`/`Message` call the host's `renderPart`
 callback so the surface can render visualization cards or other application-specific

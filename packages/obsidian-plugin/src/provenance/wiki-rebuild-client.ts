@@ -75,7 +75,9 @@ async function createCheckData(v: unknown, projectWikis: () => Promise<ProjectWi
 }
 function createStartData(v: unknown): WikiCreateStart {
   const { created, first_build: first } = createReply(v);
-  if (first === 'queued' || first === 'in_progress') return { status: first };
+  // `waiting_for`: other work holds the Curator, so even registering waits its turn (#874).
+  if (first === 'queued') return { status: first, ...(object(v) && typeof v.waiting_for === 'string' ? { waiting: true as const } : {}) };
+  if (first === 'in_progress') return { status: first };
   if (first === null) return created ? { status: 'registered' } : { status: 'exists' };
   const result = first as Record<string, unknown>;
   return { status: 'not_started', outcome: result.outcome as string, detail: typeof result.detail === 'string' ? result.detail : null };
@@ -239,7 +241,7 @@ export function makeWikiRebuildClient(input: { endpoint: string; token: string; 
     create: {
       status,
       check: async ref => { const v = await refusable('create-project-wiki', { project: ref, dry_run: true }); return isRefusal(v) ? v : createCheckData(v, projectWikis); },
-      start: async ref => { const v = await refusable('create-project-wiki', { project: ref }); return isRefusal(v) ? v : createStartData(v); },
+      start: async ref => { const v = await refusable('create-project-wiki', { project: ref, build_if_paused: true }); return isRefusal(v) ? v : createStartData(v); },
     },
     topic: {
       status,

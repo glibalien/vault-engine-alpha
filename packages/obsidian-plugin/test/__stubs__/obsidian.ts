@@ -98,6 +98,9 @@ export class ItemView {
  async setState(_state:unknown,_result:unknown):Promise<void>{}
 }
 
+/** Whether a click's keys ask for another tab. */
+export const Keymap = { isModEvent: (event: MouseEvent | KeyboardEvent): boolean => event.ctrlKey || event.metaKey };
+
 /** Obsidian's link text to path: the part before `#heading` or `^block`. */
 export const getLinkpath = (linktext: string): string => linktext.replace(/#.*$/, '');
 
@@ -111,20 +114,23 @@ export class MarkdownRenderChild extends Component {
 
 /** A menu that records what it would show: `Menu.last` is the last one shown. */
 export class MenuItem {
-  title = ''; checked: boolean | null = null; isLabel = false; icon = ''; click: (() => void) | null = null;
+  title = ''; checked: boolean | null = null; isLabel = false; disabled = false; icon = ''; section = ''; click: (() => void) | null = null;
   setTitle(title: string): this { this.title = title; return this; }
   setChecked(checked: boolean | null): this { this.checked = checked; return this; }
   setIsLabel(isLabel: boolean): this { this.isLabel = isLabel; return this; }
   setIcon(icon: string): this { this.icon = icon; return this; }
+  setDisabled(disabled: boolean): this { this.disabled = disabled; return this; }
+  setSection(section: string): this { this.section = section; return this; }
   onClick(click: () => void): this { this.click = click; return this; }
 }
 export class Menu {
   static last: Menu | null = null;
   readonly items: Array<MenuItem | 'separator'> = [];
   at: { x: number; y: number } | null = null;
+  doc: Document | undefined = undefined;
   addItem(build: (item: MenuItem) => void): this { const item = new MenuItem(); build(item); this.items.push(item); return this; }
   addSeparator(): this { this.items.push('separator'); return this; }
-  showAtPosition(at: { x: number; y: number }): this { this.at = at; Menu.last = this; return this; }
+  showAtPosition(at: { x: number; y: number }, doc?: Document): this { this.at = at; this.doc = doc; Menu.last = this; return this; }
 }
 
 /** Obsidian's editor fields, as real fields so an editor in a test can carry them. */

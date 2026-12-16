@@ -512,6 +512,13 @@ describe('paidFailureHash', () => {
     expect(paidFailureHash(db, 'P', '2026-06-03T00:00:00.000Z')).toBeNull();
   });
 
+  it('keeps the hold when a queued request was refused since: no build ran (#874)', () => {
+    const db = freshDb();
+    run(db, '2026-06-02T05:00:00.000Z', {});
+    run(db, '2026-06-03T05:00:00.000Z', { detail: 'NOT_APPLIED: "P" already has a wiki', evidenceHash: undefined, usage: undefined });
+    expect(paidFailureHash(db, 'P', SINCE)).toBe('h1');
+  });
+
   it('holds nothing after a failure that was only a dropped provider connection (#323)', () => {
     const db = freshDb();
     run(db, '2026-06-02T05:00:00.000Z', { detail: 'page synthesis: Page synthesis failed for p1: structured call failed (reason=provider_transport_failed)' });

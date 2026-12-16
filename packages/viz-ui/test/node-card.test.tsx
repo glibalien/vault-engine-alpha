@@ -5,6 +5,9 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { VizClientProvider } from '../src/viz-client-context.js';
 import { NodeCard } from '../src/NodeCard.js';
 import type { NodeCardSpec } from '../src/board-card-spec.js';
+import { TaskChipProvider, type TaskChipSource } from '../src/TaskChip.js';
+import { noteTypesByName } from '../src/note-chip-state.js';
+import { DEFAULT_VIEW_VOCABULARY } from '../src/view-vocabulary.js';
 
 afterEach(() => cleanup());
 
@@ -134,5 +137,25 @@ describe('the One note view renders the note\'s Markdown (#637)', () => {
     expect(container.querySelector('table tbody tr')?.textContent).toContain('Pricing');
     expect(container.querySelector('pre')).toBeNull();
     expect(screen.getByRole('button', { name: 'Expand' })).toBeTruthy();
+  });
+  it("draws its fields' links as chips when every type has one, and as plain links while only tasks do (#869)", async () => {
+    const card = (every: boolean) => {
+      const source: TaskChipSource = {
+        version: () => 0, subscribe: () => () => {}, vocabulary: () => DEFAULT_VIEW_VOCABULARY, timeZone: () => null, setFields: async () => {},
+        facts: link => link === 'Avery Stone' ? { types: ['person'], fields: {} } : link === 'Call the buyer' ? { types: ['task'], fields: { status: 'open' } } : null,
+        types: () => every ? noteTypesByName([{ name: 'person', label: 'Person', icon: '👤' }]) : null,
+      };
+      const payload = { ...NODE, fields: { ...NODE.fields, next: { value: 'Then [[Call the buyer]]', type: 'text', source: 'frontmatter' } } };
+      return render(<TaskChipProvider source={source}><VizClientProvider call={vi.fn(async () => env(payload))}>
+        <NodeCard spec={SPEC} onOpenPreview={() => {}} />
+      </VizClientProvider></TaskChipProvider>).container;
+    };
+    const plain = card(false);
+    await waitFor(() => expect(plain.querySelectorAll('dd button.viz-ref')).toHaveLength(2));
+    expect(plain.querySelector('.vz-note-chip, .vz-chip')).toBeNull();
+    cleanup();
+    const chips = card(true);
+    await waitFor(() => expect(chips.querySelector('dd .vz-note-chip')?.textContent).toBe('Avery'));
+    expect(chips.querySelector('dd .vz-chip')?.textContent).toContain('Call the buyer');
   });
 });

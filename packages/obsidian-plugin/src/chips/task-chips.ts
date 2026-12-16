@@ -1,12 +1,15 @@
-import { getLinkpath, Menu, Notice, parseYaml, type App, type TFile } from 'obsidian';
+import { getLinkpath, Menu, Notice, type App, type TFile } from 'obsidian';
 import {
-  calendarZone, fieldText, isTask, parseDayKey, priorityTone, todayKey,
-  type PriorityTone, type TaskChipSource, type TaskFacts, type ViewVocabulary,
+  calendarZone, fieldText, isTask, noteChipState, parseDayKey, priorityTone, todayKey,
+  type NoteChipState, type NoteTypes, type PriorityTone, type TaskChipSource, type TaskFacts, type ViewVocabulary,
 } from '@vault/viz-ui';
+import { editableFields, type EditableField, type FieldRule } from '../engine/note-types.js';
 import { noteTypes } from '../engine/type-key.js';
-import { NotATask, sameFieldValue, StaleEdit } from '../tasks/task-writer.js';
-import { dayChoices } from '../tasks/day-menu.js';
+import { frontmatterIn } from '../tasks/frontmatter.js';
+import { checkEditable, checkSeen, NotATask, NotEditable, StaleEdit } from '../tasks/task-writer.js';
 import { UNREAD_BY_ENGINE, type EngineNote, type EngineNoteWriter } from './engine-write.js';
+import { addFieldItems, openDayMenu, type MenuPoint } from './field-menu.js';
+import { FieldsModal } from './fields-modal.js';
 
 /**
  * The task chips' source in Obsidian (#564): one reading of tasks for chat, Boards and notes, so
@@ -15,9 +18,14 @@ import { UNREAD_BY_ENGINE, type EngineNote, type EngineNoteWriter } from './engi
  * It reads what Obsidian has: the note a link resolves to (as clicking the link would open it) and
  * that note's frontmatter, its types under Engine's type key.
  *
+ * With "Chips for every type" on (#869) it also says which types the vault defines, and a link to a
+ * note of any of them is a chip. Such a chip's menu changes the note's fields, each type its own
+ * (field-menu.ts); a wiki page's, and any other Engine writes itself, only opens it. In a note the
+ * chip is Obsidian's own link, so there the same items join Obsidian's link menu (`addToLinkMenu`).
+ *
  * Where its edits go depends on where the chip is (the owner's line, 2026-12-13, #840): what reads
  * the note writes the note, what reads Engine writes through Engine.
- * - In the editor and its side tools (a note in Live Preview or Reading view, the task panel) an
+ * - In the editor and its side tools (a note in Live Preview or Reading view, the related-notes panel) an
  *   edit goes to the note inside Obsidian, as task plugins do: a tick works offline, and Engine
  *   indexes the edit like any other (the owner's call, 2026-12-12). The write is the plugin's one
  *   writer's (`tasks/task-writer.ts`, given as `write`), which checks the file first: when a field
@@ -35,9 +43,22 @@ export interface TaskChipDeps {
   typeKey(): string;
   /** The "Fuller task chips" setting: chips also show the scheduled day and a blocked mark. */
   details?(): boolean;
-  /** Write fields to a note (a null removes one), refusing with StaleEdit when a field changed
+  /** The types the vault defines, as last known. */
+  types?(): NoteTypes;
+  /** The "Chips for every type" setting (#869): links to notes of all of them are chips, and their
+   *  fields can be changed there. */
+  everyType?(): boolean;
+  /** Write fields to a task note (a null removes one), refusing with StaleEdit when a field changed
    *  elsewhere and with NotATask when the note is no task: the plugin's one writer, `writeTaskFields`. */
-  write(file: TFile, fields: Readonly<Record<string, string | null>>, seen: Readonly<Record<string, unknown>>): Promise<void>;
+  write: FieldWrite;
+  /** The same for a note of any type the vault defines, refusing with NotEditable a field its type
+   *  doesn't have by `rule`: `writeNoteFields`. */
+  writeNote?(file: TFile, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>, rule: FieldRule): Promise<void>;
+  /** Which fields of such a note may be edited (editableFields); null while the vault's types are not
+   *  known. */
+  rule?(): FieldRule | null;
+  /** The Engine the plugin is connected to, by address: whose types `rule` gives. */
+  engine?(): string;
   /** The "Task tools" setting (#814): the menu also edits the task and sets its days. */
   tools?(): boolean;
   /** Open the task dialog on a task note. */
@@ -48,12 +69,20 @@ export interface TaskChipDeps {
   notify?(message: string): void;
 }
 
+/** A write of fields to a note; a null removes one. `seen` is what the caller read of the note. */
+type FieldWrite = (file: TFile, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>) => Promise<void>;
+
 /** One side the chips are used from: how a change is written there, and by whose names. The
  *  plugin's own side writes the note by the plugin's vault map; an Engine pane's side writes
  *  through that pane's Engine by that Engine's vault map (`throughEngine`). */
 interface ChipSide {
-  write: TaskChipDeps['write'];
+  /** Write a task's fields. */
+  task: FieldWrite;
+  /** Write the fields of a note that is no task. */
+  note: FieldWrite;
   vault(): { vocabulary: ViewVocabulary; timeZone: string | null };
+  /** What may be edited on a note that is no task; null: nothing. */
+  rule(): FieldRule | null;
 }
 
 /** SHA-256 of a note's text, in hex: how Engine identifies the text of a file it has read. */
@@ -74,15 +103,11 @@ async function isTextOf(text: string, hash: string): Promise<boolean> {
   return await sha256(bare) === hash || await sha256(BOM + bare) === hash;
 }
 
-/** A note's frontmatter, read from its text (a leading byte-order mark aside, as Engine reads it);
- *  nothing for a note with none, or none that reads. */
-function frontmatterIn(text: string): Record<string, unknown> {
-  const block = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text.startsWith(BOM) ? text.slice(1) : text)?.[1];
-  if (block === undefined) return {};
-  try {
-    const parsed: unknown = parseYaml(block);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-  } catch { return {}; }
+/** The rule a write goes by. It can be gone since the menu or the dialog opened: the setting was
+ *  turned off, or the plugin was connected to another Engine, whose types are not this one's. */
+function known(rule: FieldRule | null): FieldRule {
+  if (rule === null) throw new Error('the fields of its type are not known here any more');
+  return rule;
 }
 
 /** How long an edit's value is shown before Obsidian has read the file back, at most. */
@@ -94,7 +119,7 @@ export class ObsidianTaskChips implements TaskChipSource {
   private n = 0;
   private readonly listeners = new Set<() => void>();
   /** Edits on their way, by file: shown at once, until Obsidian's cache has the file again. */
-  private readonly pending = new Map<string, { fields: Record<string, string | null>; written: boolean }>();
+  private readonly pending = new Map<string, { fields: Readonly<Record<string, unknown>>; written: boolean }>();
 
   constructor(private readonly app: App, private readonly deps: TaskChipDeps) {}
 
@@ -120,6 +145,17 @@ export class ObsidianTaskChips implements TaskChipSource {
   vocabulary(): ViewVocabulary { return this.deps.vault().vocabulary; }
   timeZone(): string | null { return this.deps.vault().timeZone; }
   details(): boolean { return this.deps.details?.() === true; }
+  types(): NoteTypes | null { return this.deps.everyType?.() === true ? this.deps.types?.() ?? null : null; }
+
+  /** What draws chips for notes that are no task, for one pass over a note's links; null while only
+   *  tasks have them. The names, the types and today are read once, not for every link. */
+  noteChips(): ((facts: TaskFacts) => NoteChipState | null) | null {
+    const types = this.types();
+    if (types === null) return null;
+    const { vocabulary, timeZone } = this.deps.vault();
+    const days = { today: todayKey(timeZone), timeZone, words: this.details() };
+    return facts => isTask(facts, vocabulary) ? null : noteChipState(facts, vocabulary, types, days);
+  }
 
   /** The note a link opens: Obsidian's own resolution, a heading or block part dropped. */
   resolve(link: string, sourcePath = ''): TFile | null {
@@ -147,13 +183,51 @@ export class ObsidianTaskChips implements TaskChipSource {
   }
 
   /** A chip's change, written to the note itself: the path of a chip in the editor and its side
-   *  tools (a note, the task panel), which read the note and so write it. */
+   *  tools (a note, the related-notes panel), which read the note and so write it. */
   setFields(link: string, sourcePath: string | undefined, fields: Record<string, string | null>, seen: TaskFacts): Promise<void> {
     return this.change(this.own, link, sourcePath, fields, seen);
   }
 
   /** The plugin's own side: the note's writer, and the plugin's vault map. */
-  private readonly own: ChipSide = { write: (file, fields, seen) => this.deps.write(file, fields, seen), vault: () => this.deps.vault() };
+  private readonly own: ChipSide = {
+    task: (file, fields, seen) => this.deps.write(file, fields, seen),
+    note: (file, fields, seen) => this.writeNote(file, fields, seen, this.settingRule()),
+    vault: () => this.deps.vault(),
+    rule: () => this.settingRule(),
+  };
+
+  /** What may be edited on a note that is no task, whatever the setting says. */
+  private rule(): FieldRule | null { return this.deps.writeNote ? this.deps.rule?.() ?? null : null; }
+  /** The same where the setting decides whether such notes have chips at all. */
+  private settingRule(): FieldRule | null { return this.deps.everyType?.() === true ? this.rule() : null; }
+  private async writeNote(file: TFile, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>, rule: FieldRule | null): Promise<void> {
+    await this.deps.writeNote?.(file, fields, seen, known(rule));
+  }
+
+  /**
+   * These chips for a list of notes beside the note being edited (the related-notes panel, #870): a
+   * note of any type the vault defines has its chip and its menu there, whatever "Chips for every
+   * type" says of links. The panel reads the notes, so its changes are written to them.
+   */
+  readonly beside: TaskChipSource = this.sourceOf(
+    { ...this.own, rule: () => this.rule(), note: (file, fields, seen) => this.writeNote(file, fields, seen, this.rule()) },
+    () => this.deps.types?.() ?? null);
+
+  /** The chips as one side gives them to what draws them. */
+  private sourceOf(side: ChipSide, types: () => NoteTypes | null): TaskChipSource {
+    return {
+      version: this.version,
+      subscribe: this.subscribe,
+      vocabulary: () => side.vault().vocabulary,
+      timeZone: () => side.vault().timeZone,
+      details: () => this.details(),
+      types,
+      facts: (link, sourcePath) => this.facts(link, sourcePath),
+      pathOf: (link, sourcePath) => this.pathOf(link, sourcePath),
+      setFields: (link, sourcePath, fields, seen) => this.change(side, link, sourcePath, fields, seen),
+      openMenu: (at, link, sourcePath, seen) => this.menu(side, at, link, sourcePath, seen),
+    };
+  }
 
   /**
    * These chips for a pane that shows Engine's data (Boards, chat; #840). What a chip shows is read
@@ -171,25 +245,23 @@ export class ObsidianTaskChips implements TaskChipSource {
    * of the file it writes.
    */
   throughEngine(engine: EngineNoteWriter, vault: () => { vocabulary: ViewVocabulary; timeZone: string | null } = () => this.deps.vault()): TaskChipSource {
+    // Once the kind of note is checked, a write is the same for every note.
+    const write = (check: (types: readonly string[], fields: Readonly<Record<string, unknown>>) => void): FieldWrite => async (file, fields, seen) => {
+      const held = await engine.read(file.path);
+      await this.asShown(file, held, types => check(types, fields), fields, seen);
+      await engine.write(held, fields);
+    };
+    // The types are the plugin's Engine's. Once the plugin is on another, they are not this pane's
+    // to write by: its chips then only open their notes.
+    const address = this.deps.engine?.();
+    const rule = () => this.deps.engine?.() === address ? this.settingRule() : null;
     const side: ChipSide = {
       vault,
-      write: async (file, fields, seen) => {
-        const held = await engine.read(file.path);
-        await this.asShown(file, held, vault().vocabulary.taskType, fields, seen);
-        await engine.write(held, fields);
-      },
+      rule,
+      task: write((types) => { const { taskType } = vault().vocabulary; if (taskType === null || !types.includes(taskType)) throw new NotATask(); }),
+      note: write((types, fields) => checkEditable(types, fields, known(rule()))),
     };
-    return {
-      version: this.version,
-      subscribe: this.subscribe,
-      vocabulary: () => vault().vocabulary,
-      timeZone: () => vault().timeZone,
-      details: () => this.details(),
-      facts: (link, sourcePath) => this.facts(link, sourcePath),
-      pathOf: (link, sourcePath) => this.pathOf(link, sourcePath),
-      setFields: (link, sourcePath, fields, seen) => this.change(side, link, sourcePath, fields, seen),
-      openMenu: (at, link, sourcePath, seen) => this.menu(side, at, link, sourcePath, seen),
-    };
+    return this.sourceOf(side, () => this.types());
   }
 
   /**
@@ -198,20 +270,21 @@ export class ObsidianTaskChips implements TaskChipSource {
    * The file is read from disk and must hash to what Engine holds: then Engine's note and the
    * file are the same text, and a save Engine has not read yet (its watcher waits a few seconds)
    * is caught here and not written over. That text is what the chip's snapshot is checked
-   * against: the note must still be a task, and a field being changed must hold what the chip
-   * showed, or already what is wanted. Engine checks the version and the hash again as it writes,
-   * so nothing can move between this and the write.
+   * against: the note must still be of a kind to write (`check` throws for its types when not: a
+   * task's chip needs a task), and a field being changed must hold what the chip showed, or already
+   * what is wanted. Engine checks the version and the hash again as it writes, so nothing can move
+   * between this and the write.
    */
   private async asShown(
-    file: TFile, held: EngineNote, taskType: string | null, fields: Readonly<Record<string, string | null>>, seen: Readonly<Record<string, unknown>>,
+    file: TFile, held: EngineNote, check: (types: readonly string[]) => void,
+    fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>,
   ): Promise<void> {
     const text = await this.app.vault.read(file);
     if (held.contentHash !== null && !(await isTextOf(text, held.contentHash))) throw new Error(UNREAD_BY_ENGINE);
     const now = frontmatterIn(text);
-    if (taskType === null || !held.types.includes(taskType) || !noteTypes(now[this.deps.typeKey()]).includes(taskType)) throw new NotATask();
-    for (const [field, value] of Object.entries(fields)) {
-      if (!sameFieldValue(now[field], seen[field]) && !sameFieldValue(now[field], value)) throw new StaleEdit(field, fieldText(now[field]));
-    }
+    check(held.types);
+    check(noteTypes(now[this.deps.typeKey()]));
+    checkSeen(now, fields, seen);
   }
 
   private async change(
@@ -219,12 +292,16 @@ export class ObsidianTaskChips implements TaskChipSource {
   ): Promise<void> {
     const file = this.resolve(link, sourcePath);
     if (!file) { this.notify(`Couldn't find “${link}” to update it.`); return; }
+    await this.changeFile(side.task, file, fields, seen);
+  }
+
+  private async changeFile(write: FieldWrite, file: TFile, fields: Readonly<Record<string, unknown>>, seen: TaskFacts): Promise<void> {
     const entry = { fields, written: false };
     this.pending.set(file.path, entry);
     this.changed();
     try {
       // The file as it is now decides, not as the chip last saw it: a value changed elsewhere stays.
-      await side.write(file, fields, seen.fields);
+      await write(file, fields, seen.fields);
       entry.written = true;
       // Obsidian reads the file back and fileChanged() drops the edit; if the file came out the
       // same (no change event), drop it anyway.
@@ -240,7 +317,9 @@ export class ObsidianTaskChips implements TaskChipSource {
         ? `“${file.basename}” changed elsewhere: ${err.message}. Nothing was changed.`
         : err instanceof NotATask
           ? `“${file.basename}” is not a task any more. Nothing was changed.`
-          : `Couldn't update “${file.basename}”: ${err instanceof Error ? err.message : String(err)}`);
+          : err instanceof NotEditable
+            ? `“${file.basename}” changed elsewhere: ${err.message} now. Nothing was changed.`
+            : `Couldn't update “${file.basename}”: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -252,6 +331,12 @@ export class ObsidianTaskChips implements TaskChipSource {
   private menu(side: ChipSide, at: { x: number; y: number }, link: string, sourcePath: string | undefined, seen: TaskFacts): void {
     const v = side.vault().vocabulary;
     const menu = new Menu();
+    if (!isTask(seen, v)) {
+      const note = this.resolve(link, sourcePath);
+      if (note) this.fieldItems(side, menu, note, seen, at);
+      this.openItems(menu, link, sourcePath, true).showAtPosition(at);
+      return;
+    }
     const tools = this.deps.tools?.() === true;
     const file = tools ? this.resolve(link, sourcePath) : null;
     if (file && this.deps.edit) {
@@ -285,38 +370,65 @@ export class ObsidianTaskChips implements TaskChipSource {
       }
       if (days.length > 0) menu.addSeparator();
     }
+    this.openItems(menu, link, sourcePath, tools).showAtPosition(at);
+  }
+
+  /** The items that open the note, here and (with `newTab`) in a new tab. */
+  private openItems(menu: Menu, link: string, sourcePath: string | undefined, newTab: boolean): Menu {
     menu.addItem(item => item.setTitle('Open note').setIcon('file-text')
       .onClick(() => { void this.app.workspace.openLinkText(link, sourcePath ?? '', false); }));
-    if (tools) {
+    if (newTab) {
       menu.addItem(item => item.setTitle('Open in new tab').setIcon('file-plus')
         .onClick(() => { void this.app.workspace.openLinkText(link, sourcePath ?? '', true); }));
     }
-    menu.showAtPosition(at);
+    return menu;
   }
 
-  /** The days to set `field` to: today, tomorrow, in a week, any day, and none when one is set. */
+  /** A task menu's second menu, to set one of its days. */
   private openDayMenu(
-    side: ChipSide, at: { x: number; y: number }, field: string, title: string, link: string, sourcePath: string | undefined, seen: TaskFacts,
+    side: ChipSide, at: MenuPoint, field: string, title: string, link: string, sourcePath: string | undefined, seen: TaskFacts,
   ): void {
-    const timeZone = side.vault().timeZone;
+    const { timeZone } = side.vault();
     const current = parseDayKey(seen.fields[field], calendarZone(timeZone));
-    const set = (day: string | null) => { if (day !== current) void this.change(side, link, sourcePath, { [field]: day }, seen); };
-    const menu = new Menu();
-    menu.addItem(item => item.setTitle(title).setIsLabel(true));
-    for (const choice of dayChoices(todayKey(timeZone))) {
-      menu.addItem(item => item.setTitle(choice.title).setChecked(choice.day === current).onClick(() => set(choice.day)));
-    }
-    const pickDay = this.deps.pickDay;
-    if (pickDay) {
-      menu.addItem(item => item.setTitle('Pick a day…').onClick(() => {
-        void pickDay(title, current).then((day) => { if (day !== null) set(day); });
-      }));
-    }
-    if (current !== null) {
-      menu.addSeparator();
-      menu.addItem(item => item.setTitle('Clear').setIcon('x').onClick(() => set(null)));
-    }
-    menu.showAtPosition(at);
+    openDayMenu({
+      at, title, current, timeZone, clear: current !== null, pickDay: this.deps.pickDay,
+      set: (day) => { void this.change(side, link, sourcePath, { [field]: day }, seen); },
+    });
+  }
+
+  /** The fields of a note that is no task which may be edited from here; none for a note that has
+   *  none, or whose fields are not the user's. */
+  private fieldsOf(side: ChipSide, seen: TaskFacts): EditableField[] {
+    const rule = side.rule();
+    return rule === null ? [] : editableFields(seen.types, rule) ?? [];
+  }
+
+  /** The menu items that change a note's fields, and open the dialog for all of them. */
+  private fieldItems(side: ChipSide, menu: Menu, file: TFile, seen: TaskFacts, at: MenuPoint, section?: string): void {
+    const { vocabulary, timeZone } = side.vault();
+    addFieldItems(menu, {
+      fields: this.fieldsOf(side, seen), values: seen.fields, vocabulary, timeZone, at,
+      set: (field, value) => { void this.changeFile(side.note, file, { [field]: value }, seen); },
+      edit: () => this.editFields(side, file),
+      ...(this.deps.pickDay ? { pickDay: this.deps.pickDay } : {}),
+    }, section);
+  }
+
+  private editFields(side: ChipSide, file: TFile): void {
+    new FieldsModal(this.app, {
+      rule: () => side.rule(), vocabulary: () => side.vault().vocabulary, write: side.note, notify: message => this.notify(message),
+    }, file).open();
+  }
+
+  /**
+   * The same items in a menu of Obsidian's own for a link to `file`: what a chip in a note has, as
+   * the chip there is Obsidian's link (note-chips.tsx). They write the note, as everything in a
+   * note does. None for a task, whose chip has its own menu.
+   */
+  addToLinkMenu(menu: Menu, file: TFile, at: MenuPoint): void {
+    const seen = this.factsOf(file);
+    if (isTask(seen, this.vocabulary())) return;
+    this.fieldItems(this.own, menu, file, seen, at, 'action');
   }
 
   /** The vault map's statuses in its order (active, blocked, backlog, done, ignored), then any other
@@ -352,7 +464,7 @@ export class ObsidianTaskChips implements TaskChipSource {
 }
 
 /** Frontmatter as it reads with an edit applied: a null removes the field. */
-function withEdit(frontmatter: Record<string, unknown>, edit: Record<string, string | null>): Record<string, unknown> {
+function withEdit(frontmatter: Record<string, unknown>, edit: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const next = { ...frontmatter };
   for (const [field, value] of Object.entries(edit)) {
     if (value === null) delete next[field];

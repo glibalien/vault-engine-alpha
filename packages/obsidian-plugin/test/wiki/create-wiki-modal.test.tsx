@@ -27,29 +27,30 @@ it('runs the free check over the Curator, and closes its connection when closed'
   modal.contentEl.remove();
 });
 
-it('builds a wiki an earlier pause kept from its first build on the same confirm, with the forced whole-wiki build on the same connection (#544)', async () => {
-  const paused = { ...status, paused: true };
+it('asks for everything in the one start, so closing it right after confirming loses nothing (#874)', async () => {
+  const busy = { ...status, paused: true, kind: null, queue: { running: true, depth: 2, current: 'memory-sweep' } };
   const conn = { listTools: vi.fn(async () => []), close: vi.fn(async () => {}), call: vi.fn(async (req: { name: string; arguments: Record<string, unknown> }) => {
-    if (req.name === 'curator-status') return reply(paused);
-    if (req.name === 'create-project-wiki') return reply(req.arguments.dry_run
+    if (req.name === 'curator-status') return reply(busy);
+    return reply(req.arguments.dry_run
       ? { ok: true, project: 'Project', project_id: 'n1', dry_run: true, created: true, home_created: true, first_build: null, detail: 'dry run' }
-      : { ok: true, project: 'Project', project_id: 'n1', dry_run: false, created: true, home_created: true,
-        first_build: { project: 'Project', outcome: 'skipped', detail: 'paused', dryRun: false }, detail: 'registered' });
-    return reply({ mode: 'project', dry_run: false, status: 'queued', project: 'Project', queued_at: 'now', detail: 'Queued' });
+      : { ok: true, project: 'Project', project_id: 'n1', dry_run: false, created: false, home_created: false, first_build: 'queued',
+        waiting_for: 'memory-sweep', detail: 'queued' });
   }) };
-  const connect = vi.fn(async () => conn as unknown as EngineConnection);
+  const connect = vi.fn(async () => conn as unknown as EngineConnection), onRegistered = vi.fn();
   const modal = new CreateWikiModal({} as never, { project: 'Project', projectRef: 'Clients/Project.md', endpoint: 'https://curator/mcp', token: 'token',
-    onRegistered: vi.fn(), onOpenWiki: vi.fn(), connect });
+    onRegistered, onOpenWiki: vi.fn(), connect });
   document.body.append(modal.contentEl);
   await act(async () => { modal.open(); });
   const create = await screen.findByRole('button', { name: 'Create project wiki (paid)' });
   expect(modal.contentEl.textContent).toContain('This wiki is paused. Creating it also runs its first build, once');
   fireEvent.click(create);
   await screen.findByText(/^Queued in Curator\. You can close this/);
-  expect(conn.call.mock.calls.map(([req]) => req).filter(req => req.name === 'curate-project-wiki'))
-    .toEqual([{ name: 'curate-project-wiki', arguments: { project: 'Project', force: true } }]);
-  expect(screen.queryByRole('button', { name: 'Build it now…' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Rebuild wiki' })).toBeNull();
+  await screen.findByText('It starts when the memory sweep finishes.');
+  expect(conn.call.mock.calls.map(([req]) => req).filter(req => req.name !== 'curator-status')).toEqual([
+    { name: 'create-project-wiki', arguments: { project: 'Clients/Project.md', dry_run: true } },
+    { name: 'create-project-wiki', arguments: { project: 'Clients/Project.md', build_if_paused: true } },
+  ]);
+  expect(onRegistered).not.toHaveBeenCalled(); // not a wiki yet, so the command still opens this dialog on it
   expect(connect).toHaveBeenCalledTimes(1);
   await act(async () => { modal.close(); });
   expect(conn.close).toHaveBeenCalled();

@@ -945,3 +945,32 @@ describe('createOrUpdateWiki — the server queues the build and replies at once
     db.close();
   });
 });
+
+describe('createOrUpdateWiki — behind other work it replies that it is queued (#874)', () => {
+  it('creates, changes and builds once when its turn comes, and records a refusal', async () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    const kept: Promise<unknown>[] = [];
+    const base = sourceDeps(db);
+    const d = { ...(base.deps as object), builds: new BackgroundBuilds(work => { kept.push(work); }), replyWaitMs: 5 } as never as Parameters<typeof createOrUpdateWiki>[0];
+    let release!: () => void;
+    const sweep = d.queue.enqueue('memory-sweep', () => new Promise<void>(r => { release = r; }));
+
+    const queued = { ok: true, topic: 'T', outcome: 'queued', created: false, waiting_for: 'memory-sweep', detail: expect.stringMatching(/^queued behind other work/) };
+    expect(await createOrUpdateWiki(d, { topic: 'T', brief: 'First.', source_node_ids: ['clip-1'], paused: true, by: null })).toEqual(queued);
+    expect(await createOrUpdateWiki(d, { topic: 'T', add_source_node_ids: ['clip-2'], by: null })).toEqual(queued);
+    expect(await createOrUpdateWiki(d, { topic: 'T', brief: 'Again.', paused: true, by: null })).toEqual(queued);
+    expect(d.builds!.pending('project:T')).toBeDefined();
+    expect(base.engine.createNode).not.toHaveBeenCalled();
+
+    release();
+    await sweep;
+    for (let i = 0; i < kept.length; i++) await kept[i];
+    expect(getWikiRoot(db, 'T')).toMatchObject({ kind: 'topic', brief: 'First.' });
+    expect(explicitTopicRefreshSources(db, 'T').map(row => row.node_id)).toEqual(['clip-1', 'clip-2']);
+    expect(isPaused(db, 'T')).toBe(true);
+    expect(curateTopic).toHaveBeenCalledTimes(1);
+    expect(db.prepare("SELECT error FROM runs WHERE outcome = 'error'").all()).toEqual([{ error: expect.stringMatching(/^NOT_APPLIED: "T" already has a wiki/) }]);
+    expect(latestProjectRuns(db, 'T').latest).toMatchObject({ outcome: 'written' });
+    db.close();
+  });
+});

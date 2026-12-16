@@ -4,8 +4,9 @@
 /* Obsidian's default <button> chrome (box-shadow + background) makes the inline
    viz-ref name/reference links render as raised "extruded" buttons. The base
    .viz-ref zeroes border/padding but not box-shadow/background, so reset them
-   here so those names read as plain links (kanban/list card titles, table refs). */
-button.viz-ref, button.vz-chip-title {
+   here so those names read as plain links (kanban/list card titles, table refs). The
+   same for the link inside a chip for a note that is no task (#869), a chat reply's included. */
+button.viz-ref, button.vz-chip-title, .vz-note-chip > button {
   box-shadow: none !important;
   background: transparent !important;
   border: none !important;
@@ -13,6 +14,9 @@ button.viz-ref, button.vz-chip-title {
   padding: 0 !important;
   height: auto !important;
 }
+
+/* Obsidian colours every button's text too; a chip's link in a note or a reply keeps the link colour. */
+.vz-note-chip > button.wl-ref { color: var(--link) !important; }
 
 /* Token-bridge: map @vault/viz-ui's design tokens to Obsidian theme variables
    so the viz card adopts the user's Obsidian theme (light/dark/accent). */
@@ -477,9 +481,10 @@ p.ve-wiki-retained-action {
 .vt-discard-text { margin-inline-end: auto; color: var(--text-muted); }
 .vt-day-form { display: flex; align-items: center; gap: 8px; }
 
-/* Task panel (#814): a note's tasks beside the note. Rows are task chips. */
+/* Related-notes panel (#814, #870): the notes linked to or from the one being edited. Rows are chips. */
 .vt-panel-view { padding: 0; }
 .vt-panel { display: flex; flex-direction: column; gap: 14px; padding: 12px; }
+.vt-panel-name { margin: 0; font-size: var(--font-ui-medium, 1em); font-weight: var(--font-semibold, 600); color: var(--text-normal); }
 .vt-panel-own { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .vt-panel-own .vz-chip { min-width: 0; }
 .vt-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 6px; }
@@ -491,6 +496,8 @@ p.ve-wiki-retained-action {
 .vt-panel-count { color: var(--text-faint); font-weight: var(--font-normal, 400); margin-inline-start: 2px; }
 .vt-panel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
 .vt-panel-row { min-width: 0; }
+/* Beside the tasks' chips, the other notes' are text: the same size of it. */
+.vt-panel-row > .vz-note-chip, .vt-panel-row > .internal-link { font-size: 0.92em; }
 /* A row is as wide as the panel, whatever its title's length: the title takes the room and the
    priority and days sit at the end. (A chip sized to its content, as in a sentence, wraps a short
    title: its width is worked out from the text, before the title's room is.) In a narrow sidebar
@@ -499,6 +506,12 @@ p.ve-wiki-retained-action {
 .vt-panel-row .vz-chip { display: flex; }
 .vt-panel-own .vz-chip { flex: 1 1 auto; }
 .vt-panel-row .vz-chip-title, .vt-panel-own .vz-chip-title { flex: 1 1 9em; }
+.vt-panel-icon { font-size: 0.9em; }
+.vt-panel .vt-panel-more {
+  height: auto; margin-block-start: 6px; padding: 2px 8px; background: none; box-shadow: none;
+  color: var(--text-muted); font-size: var(--font-ui-smaller, 0.8em);
+}
+.vt-panel .vt-panel-more:hover { color: var(--text-normal); }
 .vt-panel-none { margin: 0; color: var(--text-faint); font-size: var(--font-ui-small, 0.85em); }
 .vt-panel-closed { margin-block-start: 10px; }
 .vt-panel-closed > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small, 0.85em); margin-block-end: 6px; }

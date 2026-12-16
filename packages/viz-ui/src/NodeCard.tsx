@@ -5,7 +5,7 @@ import type { NodeCardSpec } from './board-card-spec.js';
 import type { PreviewRef } from './preview-ref.js';
 import { Icon } from './icon.js';
 import { snippetMarkdown } from './note-snippet.js';
-import { TaskChipLinks } from './TaskChip.js';
+import { TaskChip, TaskChipLinks, useChipsForEveryType } from './TaskChip.js';
 
 export { BODY_SNIPPET_BLOCKS, BODY_SNIPPET_ITEMS } from './note-snippet.js';
 
@@ -25,17 +25,21 @@ function fieldText(value: unknown): string | null {
 
 const FIELD_LINK = /\[\[([^\]\n]+)\]\]/g;
 
-/** A field's text with its [[wikilinks]] as preview links, as the body's are (#637: they showed raw). */
+/** A field's text with its [[wikilinks]] as preview links, as the body's are (#637: they showed raw).
+ *  They are chips when links to notes of every type are (#869), and plain links otherwise. */
 function FieldValue({ text, onOpenPreview }: { text: string; onOpenPreview?: (ref: PreviewRef) => void }): React.ReactElement {
+  const chips = useChipsForEveryType();
   const parts: React.ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(FIELD_LINK)) {
     const at = m.index ?? 0;
     if (at > last) parts.push(text.slice(last, at));
     const { target, text: shown } = wikilinkParts(m[1] ?? '');
-    parts.push(target && onOpenPreview
-      ? <button key={at} type="button" className="viz-ref" onClick={() => onOpenPreview({ title: target })}>{shown}</button>
-      : shown);
+    if (target && onOpenPreview) {
+      const open = () => onOpenPreview({ title: target });
+      const link = <button key={at} type="button" className="viz-ref" onClick={open}>{shown}</button>;
+      parts.push(chips ? <TaskChip key={at} link={target} label={shown} onOpen={open} fallback={link} /> : link);
+    } else parts.push(shown);
     last = at + m[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));

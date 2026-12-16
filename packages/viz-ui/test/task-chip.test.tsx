@@ -6,10 +6,11 @@ import { DEFAULT_VIEW_VOCABULARY, type ViewVocabulary } from '../src/view-vocabu
 import { TaskChip, TaskChipLinks, TaskChipProvider, type TaskChipSource } from '../src/TaskChip.js';
 import { RefValue } from '../src/RefValue.js';
 import type { TaskFacts } from '../src/task-chip-state.js';
+import { noteTypesByName, type NoteType } from '../src/note-chip-state.js';
 
 afterEach(() => cleanup());
 
-function fakeSource(notes: Record<string, TaskFacts>, options: { vocabulary?: ViewVocabulary; details?: boolean } = {}) {
+function fakeSource(notes: Record<string, TaskFacts>, options: { vocabulary?: ViewVocabulary; details?: boolean; types?: NoteType[] } = {}) {
   let n = 0;
   const listeners = new Set<() => void>();
   const source = {
@@ -18,6 +19,7 @@ function fakeSource(notes: Record<string, TaskFacts>, options: { vocabulary?: Vi
     vocabulary: () => options.vocabulary ?? DEFAULT_VIEW_VOCABULARY,
     timeZone: () => 'UTC',
     ...(options.details === undefined ? {} : { details: () => options.details === true }),
+    ...(options.types === undefined ? {} : { types: () => noteTypesByName(options.types!) }),
     facts: (link: string) => notes[link] ?? null,
     setFields: vi.fn(async () => {}),
     openMenu: vi.fn(),
@@ -177,5 +179,75 @@ describe('TaskChip: fuller chips and the completed day (#814)', () => {
     act(() => source.change('Call the buyer', done));
     fireEvent.click(screen.getByRole('checkbox'));
     expect(source.setFields).toHaveBeenLastCalledWith('Call the buyer', undefined, { status: 'open' }, done);
+  });
+});
+
+describe('TaskChip: chips for every type (#869)', () => {
+  const TYPES: NoteType[] = [{ name: 'person', label: 'Person', icon: '👤' }, { name: 'project', label: 'Project', icon: '🎯' }, { name: 'task', label: 'Task', icon: '✅' }];
+  const NOTES = (): Record<string, TaskFacts> => ({
+    'Call the buyer': TASK,
+    Avery: { types: ['person'], fields: {} },
+    'Project Alpha': { types: ['project'], fields: { status: 'in-progress' } },
+    Scratch: { types: ['jotting'], fields: {} },
+  });
+  const chip = (source: TaskChipSource, link: string) => render(<TaskChipProvider source={source}>
+    <TaskChip link={link} label={link} onOpen={() => {}} fallback={<a href="#x">{link}</a>} />
+  </TaskChipProvider>);
+
+  it("puts the plain link in a chip with its type's icon, and a project's status", () => {
+    const source = fakeSource(NOTES(), { types: TYPES });
+    chip(source, 'Project Alpha');
+    const drawn = document.querySelector('.vz-note-chip')!;
+    expect(drawn.getAttribute('data-icon')).toBe('🎯');
+    expect(drawn.getAttribute('data-detail')).toBe('in-progress');
+    expect(drawn.getAttribute('title')).toBe('Project Alpha: Project, in-progress');
+    expect(drawn.innerHTML).toBe('<a href="#x">Project Alpha</a>');
+    // It has no box, and follows the note.
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    act(() => source.change('Project Alpha', { types: ['project'], fields: { status: 'done' } }));
+    expect(document.querySelector('.vz-note-chip')!.getAttribute('data-detail')).toBe('done');
+  });
+
+  it('opens on a click on the icon, as on the link inside it, once', () => {
+    const onOpen = vi.fn();
+    render(<TaskChipProvider source={fakeSource(NOTES(), { types: TYPES })}>
+      <TaskChip link="Avery" label="Avery" onOpen={onOpen} fallback={<button onClick={onOpen}>Avery</button>} />
+    </TaskChipProvider>);
+    fireEvent.click(document.querySelector('.vz-note-chip')!);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Avery' }));
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the host's menu on right-click", () => {
+    const notes = NOTES();
+    const source = fakeSource(notes, { types: TYPES });
+    chip(source, 'Avery');
+    fireEvent.contextMenu(document.querySelector('.vz-note-chip')!, { clientX: 4, clientY: 8 });
+    expect(source.openMenu).toHaveBeenCalledWith({ x: 4, y: 8 }, 'Avery', undefined, notes['Avery']);
+  });
+
+  it("leaves a task its own chip, and a note of no defined type its plain link", () => {
+    const source = fakeSource(NOTES(), { types: TYPES });
+    chip(source, 'Call the buyer');
+    expect(screen.getByRole('checkbox')).toBeTruthy();
+    expect(document.querySelector('.vz-note-chip')).toBeNull();
+    cleanup();
+    chip(source, 'Scratch');
+    expect(document.querySelector('.vz-note-chip, .vz-chip')).toBeNull();
+    expect(screen.getByText('Scratch').tagName).toBe('A');
+  });
+
+  it('draws a view cell and a chat reply the same way', () => {
+    const source = fakeSource(NOTES(), { types: TYPES });
+    const onOpenPreview = vi.fn();
+    render(<TaskChipProvider source={source}>
+      <RefValue raw={['Avery', 'Scratch']} isRef onOpenPreview={onOpenPreview} />
+      <TaskChipLinks><VaultMarkdown text="Ask [[Avery|Av]]." onOpenPreview={onOpenPreview} /></TaskChipLinks>
+    </TaskChipProvider>);
+    const drawn = [...document.querySelectorAll('.vz-note-chip')];
+    expect(drawn.map(el => el.textContent)).toEqual(['Avery', 'Av']);
+    fireEvent.click(screen.getByRole('button', { name: 'Av' }));
+    expect(onOpenPreview).toHaveBeenCalledWith({ title: 'Avery' });
   });
 });

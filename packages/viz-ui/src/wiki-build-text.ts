@@ -95,8 +95,17 @@ export function budgetLine(status: WikiRebuildStatus): string | null {
   return cap === null || left === null ? null : `Today's Curator budget: ${usd(left)} left of ${usd(cap)}.`;
 }
 
+/** Why the Curator turned down a create or change on its turn, after it had replied that it was queued
+ *  (#874): that run's error leads with NOT_APPLIED. Null for any other error, a failed build's too. */
+export function notApplied(error: string | null): string | null {
+  const lead = 'NOT_APPLIED: ';
+  return error?.startsWith(lead) ? `${error.slice(lead.length).replace(/\.$/, '')}.` : null;
+}
+
 /** A Curator detail in plain words where it leads with a code a person can't act on. */
 export function plainWikiDetail(project: string, detail: string): string {
+  const reason = notApplied(detail);
+  if (reason) return `Nothing was changed: ${reason}`;
   if (/^NO_WIKI\b/.test(detail))
     return `"${project}" has no project wiki yet. Run Create project wiki on its project note to start one.`;
   return detail;
@@ -125,19 +134,52 @@ export function createRefusal(project: string, code: string, message: string): s
 export const waitingInLane = (status: WikiRebuildStatus | null, title: string): boolean =>
   !!status?.in_progress && !!status.queue && status.queue.current !== title;
 
-/** The build ahead of this one in the Curator's lane, when its status names one. */
-export function aheadInLane(status: WikiRebuildStatus | null, title: string): string | null {
-  const current = status?.queue?.current;
-  return waitingInLane(status, title) && current ? current : null;
+/** The Curator's own names for lane work that isn't a wiki or dossier build (`queue.enqueue` labels
+ *  in `packages/curator/src`), in plain words. */
+const LANE_WORK: Record<string, string> = {
+  'memory-sweep': 'the memory sweep',
+  'conversation-sweep': 'the conversation sweep',
+  'conversation-capture': 'the conversation capture',
+  'org-sweep': 'the organizing sweep',
+  'field-guess-sweep': 'the field-filling sweep',
+  'link-sweep': 'the link sweep',
+  reconcile: 'the memory reconciliation',
+  'wiki status check': 'a status check',
+  'dossier check': 'a status check',
+  'Rebuild wiki page': 'a page rebuild',
+  'remove dossier': 'the removal of a dossier',
+  'follow project renames': 'a change to another wiki',
+};
+
+/** What runs in the lane, to say in a sentence: a build by its wiki's or dossier's title, in quotes,
+ *  and anything else in plain words (#874: a create waited behind “memory-sweep”). */
+function laneWork(label: string): string {
+  if (Object.hasOwn(LANE_WORK, label)) return LANE_WORK[label]!;
+  if (/^(create wiki|follow rename): /.test(label)) return 'a change to another wiki';
+  if (/^(field fill|typing|subject|memory extraction) (run|preview|journal|undo)$/.test(label)) return 'an on-demand run';
+  return `“${label}”`;
 }
 
-/** What a build of `title` started now would wait behind in the Curator's lane (#774): the work
- *  running there, quoted when the status names it, else "other work". Null when the lane is free
- *  or running this wiki's own build. */
+/** The work ahead of this build in the Curator's lane, to say in a sentence, when its status names it. */
+export function aheadInLane(status: WikiRebuildStatus | null, title: string): string | null {
+  const current = status?.queue?.current;
+  return waitingInLane(status, title) && current ? laneWork(current) : null;
+}
+
+/** What a build of `title` started now would wait behind in the Curator's lane (#774), to say in a
+ *  sentence: "other work" when the status doesn't name it. Null when the lane is free or running this
+ *  wiki's own build. */
 export function laneBusyWith(status: WikiRebuildStatus | null, title: string): string | null {
   const queue = status?.queue;
   if (!queue?.running || queue.current === title) return null;
-  return queue.current ? `“${queue.current}”` : 'other work';
+  return queue.current ? laneWork(queue.current) : 'other work';
+}
+
+/** How a build or a create that waits its turn in the lane stands. Right after the start, the status is
+ *  still the one read before it, which already names the work ahead. */
+export function startsAfter(status: WikiRebuildStatus | null, title: string): string {
+  const current = status?.queue?.current;
+  return `It starts when ${current && current !== title ? laneWork(current) : 'the work ahead of it'} finishes.`;
 }
 
 /** A propose-topic-wiki or create-or-update-wiki refusal in plain words (#387). The Curator's own

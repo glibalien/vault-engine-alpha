@@ -5,10 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 /**
- * The plugin's rule about the vault (root AGENTS.md, #564 and #814): it writes task notes only,
- * and from one module, `src/tasks/task-writer.ts`. One other module changes a note, through the
- * editor it is open in: `src/tasks/convert-line.ts` puts a link where a converted line was.
- * Everything else goes through Engine's tools. A new call to one of Obsidian's write methods
+ * The plugin's rule about the vault (root AGENTS.md, #564, #814 and #869): it writes task notes, and
+ * the fields a schema defines on other notes, and from one module, `src/tasks/task-writer.ts`,
+ * whose own tests hold it to that. One other module changes a note, through the editor it is open
+ * in: `src/tasks/convert-line.ts` puts a link where a converted line was. Everything else goes
+ * through Engine's tools. A new call to one of Obsidian's write methods
  * anywhere else fails here, so widening the rule is a decision someone makes, not a drift.
  */
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -48,7 +49,7 @@ it('only "Convert line to task" changes the text of an open editor', () => {
 });
 
 /**
- * The owner's line for where a task change is written (#840): what reads the note writes the
+ * The owner's line for where a change is written (#840): what reads the note writes the
  * note, what reads Engine writes through Engine. A board pane and a chat pane show Engine's data,
  * so the chips drawn in them must be the ones that write through Engine. Handing either pane the
  * plugin's own chips, which write the note, fails here.
@@ -68,5 +69,5 @@ it('a pane that shows Engine\'s data draws chips that write through Engine', () 
   // pane has to choose its side on purpose.
   const users = sources(SRC).map(path => relative(SRC, path))
     .filter(path => /\btaskChips\b/.test(readFileSync(join(SRC, path), 'utf8')));
-  expect(users.sort()).toEqual([...ENGINE_PANES, 'main.ts', 'tasks/task-panel-view.ts'].sort());
+  expect(users.sort()).toEqual([...ENGINE_PANES, 'main.ts', 'related/related-panel-view.ts'].sort());
 });

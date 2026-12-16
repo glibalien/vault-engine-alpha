@@ -59,7 +59,7 @@ const BUILD = 'Build dossier', REBUILD = 'Rebuild dossier';
 function runningLine(status: WikiRebuildStatus | null, page: string): string {
   if (waitingInLane(status, page)) {
     const ahead = aheadInLane(status, page);
-    return `Curator is finishing ${ahead ? `“${ahead}”` : 'other work'} first. This build starts after it.`;
+    return `Curator is finishing ${ahead ?? 'other work'} first. This build starts after it.`;
   }
   return status?.in_progress ? `Curator is writing it now. ${BUILD_TIME.dossier}` : BUILD_TIME.dossier;
 }

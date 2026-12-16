@@ -46,6 +46,7 @@ import { subpageTitle, RETIRED_SPINE_LABELS } from './spine.js';
 import { isStale } from './staleness.js';
 import {
   curateResultToRunRow,
+  NOT_APPLIED,
   paidFailureHash,
   recordRun,
   requestedPageRunRow,
@@ -112,6 +113,8 @@ export interface CoreDeps {
   runBudget?: RunBudgetFactory;
   /** True once the server has begun shutting down: long background work stops at its next step. */
   stopping?: () => boolean;
+  /** `REPLY_WAIT_MS` unless a test says otherwise. */
+  replyWaitMs?: number;
 }
 
 export interface CurateOpts {
@@ -1309,6 +1312,9 @@ export interface CreateOrUpdateWikiResponse {
   created?: boolean;
   /** Whether the wiki is paused after this call: a paused wiki changes only on request. */
   paused?: boolean;
+  /** Present when the call only got its place in the build lane (#874): what runs there now. Nothing
+   *  has been checked, registered or changed yet, so `created` is false. */
+  waiting_for?: string;
   detail?: string;
   error?: { code: string; message: string };
 }
@@ -1752,7 +1758,8 @@ export async function createOrUpdateWiki(
     try { parseCadence(explicitCadence, 0); }
     catch (err) { return { ok: false, error: { code: 'INVALID_CADENCE', message: err instanceof Error ? err.message : String(err) } }; }
   }
-  const res = await deps.queue.enqueue(
+  const laneFree = deps.queue.state.depth === 0;
+  const done = deps.queue.enqueue(
     args.topic,
     () => createOrUpdateWikiInLane(
       deps,
@@ -1762,8 +1769,52 @@ export async function createOrUpdateWiki(
       explicitCadence,
       normalizedAdds.nodeIds,
     ),
-  );
-  return res.ok && res.topic !== undefined ? { ...res, paused: pausedSafe(deps, res.topic) } : res;
+  ).then((res): CreateOrUpdateWikiResponse => res.ok && res.topic !== undefined ? { ...res, paused: pausedSafe(deps, res.topic) } : res);
+  if (!deps.builds || laneFree) return done;
+  return answerOrQueued(deps, deps.builds, done, args.topic, waitingFor => ({
+    ok: true, topic: args.topic, outcome: 'queued', created: false, waiting_for: waitingFor,
+    detail: `${QUEUED_BEHIND(waitingFor)} the wiki is created or changed, and built if it needs it. ${QUEUED_OUTCOME}` }));
+}
+
+/** How long a live create waits for its turn in the lane before it replies that it is queued (#874):
+ *  long enough to still answer behind a short check, short enough that a dialog never looks stuck. */
+const REPLY_WAIT_MS = 1_500;
+
+const QUEUED_BEHIND = (waitingFor: string): string =>
+  `queued behind other work in the Curator (now: ${waitingFor}). Nothing has been checked or changed yet: when its turn comes,`;
+const QUEUED_OUTCOME = 'Do not call again to check: curator-status with project shows the outcome, a refusal included.';
+
+type LateAnswer = { readonly ok: boolean; readonly error?: { readonly code: string; readonly message: string } };
+
+/**
+ * The answer to a request that is already in the lane: its own when its turn comes soon, else that it
+ * is queued (#874). The memory sweep can hold the lane for most of an hour, and the caller of a create
+ * used to wait it out. Nothing is checked before its turn (the owner's choice, 2026-12-16): a check made
+ * here would have to foresee what the requests ahead of it change. What goes wrong then has no caller
+ * left to tell, so it is recorded as a run. `missing` words an answer that leaves out the promised build.
+ */
+async function answerOrQueued<T extends LateAnswer>(deps: CoreDeps, builds: BackgroundBuilds, done: Promise<T>, title: string,
+  queued: (waitingFor: string) => T, missing: (answer: T) => string | null = () => null): Promise<T> {
+  done.catch(() => {}); // thrown below, or recorded once this has replied
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), deps.replyWaitMs ?? REPLY_WAIT_MS); });
+  const answer = await Promise.race([done, waited]).finally(() => clearTimeout(timer));
+  if (answer !== null) return answer;
+  const record = (detail: string): void =>
+    recordRunSafe(deps, { project: title, outcome: 'error', dryRun: false, detail }, 'on-demand', 0, new Date().toISOString());
+  builds.follow(projectBuildKeys(title), `queued request for the wiki of ${title}`, done.then(late => {
+    if (late.ok) {
+      const unbuilt = missing(late);
+      if (unbuilt !== null) record(unbuilt);
+    } else {
+      // A wiki whose empty home couldn't be written is registered all the same, and its message says so.
+      record(late.error!.code === 'HOME_CREATE_FAILED' ? late.error!.message : `${NOT_APPLIED}: ${late.error!.message}`);
+    }
+  }, (err: unknown) => {
+    record(`${NOT_APPLIED}: ${err instanceof Error ? err.message : String(err)}`);
+    throw err;
+  }), detail => record(`${NOT_APPLIED}: ${detail}`));
+  return queued(deps.queue.state.current ?? 'other work');
 }
 
 export interface RemoveWikiArgs { topic: string; }
@@ -1875,6 +1926,8 @@ export interface CreateProjectWikiArgs {
    *  NO_LONGER_REQUESTED and registers nothing. The wiki-field check re-reads the note's field
    *  here, so a remove-wiki that ran while the check waited isn't undone (#385). */
   readonly stillWanted?: (projectId: string) => Promise<boolean>;
+  /** Run the first build although the wiki is paused, and leave it paused (#874). */
+  readonly buildIfPaused?: boolean;
 }
 
 /** createProjectWiki's answer when `stillWanted` said no in the queued step. */
@@ -1889,13 +1942,16 @@ export type FirstBuild = CurateResult | 'queued' | 'in_progress' | null;
 export type CreateProjectWikiResponse =
   | {
     readonly ok: true; readonly project: string;
-    /** Null only when the call found a build already in flight and its project id is unknown. */
+    /** Null only when the call found a build already in flight and its project id is unknown, or waits its turn (`waiting_for`). */
     readonly project_id: string | null; readonly dry_run: boolean;
     /** False when the project wiki was already registered. */
     readonly created: boolean;
     /** True when an empty home page was (or, on a dry run, would be) written. */
     readonly home_created: boolean;
     readonly first_build: FirstBuild;
+    /** Present when the call only got its place in the build lane (#874): what runs there now. Nothing
+     *  has been checked, registered or written yet, so `created` and `home_created` are false. */
+    readonly waiting_for?: string;
     readonly detail: string;
   }
   | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } };
@@ -1940,11 +1996,12 @@ function inFlightDetail(what: string, build: InFlightBuild): string {
  * first curation plus live task sections, no model call) when none exists, then runs
  * the first curation within the daily budget. With `deps.builds` (the server) the first
  * curation is queued and the call replies at once; a build already in flight for the
- * project is reported instead of queueing another. Idempotent: an already-built wiki is
+ * project is reported instead of queueing another. When other work holds the lane, the call replies
+ * that the whole create is queued (`waiting_for`, #874). Idempotent: an already-built wiki is
  * only confirmed. A dry run reports the plan without writes or model calls.
  */
 export async function createProjectWiki(deps: CoreDeps, args: CreateProjectWikiArgs): Promise<CreateProjectWikiResponse> {
-  const { db, engine } = deps;
+  const { db } = deps;
   if (!db) return { ok: false, error: { code: 'NO_DB', message: 'create-project-wiki requires the curator DB (server mode)' } };
   // Checked before the queue: a retry must not wait behind the build it is asking about.
   const inFlight = deps.builds?.get(projectBuildKey(args.project));
@@ -1952,6 +2009,25 @@ export async function createProjectWiki(deps: CoreDeps, args: CreateProjectWikiA
     return { ok: true, project: args.project, project_id: inFlight.projectId, dry_run: args.dryRun, created: false,
       home_created: false, first_build: 'in_progress', detail: inFlightDetail(`A build for "${args.project}"`, inFlight) };
   }
+  const laneFree = deps.queue.state.depth === 0;
+  const done = registerAndBuild(deps, db, args);
+  // A dry run doesn't use the lane, and the wiki-field check (`stillWanted`) has no person waiting.
+  if (!deps.builds || laneFree || args.dryRun || args.stillWanted) return done;
+  // curator-status is asked by title. The call gives that or the note's path, whose file name is the
+  // title; a node id is followed as it is, since reading the note could hold the reply up.
+  const title = args.project.replace(/^.*\//, '').replace(/\.md$/i, '');
+  return answerOrQueued(deps, deps.builds, done, title,
+    waitingFor => ({ ok: true, project: title, project_id: null, dry_run: false, created: false, home_created: false,
+      first_build: 'queued', waiting_for: waitingFor,
+      detail: `${QUEUED_BEHIND(waitingFor)} the wiki is registered, and its first build runs if it needs one`
+        + `${args.buildIfPaused ? '' : ' (not if it is paused: build_if_paused runs it then too)'}. ${QUEUED_OUTCOME}` }),
+    answer => answer.ok && answer.first_build !== null && typeof answer.first_build === 'object'
+      ? `the wiki is registered, but its first build did not run: ${answer.first_build.detail ?? answer.first_build.outcome}` : null);
+}
+
+/** create-project-wiki's work: registers the wiki in the lane, then starts its first build. */
+async function registerAndBuild(deps: CoreDeps, db: Database.Database, args: CreateProjectWikiArgs): Promise<CreateProjectWikiResponse> {
+  const { engine } = deps;
   // Its dry run (the dialog's free check) only reads, so it doesn't wait behind a build (#774).
   const opened = await inLaneUnlessPlainDryRun(deps, `create wiki: ${args.project}`, { dryRun: args.dryRun }, async () => {
     let evidence: Awaited<ReturnType<Engine['projectEvidence']>>;
@@ -2004,7 +2080,9 @@ export async function createProjectWiki(deps: CoreDeps, args: CreateProjectWikiA
   if (!opened.ok) return opened;
   // The resolved node, not its title: an active namesake must not take the first build.
   const ref: ProjectRef = { id: opened.id, title: opened.title, file_path: '', status: null };
-  const buildOpts: CurateOpts = { dryRun: false, force: false, trigger: 'on-demand' };
+  // The pause from before the create doesn't stop a build asked for with it; the wiki stays paused.
+  const force = args.buildIfPaused === true && pausedSafe(deps, opened.title);
+  const buildOpts: CurateOpts = { dryRun: false, force, trigger: 'on-demand' };
   let firstBuild: FirstBuild = null;
   let inFlightBuild: InFlightBuild | null = null;
   if (opened.needsBuild && !args.dryRun) {
@@ -2024,12 +2102,12 @@ export async function createProjectWiki(deps: CoreDeps, args: CreateProjectWikiA
   }
   const registered = `wiki registered${opened.homeMissing ? ' with an empty home' : ''}`;
   // A first build that didn't run is built on request; a sweep builds it only while wikiReconciliationMode
-  // is live, so none is promised (#544). create-project-wiki takes no pause, so a pause predates the call.
+  // is live, so none is promised (#544). A pause predates the call, and only build_if_paused builds past it.
   const detail = args.dryRun
     ? `dry run: would ${opened.created ? 'register' : 'keep'} the wiki${opened.homeMissing ? ', create its home' : ''}`
       + `${opened.needsBuild ? ' and run its first curation' : ''}; no writes or model calls`
     : firstBuild === null ? 'already maintained; nothing to build'
-    : firstBuild === 'queued' ? `${registered}; its first build is queued. ${QUEUED_OUTCOME_NOTE}`
+    : firstBuild === 'queued' ? `${registered}; its first build is queued${force ? ' and the wiki stays paused' : ''}. ${QUEUED_OUTCOME_NOTE}`
     : firstBuild === 'in_progress' ? `${registered}; ${inFlightDetail('its first build', inFlightBuild!)}`
     : firstBuild.outcome === 'written' ? 'wiki created and built'
     : firstBuild.outcome === 'skipped' && firstBuild.detail === 'paused'

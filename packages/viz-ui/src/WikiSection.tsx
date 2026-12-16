@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { WikiBuildChanges, WikiChangeKind, WikiChangeWhat, WikiControlApi, WikiEvidenceChange, WikiRebuildStatus } from '@vault/query-core';
 import type { PageWiki } from './use-provenance-inspector.js';
 import { friendlyTime, plural } from './provenance-sources.js';
-import { BUILD_TIME, plainWikiDetail, shortDay, usd, waitingInLane } from './wiki-build-text.js';
+import { aheadInLane, BUILD_TIME, notApplied, plainWikiDetail, shortDay, usd, waitingInLane } from './wiki-build-text.js';
 import { useVizClient } from './viz-client-context.js';
 
 /** The wiki's live status from Curator, and pausing or resuming its scheduled builds (#545). Everything
@@ -219,7 +219,7 @@ export function wikiState(wiki: PageWiki, live: WikiLive, changes?: WikiChanges 
   const status = live.status;
   if (status?.in_progress)
     return waitingInLane(status, wiki.name)
-      ? { dot: 'busy', label: 'Queued', detail: 'Curator is finishing other work first. This build starts after it.' }
+      ? { dot: 'busy', label: 'Queued', detail: `Curator is finishing ${aheadInLane(status, wiki.name) ?? 'other work'} first. This build starts after it.` }
       : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. ${BUILD_TIME.wiki}` };
   // A scheduled sweep's build stamps the home but isn't one the Curator reports as in progress.
   if (home === 'building') return { dot: 'busy', label: 'Building now', detail: 'A scheduled build is running.' };
@@ -227,7 +227,8 @@ export function wikiState(wiki: PageWiki, live: WikiLive, changes?: WikiChanges 
   const behind = home === 'behind' || home === 'paused-behind';
   const latest = status?.latest_run ?? null;
   const written = status?.last_written ?? null;
-  const failedRun = latest?.outcome === 'error' && (!written || latest.id > written.id) ? latest : null;
+  // A request the Curator turned down on its turn (#874) says nothing about this wiki's last build.
+  const failedRun = latest?.outcome === 'error' && !notApplied(latest.error) && (!written || latest.id > written.id) ? latest : null;
   const since = written ? ` since its ${shortDay(written.ts)} build` : ' since its last build';
   const off = 'Scheduled builds are off.';
   if (failedRun || (home === 'failed' && !paused)) {

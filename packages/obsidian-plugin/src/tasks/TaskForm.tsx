@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { WordsInput } from './WordsInput.js';
 import type { NoteCandidate } from './candidates.js';
 import { LinkPicker } from './LinkPicker.js';
-import { formProblems, type FormControl, type FormValues, type TaskFormModel } from './form-model.js';
+import { canAdd, dayLink, fieldProblems, formProblems, linkedDay, type FormControl, type FormValues, type TaskFormModel } from './form-model.js';
 
 /**
  * The task dialog's form (#814): the title, the fields the task kind has (form-model.ts decides
  * which and how), and the note's text. One form creates and edits. It holds what the user typed
- * until Save, and says what stops a save instead of saving half.
+ * until Save, and says what stops a save instead of saving half. For a note that is no task it is
+ * the fields alone (`fieldsOnly`, #869).
  */
 
 export interface TaskFormState { title: string; values: FormValues; body: string }
@@ -16,6 +17,8 @@ export interface TaskFormProps {
   mode: 'create' | 'edit';
   model: TaskFormModel;
   initial: TaskFormState;
+  /** Only the fields can be changed: no title and no text. */
+  fieldsOnly?: boolean;
   /** Notes to offer for a link field that links to `target`. */
   search(target: string | null, text: string): NoteCandidate[];
   /** Save. Resolves to null when saved, else to why not, in words, which the form shows. */
@@ -42,6 +45,14 @@ const dayInput = (raw: string): { type: 'date' | 'datetime-local'; value: string
  *  some vaults. It is shown as it is and can be cleared; its note is the place to change it. */
 const hasTimeZone = (raw: string): boolean => /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw.trim());
 
+/** A text: one line, or several for one that started with line breaks, which a one-line box would drop. */
+function TextBox({ label, value, set }: { label: string; value: string; set(next: string): void }): ReactNode {
+  const [lines] = useState(value.includes('\n'));
+  return lines
+    ? <textarea className="vt-input vt-lines" aria-label={label} rows={3} value={value} onChange={e => set(e.target.value)} />
+    : <input type="text" className="vt-input" aria-label={label} value={value} onChange={e => set(e.target.value)} />;
+}
+
 function Control({ control, value, set, search, onPending }: {
   control: FormControl; value: unknown; set(next: unknown): void; search: TaskFormProps['search']; onPending(pending: boolean): void;
 }): ReactNode {
@@ -64,7 +75,7 @@ function Control({ control, value, set, search, onPending }: {
         <span className="vt-checks" role="group" aria-label={control.label}>
           {options.map(option => (
             <label key={option} className="vt-check">
-              <input type="checkbox" checked={picked.includes(option)}
+              <input type="checkbox" checked={picked.includes(option)} disabled={!picked.includes(option) && !canAdd(control, picked, option)}
                 onChange={e => set(e.target.checked ? [...picked, option] : picked.filter(item => item !== option))} />
               {option}
             </label>
@@ -74,13 +85,17 @@ function Control({ control, value, set, search, onPending }: {
     }
     case 'day': {
       const raw = asString(value);
-      const input = dayInput(raw);
+      const day = control.linked ? linkedDay(raw) : null;
+      const input: ReturnType<typeof dayInput> = control.linked ? { type: 'date', value: day ?? '' } : dayInput(raw);
+      const asWritten = control.linked ? (raw !== '' && day === null ? 'This links to a note that is not named by a day.' : null)
+        : hasTimeZone(raw) ? 'This time is written with its time zone.' : null;
+      const written = (typed: string) => control.linked && typed !== '' ? dayLink(typed) : typed;
       return (
         <span className="vt-day">
-          {hasTimeZone(raw)
+          {asWritten !== null
             ? <input type="text" className="vt-input" aria-label={control.label} value={raw} readOnly
-                title="This time is written with its time zone. Change it in the note, or clear it here." />
-            : <input type={input.type} className="vt-input" aria-label={control.label} value={input.value} onChange={e => set(e.target.value)} />}
+                title={`${asWritten} Change it in the note, or clear it here.`} />
+            : <input type={input.type} className="vt-input" aria-label={control.label} value={input.value} onChange={e => set(written(e.target.value))} />}
           {raw !== '' && <button type="button" className="vt-clear clickable-icon" aria-label={`Clear ${control.label}`} onClick={() => set('')}>×</button>}
         </span>
       );
@@ -106,11 +121,11 @@ function Control({ control, value, set, search, onPending }: {
     case 'number':
       return <input type="text" inputMode="decimal" className="vt-input" aria-label={control.label} value={asString(value)} onChange={e => set(e.target.value)} />;
     default:
-      return <input type="text" className="vt-input" aria-label={control.label} value={asString(value)} onChange={e => set(e.target.value)} />;
+      return <TextBox label={control.label} value={asString(value)} set={set} />;
   }
 }
 
-export function TaskForm({ mode, model, initial, search, onSave, onCancel, onOpenNote, onDirty, askDiscard, onDiscard, onKeep }: TaskFormProps) {
+export function TaskForm({ mode, model, initial, fieldsOnly = false, search, onSave, onCancel, onOpenNote, onDirty, askDiscard, onDiscard, onKeep }: TaskFormProps) {
   const [title, setTitle] = useState(initial.title);
   const [values, setValues] = useState<FormValues>(initial.values);
   // The values as of the last change, for a save in the same keystroke that made it (Ctrl+Enter in
@@ -124,6 +139,7 @@ export function TaskForm({ mode, model, initial, search, onSave, onCancel, onOpe
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const titleInput = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
 
   // The list boxes that hold text typed and not yet added: unsaved, like any other change.
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -137,12 +153,16 @@ export function TaskForm({ mode, model, initial, search, onSave, onCancel, onOpe
   const start = useMemo(() => JSON.stringify(initial), [initial]);
   const dirty = pending.size > 0 || JSON.stringify({ title, values, body }) !== start;
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
-  useEffect(() => { titleInput.current?.focus(); if (mode === 'create') titleInput.current?.select(); }, [mode]);
+  useEffect(() => {
+    // Without a title, the first field that opens nothing when it is focused, as a note picker does.
+    (titleInput.current ?? form.current?.querySelector<HTMLElement>('select, textarea, input:not([role=combobox])'))?.focus();
+    if (mode === 'create') titleInput.current?.select();
+  }, [mode]);
 
   const save = async () => {
     if (saving) return;
     const held = latest.current;
-    const problems = formProblems(title, held, model);
+    const problems = fieldsOnly ? fieldProblems(held, model, initial.values) : formProblems(title, held, model);
     if (problems.length > 0) { setProblem(problems.join(' ')); return; }
     setSaving(true);
     setProblem(null);
@@ -167,17 +187,21 @@ export function TaskForm({ mode, model, initial, search, onSave, onCancel, onOpe
   );
 
   return (
-    <form className="vt-form" onSubmit={e => { e.preventDefault(); void save(); }} onKeyDown={onKeyDown}>
+    <form ref={form} className="vt-form" onSubmit={e => { e.preventDefault(); void save(); }} onKeyDown={onKeyDown}>
       {/* Nothing can be changed while a save is on its way: what is saved is what the form shows. */}
       <fieldset className="vt-fields" disabled={saving}>
-        <input ref={titleInput} type="text" className="vt-title" aria-label="Title" placeholder="What needs doing?" value={title}
-          onChange={e => setTitle(e.target.value)} />
+        {!fieldsOnly && (
+          <input ref={titleInput} type="text" className="vt-title" aria-label="Title" placeholder="What needs doing?" value={title}
+            onChange={e => setTitle(e.target.value)} />
+        )}
         {model.top.length > 0 && <div className="vt-top">{model.top.map(field)}</div>}
         {model.rest.length > 0 && <div className="vt-rest">{model.rest.map(field)}</div>}
-        <label className="vt-field vt-field-body">
-          <span className="vt-label">Details</span>
-          <textarea className="vt-body" aria-label="Details" rows={6} value={body} onChange={e => setBody(e.target.value)} />
-        </label>
+        {!fieldsOnly && (
+          <label className="vt-field vt-field-body">
+            <span className="vt-label">Details</span>
+            <textarea className="vt-body" aria-label="Details" rows={6} value={body} onChange={e => setBody(e.target.value)} />
+          </label>
+        )}
       </fieldset>
       {problem !== null && <p className="vt-problem" role="alert">{problem}</p>}
       {askDiscard ? (

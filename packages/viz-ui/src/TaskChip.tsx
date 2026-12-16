@@ -4,12 +4,17 @@ import type { ViewVocabulary } from './view-vocabulary.js';
 import {
   dayLabel, dayWord, dueLabel, linkName, openBlockers, taskChipState, todayKey, type TaskFacts,
 } from './task-chip-state.js';
+import { noteChipAttributes, noteChipState, type NoteTypes } from './note-chip-state.js';
 
 /**
  * A link to a task drawn as a chip (#564): a box that ticks it, its title (which opens it, as the
  * link did), a priority dot and a due day, red when it is past. A link to anything else is the plain
  * link, and so is every link while the host doesn't know the note. Right-click opens the host's menu
  * (status, priority) when it has one.
+ *
+ * A host can ask for chips for every type the vault defines (`types`, #869): a link to a note that
+ * is no task is then the plain link with its type's icon, and a project's status or a meeting's day
+ * (note-chip-state.ts). Without it only tasks have chips.
  *
  * The host supplies the notes and the writes (a TaskChipSource): the Obsidian plugin reads the
  * frontmatter Obsidian has and writes it there too, so a tick works without Engine. Chat, the
@@ -35,6 +40,9 @@ export interface TaskChipSource {
   setFields(link: string, sourcePath: string | undefined, fields: Record<string, string | null>, seen: TaskFacts): Promise<void>;
   /** Whether chips also show the scheduled day, a blocked mark and day words. Absent: no. */
   details?(): boolean;
+  /** The types the vault defines, when links to notes of any of them are drawn as chips (#869);
+   *  empty while the host doesn't know them yet. Null or absent: only tasks have chips. */
+  types?(): NoteTypes | null;
   /** The path of the note a link names, so links written in that note (the tasks it is blocked
    *  by) are looked up from there and not from wherever its chip is drawn. Absent, or undefined
    *  for a note the host doesn't know: such links are looked up from the chip's own note. */
@@ -58,6 +66,13 @@ export function useTaskChipSource(): TaskChipSource | null {
 const noSubscription = (): (() => void) => () => {};
 const noVersion = (): number => 0;
 
+/** Whether links to notes of every type are chips here, not only links to tasks (#869). */
+export function useChipsForEveryType(): boolean {
+  const source = useTaskChipSource();
+  useSyncExternalStore(source?.subscribe ?? noSubscription, source?.version ?? noVersion);
+  return (source?.types?.() ?? null) !== null;
+}
+
 export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
   /** The note the link names, as written in it (a title, or a path). */
   link: string;
@@ -66,7 +81,7 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
   label: ReactNode;
   /** What clicking the title does: what clicking the link did. */
   onOpen: () => void;
-  /** The plain link, shown for anything but a task. */
+  /** The plain link: shown for anything but a task, inside its chip when every type has one. */
   fallback: ReactNode;
 }) {
   const source = useTaskChipSource();
@@ -77,8 +92,21 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
   const today = todayKey(timeZone);
   const vocabulary = source.vocabulary();
   const chip = taskChipState(facts, vocabulary, today, timeZone);
-  if (!chip) return <>{fallback}</>;
   const details = source.details?.() === true;
+  const menu = source.openMenu
+    ? (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); source.openMenu!({ x: e.clientX, y: e.clientY }, link, sourcePath, facts); }
+    : undefined;
+  if (!chip) {
+    const types = source.types?.() ?? null;
+    const note = types === null ? null : noteChipState(facts, vocabulary, types, { today, timeZone, words: details });
+    if (note === null) return <>{fallback}</>;
+    const { class: className, ...attributes } = noteChipAttributes(link, note);
+    // A click on the icon or the detail, which are outside the link, opens the note as the link does.
+    return (
+      <span className={className} {...attributes} onContextMenu={menu}
+        onClick={(e) => { if (e.target === e.currentTarget) { e.stopPropagation(); onOpen(); } }}>{fallback}</span>
+    );
+  }
   // A blocker is written in the task's own note, so it is looked up from there: the same task is
   // blocked or not wherever its chip is drawn.
   const blockers = details && !chip.done && chip.blockedBy.length > 0
@@ -90,9 +118,6 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
     // The status alone: what follows from it (the completed day) is the writer's to add (#841).
     void source.setFields(link, sourcePath, { [chip.statusField]: chip.toggleTo }, facts);
   };
-  const menu = source.openMenu
-    ? (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); source.openMenu!({ x: e.clientX, y: e.clientY }, link, sourcePath, facts); }
-    : undefined;
   const name = typeof label === 'string' ? label : link;
   return (
     <span
@@ -135,8 +160,8 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
   );
 }
 
-/** Draws the vault renderer's links below as task chips (a link to a task) when a source is given:
- *  chat replies, and the One note view's body. */
+/** Draws the vault renderer's links below as chips when a source is given (a link to a task, and to
+ *  a note of any type when the source says so): chat replies, and the One note view's body. */
 export function TaskChipLinks({ children }: { children: ReactNode }) {
   const source = useTaskChipSource();
   const render = useCallback(

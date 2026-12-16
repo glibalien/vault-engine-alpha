@@ -54,7 +54,7 @@ const row = (id: string, fields: Record<string, unknown>): VizRow =>
 describe('the default vocabulary', () => {
   it('is today\'s names', () => {
     expect(DEFAULT_VIEW_VOCABULARY).toEqual({
-      taskType: 'task', taskStatusField: 'status',
+      taskType: 'task', projectType: 'project', meetingType: 'meeting', taskStatusField: 'status', projectStatusField: 'status',
       taskActiveStatuses: ['open', 'in-progress'], taskDoneStatuses: ['done'], taskBlockedStatuses: ['blocked'],
       taskBacklogStatuses: ['backlog'], taskIgnoredStatuses: ['dropped'],
       taskTickStatus: 'done', taskUntickStatus: 'open',

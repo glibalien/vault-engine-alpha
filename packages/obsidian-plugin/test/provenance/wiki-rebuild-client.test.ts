@@ -84,7 +84,7 @@ it('creates on the tool an AI caller has, checking with a dry run first', async 
   expect(await create.start('Project')).toEqual({ status: 'queued' });
   expect(conn.call.mock.calls.map(([req]) => req)).toEqual([
     { name: 'create-project-wiki', arguments: { project: 'Project', dry_run: true } },
-    { name: 'create-project-wiki', arguments: { project: 'Project' } },
+    { name: 'create-project-wiki', arguments: { project: 'Project', build_if_paused: true } },
   ]);
 });
 
@@ -105,6 +105,11 @@ it('reads an existing wiki, a build in flight, and a build the Curator answered 
   expect(await create.start('Project')).toEqual({ status: 'registered' });
   expect(await create.start('Project')).toEqual({ status: 'in_progress' });
   expect(await create.start('Project')).toEqual({ status: 'not_started', outcome: 'skipped', detail: 'paused' });
+});
+
+it('says when the create itself waits its turn behind other work (#874)', async () => {
+  const { create } = client(async () => reply(created({ created: false, home_created: false, waiting_for: 'memory-sweep' })));
+  expect(await create.start('Project')).toEqual({ status: 'queued', waiting: true });
 });
 
 it('passes the note\'s path, so a namesake in another folder is never taken for it', async () => {

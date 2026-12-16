@@ -140,6 +140,18 @@ export class VaultSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName('Chips for every type')
+      .setDesc('Draw links to notes of every type your vault defines as chips, not only links to tasks: the type\'s icon before the link, and a project\'s status or a meeting\'s day after it. Applies to notes (Live Preview and Reading view), chat and Boards. Right-click one to change the fields its type has: a status, a list of choices, a yes/no, a day, or all of them with Edit fields. The icons and fields are the ones in your schemas. They are read from Engine once and kept, so the chips work without it after that.')
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.chipsForEveryType).onChange(async (v) => {
+          this.plugin.settings.chipsForEveryType = v;
+          await this.plugin.saveSettings();
+          this.plugin.refreshNoteTypes();
+          this.plugin.redrawNoteChips();
+        }),
+      );
+
+    new Setting(containerEl)
       .setName('Fuller task chips')
       .setDesc('Also show a task\'s scheduled day and a mark while a task it is blocked by is still to do, and write Today, Tomorrow and Yesterday for those days. Applies to chips in notes, chat and Boards. The blocked mark needs the vault map to name your blocked-by field.')
       .addToggle((t) =>
@@ -152,12 +164,13 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Task tools')
-      .setDesc('Adds the commands "Convert line to task", "Create task", "Edit task", "Open task panel" and "Create the Tasks board", and to a task chip\'s menu: Edit task, and its due and scheduled days. A task gets your task kind\'s folder, fields and defaults. The panel lists the tasks of the note you are editing, and for a task what it waits on. Task notes are written inside Obsidian, so all of that works without Engine once the plugin has connected to it one time. "Create the Tasks board" saves a starter board of task views (Today, Upcoming, Overdue and more) and needs Engine. Bind hotkeys under Hotkeys.')
+      .setDesc('Adds the commands "Convert line to task", "Create task", "Edit task" and "Create the Tasks board"; to the related notes panel: New task and Edit; and to a task chip\'s menu: Edit task, and its due and scheduled days. A task gets your task kind\'s folder, fields and defaults. Task notes are written inside Obsidian, so all of that works without Engine once the plugin has connected to it one time. "Create the Tasks board" saves a starter board of task views (Today, Upcoming, Overdue and more) and needs Engine. Bind hotkeys under Hotkeys.')
       .addToggle((t) =>
         t.setValue(this.plugin.settings.taskTools).onChange(async (v) => {
           this.plugin.settings.taskTools = v;
           await this.plugin.saveSettings();
           if (v) this.plugin.taskSchema.refresh();
+          this.plugin.redrawRelatedPanels();
         }),
       );
 

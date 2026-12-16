@@ -67,6 +67,13 @@ describe('the wiki row when it is behind (#781)', () => {
   const live: WikiLive = { status: null, loading: false, error: null, busy: false, notice: null, setPaused: async () => {} };
   const read = (changes: WikiBuildChanges | null): WikiChanges => ({ changes, loading: false, error: null });
 
+  it('doesn\'t take a request turned down on its turn (#874) for a failed build of this wiki', () => {
+    const run = (error: string) => ({ ...live, status: { project: 'Project Alpha', in_progress: null, paused: false, last_written: null,
+      latest_run: { id: 9, ts: '2026-12-16T10:00:00.000Z', outcome: 'error', error, cost_usd: null } } } as unknown as WikiLive);
+    expect(wikiState(wiki('current'), run('NOT_APPLIED: "Project Alpha" already has a wiki')).label).toBe('Up to date');
+    expect(wikiState(wiki('current'), run('on-demand build failed')).label).toBe('Last build failed');
+  });
+
   it('names the change, and still says scheduled builds are off for a paused wiki', () => {
     const changes = read(compared([item('meeting', 'new', 'Weekly sync')]));
     expect(wikiState(wiki('behind'), live, changes).detail).toBe('1 new meeting since its last build: Weekly sync.');

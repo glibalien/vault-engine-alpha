@@ -14,13 +14,16 @@ export interface VaultPluginSettings {
   searchMode: SearchMode;
   /** Draw links to tasks in notes as task chips (#564). Off until turned on. */
   taskChipsInNotes: boolean;
+  /** Draw links to notes of every type the vault defines as chips, in notes, chat and Boards (#869).
+   *  Off until turned on: then only links to tasks are chips. */
+  chipsForEveryType: boolean;
   /** Task chips everywhere also show the scheduled day, a blocked mark and day words (#814). Off
    *  until turned on, so chips look the same after an update. */
   taskChipDetails: boolean;
   /** The task commands (#814): make a task from a line, and the tools built on it. Off until
    *  turned on. */
   taskTools: boolean;
-  /** The plugin's last read of Engine's vault map, type key and task schema (engine/last-known.ts),
+  /** The plugin's last read of Engine's vault map, type key, types and task schema (engine/last-known.ts),
    *  so they are known after a restart before Engine answers. A copy: never shown or edited. */
   lastKnown?: unknown;
 }
@@ -35,6 +38,7 @@ export const DEFAULT_SETTINGS: VaultPluginSettings = {
   openaiApiKey: '',
   searchMode: 'hybrid',
   taskChipsInNotes: false,
+  chipsForEveryType: false,
   taskChipDetails: false,
   taskTools: false,
 };

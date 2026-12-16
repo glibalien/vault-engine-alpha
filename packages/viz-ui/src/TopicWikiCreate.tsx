@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { TopicProposal, TopicWikiMatch } from '@vault/query-core';
 import { useTopicWikiCreate, type TopicWikiCreateProps, type TopicWikiEnd, type TopicWikiTarget } from './use-topic-wiki-create.js';
-import { budgetLine, BUILD_TIME, plainWikiDetail, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { budgetLine, BUILD_TIME, laneBusyWith, notApplied, plainWikiDetail, startsAfter, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
 import { BuildSent } from './BuildSent.js';
 
 /** Scheduled sweeps refresh a wiki only while Curator's wikiReconciliationMode is live (its default is
@@ -46,7 +46,8 @@ function outcome(ended: TopicWikiEnd | null, target: TopicWikiTarget | null): st
           + `Resumed, the nightly sweep also refreshes it, but only ${WHILE_SWEEPS}.`
         : `This note was added to "${title}", and the wiki was rebuilt${cost}.`;
     case 'skipped_budget': return `Today's Curator budget is spent, so the ${what} didn't run.${spent}${after}`;
-    case 'error': return `The ${what} failed${run.error ? `: ${plainWikiDetail(title, run.error).replace(/\.$/, '')}.` : '.'}${spent}${after}`;
+    case 'error': if (notApplied(run.error)) return `${create ? 'The wiki wasn\'t created' : 'The note wasn\'t added'}: ${notApplied(run.error)}`;
+      return `The ${what} failed${run.error ? `: ${plainWikiDetail(title, run.error).replace(/\.$/, '')}.` : '.'}${spent}${after}`;
     default: return `The ${what} finished without writing the wiki.${spent}${after}`;
   }
 }
@@ -106,8 +107,8 @@ export function TopicWikiCreate(props: TopicWikiCreateProps) {
       </div>
     </div>}
     {phase === 'starting' && <p role="status">Starting…</p>}
-    {phase === 'running' && <BuildSent queued={!status?.in_progress || waitingInLane(status, target!.title)}>{waitingInLane(status, target!.title)
-      ? 'It starts when the curation ahead of it finishes.'
+    {phase === 'running' && <BuildSent queued={!status?.in_progress || waitingInLane(status, target!.title)}>{waitingInLane(status, target!.title) || laneBusyWith(status, target!.title)
+      ? startsAfter(status, target!.title)
       : status?.in_progress
         ? `${target!.action === 'create' ? 'Building' : 'Rebuilding'} "${target!.title}". ${BUILD_TIME.wiki}`
         : BUILD_TIME.wiki}</BuildSent>}

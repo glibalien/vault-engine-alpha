@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { partsIn } from '../../src/tasks/day-time.js';
 import {
-  changedFields, fieldLabel, formProblems, formValuesFrom, givenFields, newTaskValues, taskFormModel,
+  canAdd, changedFields, fieldLabel, fieldProblems, formProblems, formValuesFrom, givenFields, linkedDay, newTaskValues, noteFormModel, taskFormModel,
 } from '../../src/tasks/form-model.js';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
-import { TASK_SCHEMA, VAULT } from './fixtures.js';
+import { MEETING, PROJECT, TASK_SCHEMA, VAULT } from './fixtures.js';
 
 const PARTS = partsIn(new Date('2026-12-13T09:05:07Z'), 'UTC');
 const MODEL = taskFormModel(TASK_SCHEMA, VAULT);
@@ -164,5 +164,52 @@ describe('changedFields: what an edit writes', () => {
     expect(was).toMatchObject({ effort: '2', billable: 'yes' });
     expect(changedFields(schema, model, was, { ...was, effort: '3.5', billable: 'no' })).toEqual({ effort: 3.5, billable: false });
     expect(changedFields(schema, model, was, { ...was, effort: '', billable: '' })).toEqual({ effort: null, billable: null });
+  });
+});
+
+describe('noteFormModel: the form of a note that is no task (#869)', () => {
+  const model = noteFormModel(PROJECT.fields, VAULT);
+
+  it("has a control for each of its type's fields, the status first, and none for a time stamp", () => {
+    expect(model.top.map(control => control.field)).toEqual(['status']);
+    expect(model.rest.map(control => [control.field, control.kind])).toEqual([
+      ['people', 'link'], ['context', 'choices'], ['size', 'choice'], ['billable', 'yesno'], ['starts', 'day'], ['budget', 'number'], ['tags', 'words'],
+    ]);
+  });
+
+  it('a link to the daily note of a day is a day, and is written as that link', () => {
+    const meeting = noteFormModel(MEETING.fields, VAULT);
+    expect(meeting.top).toEqual([{ kind: 'day', field: 'date', label: 'Date', required: true, linked: true }]);
+    const before = formValuesFrom(meeting, { date: '[[2026-12-15]]' });
+    expect(changedFields(MEETING, meeting, before, before)).toEqual({});
+    expect(changedFields(MEETING, meeting, before, { ...before, date: '[[2026-12-16]]' })).toEqual({ date: '[[2026-12-16]]' });
+  });
+
+  it('stops a save that would empty a required field, and not one of a note that never had it', () => {
+    const before = formValuesFrom(model, { status: 'open' });
+    expect(fieldProblems({ ...before, status: 'done' }, model, before)).toEqual([]);
+    const had = formValuesFrom(model, { context: ['work'] });
+    expect(fieldProblems({ ...had, context: [] }, model, had)).toEqual(['Context needs a value.']);
+    expect(fieldProblems({ ...before, budget: 'a lot' }, model, before)).toEqual(['Budget needs a number.']);
+  });
+});
+
+describe('linkedDay: the day a daily-note link names', () => {
+  it('reads a link by name, by path, with other text, unquoted, and the day alone; no other note', () => {
+    for (const raw of ['[[2026-12-15]]', '[[Daily Notes/2026-12-15]]', '[[2026-12-15|Tuesday]]', [['2026-12-15']], '2026-12-15']) expect(linkedDay(raw)).toBe('2026-12-15');
+    for (const raw of [undefined, null, '', '[[Kickoff]]', '[[2026-12-15 Kickoff]]', '[[2026-02-30]]']) expect(linkedDay(raw)).toBeNull();
+  });
+});
+
+describe('canAdd: choices that can stand together', () => {
+  const control = (sets?: string[][]) => ({ kind: 'choices' as const, field: 'context', label: 'Context', required: false, options: ['a', 'b', 'c'], ...(sets ? { sets } : {}) });
+
+  it('takes any choice, unless the note\'s types list their own: then only ones one type lists all of', () => {
+    expect(canAdd(control(), ['a'], 'c')).toBe(true);
+    const apart = control([['a', 'b'], ['b', 'c']]);
+    expect(['b', 'c'].map(choice => canAdd(apart, ['a'], choice))).toEqual([true, false]);
+    expect(canAdd(apart, [], 'c')).toBe(true);
+    // A note that holds such a mix already can still be changed.
+    expect(canAdd(apart, ['a', 'c'], 'b')).toBe(true);
   });
 });

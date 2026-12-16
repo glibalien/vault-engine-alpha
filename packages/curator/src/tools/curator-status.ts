@@ -88,7 +88,7 @@ async function providerLimitsStatus(deps: CoreDeps): Promise<Array<Record<string
  *  this title: a topic wiki (with its `source`) or a project wiki, or null when no wiki is registered under it. */
 async function wikiStatus(deps: CoreDeps, db: import('better-sqlite3').Database, project: string) {
   const { latest, written } = latestProjectRuns(db, project);
-  const build = deps.builds?.get(projectBuildKey(project));
+  const build = deps.builds?.pending(projectBuildKey(project));
   const root = getWikiRoot(db, project);
   const kind = root?.kind === 'topic' || root?.kind === 'project' ? root.kind : null;
   return {

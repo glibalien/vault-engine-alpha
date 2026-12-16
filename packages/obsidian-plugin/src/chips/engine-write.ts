@@ -14,7 +14,7 @@ export interface EngineNote {
 }
 
 /**
- * A task chip's change, written through Engine (#840), in two steps the chips drive
+ * A chip's change, written through Engine (#840), in two steps the chips drive
  * (`ObsidianTaskChips.throughEngine`):
  *
  * - `read` asks Engine for the note at a path (`get-node`, with no embedded attachments read).
@@ -29,11 +29,20 @@ export interface EngineNote {
  */
 export interface EngineNoteWriter {
   read(path: string): Promise<EngineNote>;
-  write(note: EngineNote, fields: Readonly<Record<string, string | null>>): Promise<void>;
+  write(note: EngineNote, fields: Readonly<Record<string, unknown>>): Promise<void>;
 }
 
 /** What the user is told when the note is not as Engine last read it. */
 export const UNREAD_BY_ENGINE = 'the note has a change Engine has not read yet. Try again in a moment.';
+
+/** Engine's reasons for refusing the values of a write, in its words: one sentence a field. Empty
+ *  when the refusal names none. */
+function refusedValues(details: unknown): string {
+  const issues = (details as { issues?: unknown } | null | undefined)?.issues;
+  if (!Array.isArray(issues)) return '';
+  return issues.flatMap((issue: { message?: unknown; severity?: unknown } | null) =>
+    issue?.severity !== 'warning' && typeof issue?.message === 'string' ? [issue.message] : []).join('. ');
+}
 
 export function engineNoteWriter(call: CallFn): EngineNoteWriter {
   return {
@@ -64,7 +73,7 @@ export function engineNoteWriter(call: CallFn): EngineNoteWriter {
       } }));
       if (env.ok) return;
       if (env.error?.code === 'CONTENT_HASH_MISMATCH' || env.error?.code === 'STALE_NODE') throw new Error(UNREAD_BY_ENGINE);
-      throw new Error(env.error?.message ?? 'Engine refused the change');
+      throw new Error(refusedValues(env.error?.details) || (env.error?.message ?? 'Engine refused the change'));
     },
   };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { WikiRebuildRun } from '@vault/query-core';
 import { useWikiRebuild, type WikiRebuildProps } from './use-wiki-rebuild.js';
-import { aheadInLane, BUILD_TIME, laneBusyWith, notStartedYet, plainWikiDetail, shortDay, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
+import { BUILD_TIME, laneBusyWith, notStartedYet, plainWikiDetail, shortDay, startsAfter, usd, waitingInLane, whileItRuns } from './wiki-build-text.js';
 import { BuildSent } from './BuildSent.js';
 import { Icon } from './icon.js';
 
@@ -34,7 +34,7 @@ export function WikiRebuild(props: WikiRebuildProps) {
   // Another wiki's build in the lane: this one would wait its turn (#774).
   const busy = phase === 'ready' ? laneBusyWith(status, props.project) : null;
   const ahead = phase === 'running' && status?.queue?.running && waitingInLane(status, props.project)
-    ? aheadInLane(status, props.project) ?? 'the work ahead of it' : null;
+    ? startsAfter(status, props.project) : null;
   return <section className="vp-dialog" aria-label="Rebuild the whole wiki">
     <h2 ref={heading} tabIndex={-1}>Rebuild the whole {props.project} wiki?</h2>
     {!started && <>
@@ -73,9 +73,7 @@ export function WikiRebuild(props: WikiRebuildProps) {
       <p className="vp-free"><Icon name="b-circle-check" />{notStartedYet(REBUILD)}</p>
     </>}
     {phase === 'starting' && <p role="status">Starting…</p>}
-    {phase === 'running' && <BuildSent queued={ahead !== null}>{ahead
-      ? `It starts when ${ahead === 'the work ahead of it' ? ahead : `“${ahead}”`} finishes.`
-      : `Rebuilding. ${BUILD_TIME.wiki}`}</BuildSent>}
+    {phase === 'running' && <BuildSent queued={ahead !== null}>{ahead ?? `Rebuilding. ${BUILD_TIME.wiki}`}</BuildSent>}
     {phase === 'finished' && <div role="status">
       <p>{outcome(run, props.project)}</p>
     </div>}

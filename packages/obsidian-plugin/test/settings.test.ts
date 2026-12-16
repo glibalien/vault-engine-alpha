@@ -23,6 +23,10 @@ describe('DEFAULT_SETTINGS', () => {
 });
 
 describe('mergeSettings', () => {
+  it('has chips for every type off, also in settings saved before there was one (#869)', () => {
+    expect(mergeSettings({ taskChipsInNotes: true }).chipsForEveryType).toBe(false);
+    expect(mergeSettings({ chipsForEveryType: true }).chipsForEveryType).toBe(true);
+  });
   it('drops a stale retired `model` key from loaded data so it is not re-persisted', () => {
     const merged = mergeSettings({ model: 'accounts/fireworks/models/old', fireworksApiKey: 'fw-key' });
     expect(merged).not.toHaveProperty('model');

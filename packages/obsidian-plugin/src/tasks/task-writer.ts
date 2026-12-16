@@ -2,6 +2,7 @@ import { normalizePath, Notice, parseYaml, stringifyYaml, TFile, type App } from
 import { completedDayChange, type TaskCompletionNames } from '@vault/contract';
 import type { VaultSettings } from '@vault/settings-registry';
 import { fieldText } from '@vault/viz-ui';
+import { editableFields, type FieldRule } from '../engine/note-types.js';
 import type { TaskSchema } from '../engine/task-schema.js';
 import { noteTypes } from '../engine/type-key.js';
 import { dayOf, partsIn } from './day-time.js';
@@ -9,19 +10,22 @@ import { availableName, creationFields, fitsFileName, MAX_NAME_NUMBER, newTaskFi
 
 /**
  * The one module of the plugin that writes to the vault (#564, #814): every change it makes to a
- * note is made here, and only to task notes. It writes inside Obsidian, with Obsidian's own file
- * API, so a task can be ticked, made and edited when Engine can't be reached, and Engine indexes
- * each write like any edit made in the editor. Nothing here calls Engine; what it needs to know
- * (the vault map, the type key, the task kind's schema) is the last the plugin read.
+ * note is made here. It writes inside Obsidian, with Obsidian's own file API, so a task can be
+ * ticked, made and edited when Engine can't be reached, and Engine indexes each write like any edit
+ * made in the editor. Nothing here calls Engine; what it needs to know (the vault map, the type
+ * key, the schemas) is the last the plugin read.
  *
  * `test/writes.test.ts` fails when another module of the plugin calls a vault write.
  *
  * An edit never overwrites what it did not see: before writing a field it compares what the note
  * holds now with what its caller read, and writes nothing when they differ (StaleEdit).
  *
- * And it writes task notes only. That is checked here, on the note as it is at the moment of the
- * write, not where the caller decided the note was a task: a note that stopped being one while a
- * chip was on screen or a dialog was open is left alone (NotATask).
+ * What it may write is the owner's rule (root AGENTS.md). A task note it makes, edits and renames.
+ * On a note of any other type the vault defines it sets fields, and only the ones the note's types
+ * define (#869): never its text, its name or its types, and nothing on a page Engine writes. Both
+ * are checked here, on the note as it is at the moment of the write, not where the caller decided
+ * what the note was: one that stopped being a task, or of that type, while a chip was on screen or
+ * a dialog was open is left alone (NotATask, NotEditable).
  */
 
 /**
@@ -73,6 +77,11 @@ export class NotATask extends Error {
   constructor() { super('it is not a task'); }
 }
 
+/** The note has no type (any more) whose schema has this field. Nothing was written. */
+export class NotEditable extends Error {
+  constructor(readonly field: string) { super(`its type has no field “${field}”`); }
+}
+
 /** Whether frontmatter is a task's: its types, under the type key, hold the task kind. */
 function isTaskFrontmatter(frontmatter: Readonly<Record<string, unknown>>, kind: TaskKind): boolean {
   return kind.taskType !== null && noteTypes(frontmatter[kind.typeKey]).includes(kind.taskType);
@@ -119,28 +128,61 @@ export function sameFieldValue(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Set frontmatter fields of a note; a null removes the field. The note as it is now decides, not
- * as the caller last saw it: when a field holds a value that is neither what the caller saw
- * (`seen`) nor what it wants to write, nothing is written and StaleEdit is thrown. Values are
- * compared by structure (sameFieldValue). A note that is not a task, by `kind`, is not written
- * (NotATask). A change of status brings or removes the completed day, judged by the note as it is
- * when it is written (withCompletedDay). Throws whatever Obsidian's write throws.
+ * Set frontmatter fields of a note; a null removes the field. `check` throws when the note, as it is
+ * now, is not one to write. The note as it is now decides the rest too, not as the caller last saw
+ * it: when a field holds a value that is neither what the caller saw (`seen`) nor what it wants to
+ * write, nothing is written and StaleEdit is thrown. Values are compared by structure
+ * (sameFieldValue). A change of a task's status brings or removes the completed day, judged by the
+ * note as it is when it is written (withCompletedDay). Throws whatever Obsidian's write throws.
  */
-export async function writeTaskFields(
+async function setFields(
   app: App, file: TFile, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>, kind: TaskKind,
+  check: (frontmatter: Readonly<Record<string, unknown>>) => void,
 ): Promise<void> {
   await app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
-    if (!isTaskFrontmatter(frontmatter, kind)) throw new NotATask();
-    for (const [field, value] of Object.entries(fields)) {
-      const now = frontmatter[field];
-      if (!sameFieldValue(now, seen[field]) && !sameFieldValue(now, value)) throw new StaleEdit(field, fieldText(now));
-    }
+    check(frontmatter);
+    checkSeen(frontmatter, fields, seen);
     const written = withCompletedDay(kind, noteTypes(frontmatter[kind.typeKey]), frontmatter, fields);
     for (const [field, value] of Object.entries(written)) {
       if (value === null || value === undefined) delete frontmatter[field];
       else frontmatter[field] = value;
     }
   });
+}
+
+/** Throws StaleEdit when a field to be set holds something the caller neither saw nor wants. */
+export function checkSeen(
+  now: Readonly<Record<string, unknown>>, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>,
+): void {
+  for (const [field, value] of Object.entries(fields)) {
+    if (!sameFieldValue(now[field], seen[field]) && !sameFieldValue(now[field], value)) throw new StaleEdit(field, fieldText(now[field]));
+  }
+}
+
+/** Throws NotEditable unless every one of `fields` is a field the schemas of `types` define, on a
+ *  note that is the user's to edit (editableFields). */
+export function checkEditable(types: readonly string[], fields: Readonly<Record<string, unknown>>, rule: FieldRule): void {
+  const defined = new Set(editableFields(types, rule)?.map(field => field.name));
+  for (const field of Object.keys(fields)) if (!defined.has(field)) throw new NotEditable(field);
+}
+
+/** Set fields of a task note (setFields). A note that is not a task, by `kind`, is not written
+ *  (NotATask). */
+export async function writeTaskFields(
+  app: App, file: TFile, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>, kind: TaskKind,
+): Promise<void> {
+  await setFields(app, file, fields, seen, kind, (frontmatter) => { if (!isTaskFrontmatter(frontmatter, kind)) throw new NotATask(); });
+}
+
+/**
+ * Set fields of a note of any type the vault defines (#869; setFields). Only the fields the schemas
+ * of the note's types define, and nothing on a note that has no such type or that Engine writes
+ * (NotEditable).
+ */
+export async function writeNoteFields(
+  app: App, file: TFile, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>, kind: TaskKind, rule: FieldRule,
+): Promise<void> {
+  await setFields(app, file, fields, seen, kind, frontmatter => checkEditable(noteTypes(frontmatter[rule.typeKey]), fields, rule));
 }
 
 /** A note's text as its frontmatter block (with the closing line) and the body after it. */

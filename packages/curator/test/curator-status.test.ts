@@ -146,7 +146,7 @@ describe('curator-status', () => {
     it('says when a build is queued or running', async () => {
       const db = new Database(':memory:'); runMigrations(db);
       const d = withModels(db);
-      const builds = { get: (key: string) => (key === 'project:Wiki' ? { since: recent, projectId: null } : undefined) };
+      const builds = { pending: (key: string) => (key === 'project:Wiki' ? { since: recent, projectId: null } : undefined) };
       const body = await ask({ ...d, builds } as never, 'Wiki');
       expect(body.in_progress).toEqual({ since: recent });
       expect(await ask({ ...d, builds } as never, 'Other')).toMatchObject({ in_progress: null, latest_run: null, last_written: null });

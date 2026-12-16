@@ -602,10 +602,14 @@ export function aggregateUsage(db: Database.Database, sinceTs: string): UsageAgg
   `).get(sinceTs) as UsageAggregate;
 }
 
+/** Leads the error of a run that records a queued request refused or failed on its turn (#874): nothing
+ *  was built or changed, so it is no build that failed. */
+export const NOT_APPLIED = 'NOT_APPLIED';
+
 /**
  * Evidence hash of a wiki's latest real run when that run failed after paid model
  * usage at or after `sinceTs`; null otherwise. Only written/error wiki rows count, so
- * hold skips and requested-page rows never extend or clear a hold. A topic whose
+ * hold skips and requested-page rows never extend or clear a hold, nor does a refused request (`NOT_APPLIED`). A topic whose
  * current web evidence differs from the failed run's is not held: its evidence changed. Nor is a
  * wiki whose output policy differs from the failed run's.
  */
@@ -613,7 +617,7 @@ export function paidFailureHash(db: Database.Database, project: string, sinceTs:
   currentWebHash: string | null = null, currentPolicyHash: string | null = null): string | null {
   const row = db.prepare(`
     SELECT outcome, evidence_hash, input_tokens, output_tokens, ts, refresh_evidence_json, error, output_policy_hash FROM runs
-    WHERE project = ? AND dry_run = 0 AND outcome IN ('written', 'error')
+    WHERE project = ? AND dry_run = 0 AND outcome IN ('written', 'error') AND COALESCE(error, '') NOT LIKE '${NOT_APPLIED}: %'
     ORDER BY id DESC LIMIT 1
   `).get(project) as { outcome: string; evidence_hash: string | null; input_tokens: number; output_tokens: number; ts: string;
     refresh_evidence_json: string | null; error: string | null; output_policy_hash: string | null } | undefined;

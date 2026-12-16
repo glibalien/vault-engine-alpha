@@ -1,13 +1,12 @@
-import { Modal, parseYaml, type App, type TFile } from 'obsidian';
-import { createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { parseYaml, type App, type TFile } from 'obsidian';
 import type { VaultSettings } from '@vault/settings-registry';
 import type { ViewVocabulary } from '@vault/viz-ui';
 import type { TaskSchema } from '../engine/task-schema.js';
-import { linkCandidates } from './candidates.js';
+import { linkCandidates, type NoteCandidate } from './candidates.js';
 import { partsIn } from './day-time.js';
-import { changedFields, formValuesFrom, givenFields, newTaskValues, taskFormModel, type FormValues, type TaskFormModel } from './form-model.js';
-import { TaskForm, type TaskFormState } from './TaskForm.js';
+import { FormModal } from './form-modal.js';
+import { changedFields, formValuesFrom, givenFields, newTaskValues, taskFormModel, type FormValues } from './form-model.js';
+import type { TaskFormState } from './TaskForm.js';
 import { splitNote, type TaskEdit, type TaskWriter } from './task-writer.js';
 
 /**
@@ -41,114 +40,51 @@ export function openTaskModal(app: App, deps: TaskModalDeps, input: TaskModalInp
 
 const SAVE_REFUSED = 'Not saved. The notice says why.';
 
-export class TaskModal extends Modal {
-  private root: Root | null = null;
-  private dirty = false;
-  private asking = false;
-  /** A save is on its way: the dialog stays as it is until it ends. */
-  private saving = false;
-  private closing = false;
-  private model: TaskFormModel;
-  private initial: TaskFormState = { title: '', values: {}, body: '' };
+export class TaskModal extends FormModal {
+  protected override readonly heading: string;
+  protected override readonly mode: 'create' | 'edit';
   /** For an edit: the note's frontmatter as the dialog read it, which a save is checked against. */
   private seen: Record<string, unknown> = {};
 
   constructor(app: App, private readonly deps: TaskModalDeps, private readonly schema: TaskSchema, private readonly input: TaskModalInput) {
     super(app);
+    this.mode = input.mode;
+    this.heading = input.mode === 'create' ? 'New task' : 'Edit task';
     this.model = taskFormModel(schema, deps.vault().vault);
   }
 
-  override onOpen(): void {
-    this.modalEl.classList.add('vt-modal');
-    // The title element directly: `setTitle` is newer than the oldest Obsidian the plugin runs on.
-    this.titleEl.textContent = this.input.mode === 'create' ? 'New task' : 'Edit task';
-    void this.load().catch((err: unknown) => {
-      this.deps.notify(`Couldn't open the task: ${err instanceof Error ? err.message : String(err)}`);
-      this.close();
-    });
-  }
+  protected override couldNotOpen(why: string): void { this.deps.notify(`Couldn't open the task: ${why}`); }
 
   /** The note as it is: what an edit is compared with, and checked against when it is saved. */
-  private async readNote(file: TFile): Promise<void> {
+  private async readNote(file: TFile): Promise<TaskFormState> {
     const text = await this.app.vault.read(file);
     // The file itself, not Obsidian's cache of it: after a write the cache is a moment behind.
     const frontmatter = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1];
     this.seen = { ...((frontmatter === undefined ? null : parseYaml(frontmatter) as Record<string, unknown> | null) ?? {}) };
     const body = splitNote(text).body.replace(/^\s*\n/, '').trimEnd();
-    this.initial = { title: file.basename, values: formValuesFrom(this.model, this.seen), body };
+    return { title: file.basename, values: formValuesFrom(this.model, this.seen), body };
   }
 
-  /** Read what the form starts with, then draw it. */
-  private async load(): Promise<void> {
-    if (this.input.mode === 'create') {
-      const parts = partsIn(this.deps.now?.() ?? new Date(), this.deps.vault().timeZone);
-      this.initial = { title: this.input.title ?? '', values: newTaskValues(this.schema, this.model, parts, this.input.preset), body: '' };
-    } else {
-      await this.readNote(this.input.file);
-    }
-    if (this.closing) return;
-    this.root = createRoot(this.contentEl);
-    this.render();
+  protected override async read(): Promise<TaskFormState> {
+    if (this.input.mode === 'edit') return this.readNote(this.input.file);
+    const parts = partsIn(this.deps.now?.() ?? new Date(), this.deps.vault().timeZone);
+    return { title: this.input.title ?? '', values: newTaskValues(this.schema, this.model, parts, this.input.preset), body: '' };
   }
 
-  private render(): void {
+  protected override search(target: string | null, text: string): NoteCandidate[] {
     const vocabulary: ViewVocabulary = this.deps.vault().vault;
-    this.root?.render(createElement(TaskForm, {
-      mode: this.input.mode,
-      model: this.model,
-      initial: this.initial,
-      search: (target, text) => linkCandidates(this.app, { typeKey: this.deps.typeKey, vocabulary: () => vocabulary }, target, text),
-      onSave: state => this.saveHeld(state),
-      onCancel: () => this.close(),
-      ...(this.input.mode === 'edit' ? { onOpenNote: () => this.openNote() } : {}),
-      onDirty: (dirty) => { this.dirty = dirty; },
-      askDiscard: this.asking,
-      onDiscard: () => { if (this.saving) return; this.dirty = false; this.close(); },
-      onKeep: () => { this.asking = false; this.render(); },
-    }));
+    return linkCandidates(this.app, { typeKey: this.deps.typeKey, vocabulary: () => vocabulary }, target, text);
   }
 
-  /** Esc, the × and a click outside all close a dialog: with changes not saved, ask first, and
-   *  keep asking. Only Discard (or a save) closes a form that holds changes. While a save is on
-   *  its way nothing closes it: a save cannot be called back, so "close without saving" would
-   *  not be true. It closes itself when the save lands, and can be closed again when it fails. */
-  override close(): void {
-    if (this.saving) return;
-    if (this.dirty) {
-      if (!this.asking) { this.asking = true; this.render(); }
-      return;
-    }
-    this.closing = true;
-    super.close();
-  }
-
-  override onClose(): void {
-    this.closing = true;
-    this.root?.unmount();
-    this.root = null;
-  }
-
-  private openNote(): void {
-    if (this.input.mode !== 'edit') return;
-    const file = this.input.file;
-    this.close();
-    if (this.closing) void this.app.workspace.getLeaf(false).openFile(file);
-  }
+  protected override note(): TFile | null { return this.input.mode === 'edit' ? this.input.file : null; }
 
   private saved(file: TFile): null {
-    this.saving = false;
-    this.dirty = false;
-    this.close();
+    this.closeSaved();
     this.input.onSaved?.(file);
     return null;
   }
 
-  private async saveHeld(state: TaskFormState): Promise<string | null> {
-    this.saving = true;
-    try { return await this.save(state); } finally { this.saving = false; }
-  }
-
-  private async save(state: TaskFormState): Promise<string | null> {
+  protected override async save(state: TaskFormState): Promise<string | null> {
     if (this.input.mode === 'create') {
       // What the form holds. A task made done gets its completed day from the writer (#841).
       const fields = givenFields(this.model, state.values);

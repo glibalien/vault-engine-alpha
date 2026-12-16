@@ -23,6 +23,7 @@ import { MemoryService } from '../packages/engine/src/memories/service.js';
 import { registerProvenance } from '../packages/engine/src/mcp/tools/provenance.js';
 import { registerWikiReconcile } from '../packages/engine/src/mcp/tools/wiki-reconcile.js';
 import { registerQueryNodes } from '../packages/engine/src/mcp/tools/query-nodes.js';
+import { registerWikiWrite } from '../packages/engine/src/mcp/tools/wiki-write.js';
 import { registerUpdateNode } from '../packages/engine/src/mcp/tools/update-node.js';
 import { Engine } from '../packages/curator/src/engine.js';
 import { BackgroundBuilds } from '../packages/curator/src/background-builds.js';
@@ -67,7 +68,7 @@ async function fixture() {
   const registerEngineTools = (server: McpServer) => {
     registerGetNode(server, db); registerProjectEvidence(server, db); registerMemoriesTools(server, new MemoryService(db));
     registerProvenance(server, db); registerWikiReconcile(server, { db, writeLock, vaultPath: vault.vaultPath });
-    registerQueryNodes(server, db); registerUpdateNode(server, db, writeLock, vault.vaultPath);
+    registerQueryNodes(server, db); registerUpdateNode(server, db, writeLock, vault.vaultPath); registerWikiWrite(server, db, writeLock, vault.vaultPath);
   };
   // The Curator's own connection is the service surface, as in production.
   const engine = new Engine(config, () => {
@@ -278,6 +279,42 @@ test('parity: the whole of a paused wiki, with unchanged evidence, and sweeps st
     const sweep = await f.onCurator<SweepCheck>('curate-project-wiki', { dry_run: true });
     assert.ok(!sweep.results.some(result => result.project === 'Project'), JSON.stringify(sweep));
     assert.equal(f.sent.length, spent);
+  } finally { await f.close(); }
+});
+
+test('parity: a paused project\'s wiki, created while other work holds the Curator, is queued at once and built when its turn comes (#874)', async () => {
+  const f = await fixture();
+  try {
+    type Created = { created: boolean; first_build: unknown; waiting_for?: string };
+    type Status = { kind: string | null; in_progress: unknown; paused: boolean; queue: { current?: string };
+      latest_run: { outcome: string; error: string | null } | null };
+    const second = f.mutate({ source: 'tool', node_id: null, file_path: 'Second.md', title: 'Second', types: ['project'], fields: { status: 'active' }, body: 'A second project.' });
+    await f.onCurator('set-wiki-paused', { project: 'Second', paused: true });
+    f.setPlan({ reviewed_page_ids: [], actions: ['Decisions', 'Risks'].map(facet => ({ op: 'create', plan_key: facet, title: `Second — ${facet}`,
+      kind: 'workstream', scope: { v: 1 as const, subject: 'Second', facet }, synthesis_brief: `Write ${facet}.`, evidence_ids: [] })) });
+    const calls = f.sent.length;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const sweep = f.deps.queue.enqueue('memory-sweep', () => held);
+
+    // The one call the plugin's dialog makes, and its reply while the lane is still held.
+    const raw = JSON.parse(text(await f.callerCurator.callTool({ name: 'create-project-wiki', arguments: { project: 'Second.md', build_if_paused: true } }))) as Created;
+    assert.deepEqual([raw.created, raw.first_build, raw.waiting_for], [false, 'queued', 'memory-sweep'], JSON.stringify(raw));
+    assert.ok(!f.nodes().has('Second Wiki'), 'nothing is written before its turn');
+    const waiting = await f.onCurator<Status>('curator-status', { project: 'Second' });
+    assert.equal(waiting.kind, null);
+    assert.ok(waiting.in_progress, 'reopening the dialog finds it queued');
+    assert.equal(waiting.queue.current, 'memory-sweep');
+
+    release();
+    await sweep;
+    const done = await f.until(() => f.onCurator<Status>('curator-status', { project: 'Second' }), value => value.in_progress === null);
+    assert.deepEqual([done.kind, done.paused, done.latest_run?.outcome], ['project', true, 'written'], JSON.stringify(done));
+    assert.ok(f.sent.length > calls);
+    const home = f.nodes().get('Second Wiki')!;
+    assert.match(home.body, /Home text/);
+    const owners = await f.onEngine<{ relationships: { outgoing: Record<string, Array<{ target_id: string | null }>> } }>('get-node', { node_id: home.id });
+    assert.equal(owners.relationships.outgoing.wiki_for![0]!.target_id, second.node_id);
   } finally { await f.close(); }
 });
 

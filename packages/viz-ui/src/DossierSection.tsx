@@ -174,7 +174,7 @@ export function dossierState(dossier: PageDossier, live: DossierLive, changes: D
   if (status?.in_progress) {
     const ahead = aheadInLane(status, page);
     return waitingInLane(status, page)
-      ? { dot: 'busy', label: 'Queued', detail: `Curator is finishing ${ahead ? `“${ahead}”` : 'other work'} first. This build starts after it.` }
+      ? { dot: 'busy', label: 'Queued', detail: `Curator is finishing ${ahead ?? 'other work'} first. This build starts after it.` }
       : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. ${BUILD_TIME.dossier}` };
   }
   if (dossier.homeStatus === 'building') return dossierPageState(dossier)!;

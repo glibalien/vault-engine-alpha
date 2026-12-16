@@ -6,7 +6,8 @@ import { VaultMapIndex, vaultMapFrom, type VaultMap } from '../../src/engine/vau
 import { EngineTypeKey } from '../../src/engine/type-key.js';
 import { TaskSchemaIndex, type TaskSchema } from '../../src/engine/task-schema.js';
 import type { LastKnown } from '../../src/engine/last-known.js';
-import { TASK_SCHEMA } from './fixtures.js';
+import { NoteTypesIndex, type DefinedType } from '../../src/engine/note-types.js';
+import { PROJECT, TASK_SCHEMA, TYPES } from './fixtures.js';
 
 vi.mock('../../src/view/engine-view.js', () => ({ EngineView: class {}, VIEW_TYPE_ENGINE: 'engine' }));
 vi.mock('../../src/chat/chat-view.js', () => ({ ChatView: class {}, VIEW_TYPE_CHAT: 'chat' }));
@@ -17,10 +18,11 @@ vi.mock('obsidian', async importOriginal => ({ ...(await importOriginal<object>(
 
 const URL = 'https://engine/mcp';
 const MAP: VaultMap = vaultMapFrom({ settingsDir: 'Config', domains: { vault: { effective: { taskType: 'task', taskDoneStatuses: ['finished'] } } } });
-const KNOWN: LastKnown = { engineUrl: URL, vaultMap: MAP, typeKey: 'kind', taskSchema: TASK_SCHEMA };
+const KNOWN: LastKnown = { engineUrl: URL, vaultMap: MAP, typeKey: 'kind', taskSchema: TASK_SCHEMA, noteTypes: null };
 
 interface Command {
   id: string; name: string;
+  callback?: () => void;
   checkCallback?: (checking: boolean) => boolean;
   editorCheckCallback?: (checking: boolean, editor: unknown, ctx: unknown) => boolean;
 }
@@ -29,11 +31,12 @@ const TASK = note('Tasks/Call the buyer.md');
 const PERSON = note('People/Avery.md');
 
 /** The plugin's task tools wired up over an Engine the test answers for. */
-function wired(settings: Record<string, unknown>, engine: { map?: () => Promise<VaultMap>; key?: () => Promise<string>; schema?: (type: string) => Promise<TaskSchema | null> } = {}) {
+function wired(settings: Record<string, unknown>, engine: { map?: () => Promise<VaultMap>; key?: () => Promise<string>; schema?: (type: string) => Promise<TaskSchema | null>; types?: () => Promise<DefinedType[]> } = {}) {
   const offline = async (): Promise<never> => { throw new Error('offline'); };
   const vaultMap = new VaultMapIndex(engine.map ?? offline);
   const typeKey = new EngineTypeKey(engine.key ?? offline, Date.now, () => plugin.rememberEngineNames());
   const taskSchema = new TaskSchemaIndex(engine.schema ?? offline, () => vaultMap.current().vault.taskType);
+  const noteTypes = new NoteTypesIndex(engine.types ?? offline);
   const commands: Command[] = [];
   const saveData = vi.fn(async (_data: unknown) => {});
   const events = new Map<string, (...args: unknown[]) => void>();
@@ -42,13 +45,14 @@ function wired(settings: Record<string, unknown>, engine: { map?: () => Promise<
     activeEditor: null as { editor: unknown } | null,
     active: null as TFile | null,
     getActiveFile: () => workspace.active,
+    getLeavesOfType: (_type: string): unknown[] => [],
   };
   const openTask = vi.fn();
   const views = new Map<string, unknown>();
   const activateView = vi.fn(async (_type: string) => {});
   const plugin = Object.assign(Object.create(VaultEnginePlugin.prototype), {
     registerView: (type: string, make: unknown) => { views.set(type, make); }, activateView,
-    vaultMap, typeKey, taskSchema, rememberTimer: null,
+    vaultMap, typeKey, taskSchema, noteTypes, rememberTimer: null,
     settings: { engineUrl: URL, taskTools: false, ...settings },
     taskWriter: { unavailable: () => 'not in this test' },
     taskChips: {
@@ -61,7 +65,7 @@ function wired(settings: Record<string, unknown>, engine: { map?: () => Promise<
     register: vi.fn(), registerEvent: vi.fn(), addCommand: (command: Command) => { commands.push(command); }, saveData,
   });
   (plugin as unknown as { registerTasks(): void }).registerTasks();
-  return { plugin, vaultMap, typeKey, taskSchema, commands, saveData, events, workspace, openTask, views, activateView };
+  return { plugin, vaultMap, typeKey, taskSchema, noteTypes, commands, saveData, events, workspace, openTask, views, activateView };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -89,18 +93,24 @@ it('shows "Create task" only while Task tools is on, and opens the dialog for a 
   expect(openTask).toHaveBeenCalledWith({ mode: 'create' });
 });
 
-it('registers the task panel whatever the setting says, and shows its command only with Task tools on', () => {
-  const { plugin, commands, views, activateView } = wired({});
-  // A panel saved in the workspace layout must come back even with the setting off.
+it('registers the related-notes panel and its command whatever the settings say, under the names they had as the task panel (#870)', () => {
+  const { commands, views, activateView } = wired({});
+  // A panel saved in the workspace layout comes back, and a hotkey set for the command still works.
   expect([...views.keys()]).toEqual(['vault-task-panel']);
   const open = commands.find(c => c.id === 'open-task-panel')!;
-  expect(open.name).toBe('Open task panel');
-  expect(open.checkCallback!(true)).toBe(false);
-  plugin.settings.taskTools = true;
-  expect(open.checkCallback!(true)).toBe(true);
-  expect(activateView).not.toHaveBeenCalled();
-  open.checkCallback!(false);
+  expect(open).toMatchObject({ name: 'Open related notes panel' });
+  expect(open.checkCallback).toBeUndefined();
+  open.callback!();
   expect(activateView).toHaveBeenCalledWith('vault-task-panel');
+});
+
+it("reads and keeps the vault's types while a related-notes panel is open, with chips for every type off (#870)", async () => {
+  const engine = { map: async () => MAP, key: async () => 'kind', types: vi.fn(async () => TYPES) };
+  const { plugin, vaultMap, workspace } = wired({}, engine);
+  workspace.getLeavesOfType = type => type === 'vault-task-panel' ? [{ view: {} }] : [];
+  vaultMap.refresh();
+  await settle();
+  expect(plugin.settings.lastKnown.noteTypes).toEqual(TYPES);
 });
 
 it('shows "Edit task" only on a task: the note being edited, with Task tools on', () => {
@@ -193,7 +203,7 @@ it('keeps the copy when the vault map lands late and equal to what was shown, wh
   expect(saveData).not.toHaveBeenCalled();        // the map is not this Engine's yet
   answerMap(defaults);
   await settle();
-  expect(plugin.settings.lastKnown).toEqual({ engineUrl: URL, vaultMap: defaults, typeKey: 'types', taskSchema: TASK_SCHEMA });
+  expect(plugin.settings.lastKnown).toEqual({ engineUrl: URL, vaultMap: defaults, typeKey: 'types', taskSchema: TASK_SCHEMA, noteTypes: null });
   expect(saveData).toHaveBeenCalledTimes(1);
 });
 
@@ -203,6 +213,26 @@ it('does not read the task schema while Task tools is off', async () => {
   vaultMap.refresh();
   await settle();
   expect(schema).not.toHaveBeenCalled();
+});
+
+it("keeps the vault's types for the next start while chips for every type are on, and puts them in place then (#869)", async () => {
+  const engine = { map: async () => MAP, key: async () => 'kind', schema: async () => TASK_SCHEMA, types: vi.fn(async () => TYPES) };
+  const off = wired({ taskTools: true }, engine);
+  off.vaultMap.refresh();
+  await settle();
+  expect(engine.types).not.toHaveBeenCalled();
+  expect(off.plugin.settings.lastKnown.noteTypes).toBeNull();
+
+  const on = wired({ taskTools: true, chipsForEveryType: true }, engine);
+  on.vaultMap.refresh();
+  await settle();
+  expect(on.plugin.settings.lastKnown).toEqual({ ...KNOWN, noteTypes: TYPES });
+
+  // The next start, with Engine unreachable.
+  const restarted = wired({ chipsForEveryType: true, lastKnown: JSON.parse(JSON.stringify(on.plugin.settings.lastKnown)) });
+  expect(restarted.noteTypes.byName().get('project')).toEqual(PROJECT);
+  await settle();
+  expect(restarted.noteTypes.byName().get('project')).toEqual(PROJECT);
 });
 
 it('keeps nothing under a new address until the Engine there has answered', async () => {
@@ -231,7 +261,7 @@ it('saveSettings forgets the copy when the Engine address changes, and keeps it 
     settings: { engineUrl, token: '', curatorUrl: '', curatorToken: '', lastKnown: KNOWN },
     saveData: vi.fn(async () => {}),
     projectWikis: { reset: vi.fn() }, typeKey: { reset: vi.fn(), seed: vi.fn() }, vaultMap: { reset: vi.fn(), seed: vi.fn() },
-    taskSchema: { reset: vi.fn(), seed: vi.fn() },
+    taskSchema: { reset: vi.fn(), seed: vi.fn() }, noteTypes: { forget: vi.fn(), refresh: vi.fn(), seed: vi.fn() },
   });
   const same = fixture(URL);
   await same.saveSettings();
@@ -243,6 +273,8 @@ it('saveSettings forgets the copy when the Engine address changes, and keeps it 
   expect(moved.saveData).toHaveBeenCalledWith(expect.not.objectContaining({ lastKnown: expect.anything() }));
   expect(moved.taskSchema.reset).toHaveBeenCalledTimes(1);
   expect(moved.vaultMap.reset).toHaveBeenCalledTimes(1);
+  expect(moved.noteTypes.forget).toHaveBeenCalledTimes(1);
+  expect(moved.noteTypes.refresh).not.toHaveBeenCalled();  // not read while no setting needs them
   expect(moved.vaultMap.seed).not.toHaveBeenCalled();      // nothing is known of the new Engine
 });
 
@@ -256,7 +288,7 @@ it('keeps task tools working when only the token changes while Engine cannot be 
     app: { workspace: { getLeavesOfType: () => [] } }, inspectionSequence: 0,
     inspectionConnection: { url: URL, token: 'old', curatorUrl: '', curatorToken: '' },
     settings: { engineUrl: URL, token: 'old', curatorUrl: '', curatorToken: '', lastKnown: JSON.parse(JSON.stringify(KNOWN)) },
-    saveData: vi.fn(async () => {}), projectWikis: { reset: vi.fn() }, vaultMap, typeKey, taskSchema,
+    saveData: vi.fn(async () => {}), projectWikis: { reset: vi.fn() }, vaultMap, typeKey, taskSchema, noteTypes: new NoteTypesIndex(offline),
   });
   (plugin as unknown as { seedLastKnown(): void }).seedLastKnown();
   expect([vaultMap.isFromEngine(), typeKey.isFromEngine(), taskSchema.current()]).toEqual([true, true, TASK_SCHEMA]);

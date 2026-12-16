@@ -5,7 +5,7 @@ import {
 } from './provenance/provenance-view.js';
 import { LastMarkdownTarget } from './provenance/note-target.js';
 import { FORMER_PLUGIN_NOTICE, formerPluginOn } from './former-id.js';
-import { MarkdownView, Plugin, Notice, TFile, type TAbstractFile, type WorkspaceLeaf } from 'obsidian';
+import { Keymap, MarkdownView, Plugin, Notice, TFile, type TAbstractFile, type WorkspaceLeaf } from 'obsidian';
 import { connectEngine } from './engine/transport.js';
 import { makeEngineClient } from './engine/client.js';
 import { runChatStream, SYSTEM_PROMPT, providerAvailability } from '@vault/chat-core';
@@ -33,16 +33,18 @@ import { CreateTopicWikiModal, engineNoteByPath } from './wiki/create-topic-wiki
 import { ObsidianTaskChips } from './chips/task-chips.js';
 import { chipReadingView, noteChipsExtension, type NoteChipDeps } from './chips/note-chips.js';
 import { TaskSchemaIndex, readTaskSchemaOver } from './engine/task-schema.js';
+import { NoteTypesIndex, readNoteTypesOver, type FieldRule } from './engine/note-types.js';
 import { lastKnownFrom, type LastKnown } from './engine/last-known.js';
-import { TaskWriter, taskKind, writeTaskFields } from './tasks/task-writer.js';
+import { TaskWriter, taskKind, writeNoteFields, writeTaskFields, type TaskKind } from './tasks/task-writer.js';
+import { RightClick } from './chips/right-click.js';
 import { convertLineToTask } from './tasks/convert-line.js';
 import { openTaskModal, type TaskModalDeps, type TaskModalInput } from './tasks/task-modal.js';
 import { taskTarget } from './tasks/target.js';
 import { pickDay } from './tasks/day-menu.js';
 import { makeBoardClient } from '@vault/board-core';
 import { makeTasksBoard, TASKS_BOARD_NAME } from './boards/tasks-board.js';
-import { TaskRelations } from './tasks/relations.js';
-import { TaskPanelView, VIEW_TYPE_TASK_PANEL } from './tasks/task-panel-view.js';
+import { NoteRelations } from './related/relations.js';
+import { RelatedPanelView, VIEW_TYPE_RELATED_PANEL } from './related/related-panel-view.js';
 
 export default class VaultEnginePlugin extends Plugin {
   private readonly inspectionTarget = new LastMarkdownTarget();
@@ -65,6 +67,9 @@ export default class VaultEnginePlugin extends Plugin {
   /** The task kind's schema, known without waiting (#814): the fields and defaults a new task gets. */
   readonly taskSchema = new TaskSchemaIndex(
     type => readTaskSchemaOver(this.settings, type), () => this.vaultMap.current().vault.taskType);
+  /** The types the vault defines, known without waiting (#869): the icon a chip has for each. Read
+   *  only while "Chips for every type" is on or the related-notes panel is open. */
+  readonly noteTypes = new NoteTypesIndex(() => readNoteTypesOver(this.settings));
   /** The one writer of the task tools (#814): it makes task notes inside Obsidian, so it works offline. */
   readonly taskWriter = new TaskWriter(this.app, {
     // Asking for the type key starts its read, so a first use of a task command fetches it.
@@ -85,16 +90,28 @@ export default class VaultEnginePlugin extends Plugin {
     vault: () => { const map = this.vaultMap.current(); return { vocabulary: map.vault, timeZone: map.timeZone }; },
     typeKey: () => this.typeKey.current(),
     details: () => this.settings.taskChipDetails,
-    write: (file, fields, seen) => {
-      const map = this.vaultMap.current();
-      return writeTaskFields(this.app, file, fields, seen, taskKind(this.typeKey.current(), map.vault, map.timeZone));
-    },
+    types: () => this.noteTypes.byName(),
+    everyType: () => this.settings.chipsForEveryType,
+    write: (file, fields, seen) => writeTaskFields(this.app, file, fields, seen, this.currentTaskKind()),
+    writeNote: (file, fields, seen, rule) => writeNoteFields(this.app, file, fields, seen, this.currentTaskKind(), rule),
+    rule: () => this.fieldRule(),
+    engine: () => this.settings.engineUrl,
     tools: () => this.settings.taskTools,
     edit: file => this.openTask({ mode: 'edit', file }),
     pickDay: (title, current) => pickDay(this.app, title, current),
   });
-  /** How tasks relate to notes and to each other, for the task panel: worked out when a panel asks. */
-  readonly taskRelations = new TaskRelations(this.app, this.taskChips);
+  private currentTaskKind(): TaskKind {
+    const map = this.vaultMap.current();
+    return taskKind(this.typeKey.current(), map.vault, map.timeZone);
+  }
+  /** Which fields of a note that is no task may be edited (#869): those the vault's schemas define.
+   *  None while the types known are not this Engine's: not read yet, or the address was just changed. */
+  private fieldRule(): FieldRule | null {
+    if (!this.noteTypes.isFromEngine()) return null;
+    return { types: this.noteTypes.byName(), wikiType: this.vaultMap.current().vault.wikiType, typeKey: this.typeKey.current() };
+  }
+  /** How notes relate to each other, for the related-notes panel: worked out when a panel asks. */
+  readonly noteRelations = new NoteRelations(this.app, this.taskChips, () => this.noteTypes.byName());
 
   async onload(): Promise<void> {
     if (formerPluginOn(this.app)) {
@@ -212,8 +229,8 @@ export default class VaultEnginePlugin extends Plugin {
       this.inspectionConnection = { url: this.settings.engineUrl, token: this.settings.token,
         curatorUrl: this.settings.curatorUrl, curatorToken: this.settings.curatorToken };
       this.projectWikis.reset();
-      // The vault map and the task schema came from the old Engine.
-      if (engineChanged) { this.vaultMap.reset(); this.taskSchema.reset(); }
+      // The vault map, the types and the task schema came from the old Engine.
+      if (engineChanged) { this.vaultMap.reset(); this.taskSchema.reset(); this.noteTypes.forget(); this.refreshNoteTypes(); }
       this.typeKey.reset();
       // Unless the address is the same and only the credentials changed: then the kept copy is
       // still this Engine's, and stays in use until it answers (it was dropped above otherwise).
@@ -234,8 +251,8 @@ export default class VaultEnginePlugin extends Plugin {
     const path = this.inspectionTarget.currentPath();
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PROVENANCE))
       if (leaf.view instanceof ProvenanceView) leaf.view.follow(path);
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TASK_PANEL))
-      if (leaf.view instanceof TaskPanelView) leaf.view.follow(path);
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_RELATED_PANEL))
+      if (leaf.view instanceof RelatedPanelView) leaf.view.follow(path);
   }
 
   async inspectCurrentNote(): Promise<void> {
@@ -266,12 +283,14 @@ export default class VaultEnginePlugin extends Plugin {
 
   /** Run the post-processors again on every open Reading view. */
   /** Task chips (#564): they follow the notes Obsidian reads and the vault map's names, and are
-   *  drawn in notes (Reading view and Live Preview) when the setting is on. */
+   *  drawn in notes (Reading view and Live Preview) when a setting for it is on: for links to
+   *  tasks, or to notes of every type the vault defines (#869). */
   private registerTaskChips(): void {
-    // A Reading view draws its chips once, for the links that were tasks then. Draw open ones again
-    // when that could have changed for many links at once: Obsidian's first full read of the vault
-    // (notes restored at startup can render before it), and a new task kind in the vault map.
-    const redrawReading = () => { if (this.settings.taskChipsInNotes) this.rerenderReadingViews(); };
+    const inNotes = () => this.settings.taskChipsInNotes || this.settings.chipsForEveryType;
+    // A Reading view draws its task chips once, for the links that were tasks then. Draw open ones
+    // again when that could have changed for many links at once: Obsidian's first full read of the
+    // vault (notes restored at startup can render before it), and a new task kind in the vault map.
+    const redrawReading = () => { if (inNotes()) this.rerenderReadingViews(); };
     let indexed = false;
     this.registerEvent(this.app.metadataCache.on('changed', file => this.taskChips.fileChanged(file.path)));
     this.registerEvent(this.app.metadataCache.on('resolved', () => {
@@ -288,11 +307,23 @@ export default class VaultEnginePlugin extends Plugin {
       taskType = next;
       redrawReading();
     }));
+    // The types: chips of every kind follow them by themselves. Asked for again as notes are opened,
+    // which reads them only when the last read has gone stale.
+    this.register(this.noteTypes.subscribe(() => { this.taskChips.changed(); this.rememberEngineNames(); }));
+    this.registerEvent(this.app.workspace.on('file-open', () => this.refreshNoteTypes()));
+    this.refreshNoteTypes();
     const noteChips: NoteChipDeps = {
       chips: this.taskChips,
-      enabled: () => this.settings.taskChipsInNotes,
-      open: (link, sourcePath) => { void this.app.workspace.openLinkText(link, sourcePath, false); },
+      enabled: inNotes,
+      open: (link, sourcePath, event) => { void this.app.workspace.openLinkText(link, sourcePath, event ? Keymap.isModEvent(event) : false); },
     };
+    // A chip in a note is Obsidian's link, with Obsidian's menu: the note's fields join it (#869),
+    // in every menu Obsidian opens for a link.
+    const rightClick = new RightClick(this);
+    this.registerEvent(this.app.workspace.on('file-menu', (menu, file, source) => {
+      if (source === 'link-context-menu' && file instanceof TFile && file.extension.toLowerCase() === 'md')
+        this.taskChips.addToLinkMenu(menu, file, rightClick.point());
+    }));
     this.registerMarkdownPostProcessor((el, ctx) => chipReadingView(el, ctx, noteChips));
     this.registerEditorExtension(noteChipsExtension(noteChips));
   }
@@ -300,10 +331,11 @@ export default class VaultEnginePlugin extends Plugin {
   /**
    * Task tools (#814). Two things, both here so `onload` has one call to make:
    *
-   * - What the plugin last read from Engine (the vault map, the type key, the task kind's schema) is
-   *   put in place before Engine answers, and kept in `data.json` whenever a read changes it. After
+   * - What the plugin last read from Engine (the vault map, the type key, the vault's types, the task
+   *   kind's schema) is put in place before Engine answers, and kept in `data.json` whenever a read changes it. After
    *   a restart with Engine unreachable, chips and task tools still use the vault's own names.
-   * - The task commands, each shown only while the "Task tools" setting is on.
+   * - The task commands, each shown only while the "Task tools" setting is on, and the related-notes
+   *   panel, which lists a note's tasks among the rest.
    */
   private registerTasks(): void {
     this.seedLastKnown();
@@ -316,16 +348,13 @@ export default class VaultEnginePlugin extends Plugin {
     this.register(() => { if (this.rememberTimer !== null) window.clearTimeout(this.rememberTimer); });
     if (this.settings.taskTools) this.taskSchema.refresh();
 
-    // Registered whatever the setting says, so a panel in a saved layout comes back.
-    this.registerView(VIEW_TYPE_TASK_PANEL, leaf => new TaskPanelView(leaf, this));
+    // The related-notes panel (#870) is about every note, so no setting turns it off. Its view type
+    // and its command keep the names it had as the task panel: layouts and hotkeys are saved under them.
+    this.registerView(VIEW_TYPE_RELATED_PANEL, leaf => new RelatedPanelView(leaf, this));
     this.addCommand({
       id: 'open-task-panel',
-      name: 'Open task panel',
-      checkCallback: (checking) => {
-        if (!this.settings.taskTools) return false;
-        if (!checking) void this.activateView(VIEW_TYPE_TASK_PANEL);
-        return true;
-      },
+      name: 'Open related notes panel',
+      callback: () => void this.activateView(VIEW_TYPE_RELATED_PANEL),
     });
     this.addCommand({
       id: 'create-task',
@@ -414,6 +443,24 @@ export default class VaultEnginePlugin extends Plugin {
     this.vaultMap.seed(known.vaultMap);
     this.typeKey.seed(known.typeKey);
     this.taskSchema.seed(known.taskSchema);
+    if (known.noteTypes !== null) this.noteTypes.seed(known.noteTypes);
+  }
+
+  /** The "Task tools" setting changed: an open panel has its buttons for tasks, or not. */
+  redrawRelatedPanels(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_RELATED_PANEL))
+      if (leaf.view instanceof RelatedPanelView) leaf.view.draw();
+  }
+
+  /** Whether the vault's types are needed: by chips for every type, or by an open panel, which lists
+   *  notes by type. */
+  private needsNoteTypes(): boolean {
+    return this.settings.chipsForEveryType || this.app.workspace.getLeavesOfType(VIEW_TYPE_RELATED_PANEL).length > 0;
+  }
+
+  /** Read the vault's types when they are stale, while something needs them. */
+  refreshNoteTypes(): void {
+    if (this.needsNoteTypes()) this.noteTypes.refresh();
   }
 
   /** Open the task dialog: a new task, or an existing one to edit (#814). */
@@ -439,11 +486,15 @@ export default class VaultEnginePlugin extends Plugin {
         // no one, so a copy skipped now would never be taken.
         await this.vaultMap.load();
         const typeKey = await this.typeKey.load();
+        if (this.needsNoteTypes()) await this.noteTypes.load();
         // Only what this Engine answered: after a change of address the old map is still shown
         // until the new one is read, and must not be kept under the new address. And only whole:
         // a copy with the map but a guessed type key would read no note's types after a restart.
         if (engineUrl !== this.settings.engineUrl || !this.vaultMap.isRead() || !this.typeKey.isKnown()) return;
-        const next: LastKnown = { engineUrl, vaultMap: this.vaultMap.current(), typeKey, taskSchema: this.taskSchema.current() };
+        const next: LastKnown = {
+          engineUrl, vaultMap: this.vaultMap.current(), typeKey, taskSchema: this.taskSchema.current(),
+          noteTypes: this.noteTypes.isFromEngine() ? this.noteTypes.current() : null,
+        };
         if (JSON.stringify(next) === JSON.stringify(this.settings.lastKnown)) return;
         this.settings.lastKnown = next;
         // The settings as they are, without saveSettings' connection checks: nothing the user set changed.
@@ -452,7 +503,7 @@ export default class VaultEnginePlugin extends Plugin {
     }, 1_000);
   }
 
-  /** The "Task chips in notes" setting changed: draw open notes again, with or without chips. */
+  /** A setting for chips changed: draw open notes again, with or without them. */
   redrawNoteChips(): void {
     this.rerenderReadingViews();
     this.taskChips.changed();

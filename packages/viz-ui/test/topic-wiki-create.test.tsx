@@ -109,7 +109,7 @@ it('creates with the edited topic and brief, follows the build by its title, and
   expect(document.body.textContent).toContain(whileItRuns('first topic wiki'));
   expect(a.start).toHaveBeenCalledWith({ topic: 'Owls 2026', brief: 'The season, edited.', source: 'vault+web', source_node_ids: ['n1'], paused: true });
   await tick();
-  await screen.findByText(/ahead of it finishes/);
+  await screen.findByText('It starts when “Another wiki” finishes.');
   await tick();
   await screen.findByText(/^Building "Owls 2026"/);
   await tick();
@@ -120,6 +120,26 @@ it('creates with the edited topic and brief, follows the build by its title, and
   expect(a.start).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Open the wiki' }));
   expect(onOpenWiki).toHaveBeenCalledWith('Owls 2026');
+});
+
+it.each([
+  ['NOT_APPLIED: Engine was unreachable', 'create' as const, 'The wiki wasn\'t created: Engine was unreachable.'],
+  ['NOT_APPLIED: "Metro Owls" has 20 sources', 'add' as const, 'The note wasn\'t added: "Metro Owls" has 20 sources.'],
+])('names the work a queued start waits behind, and says when it never happened: %s (#874)', async (error, action, words) => {
+  const match = { title: 'Metro Owls', kind: 'topic' as const, matched_by: 'model' as const, paused: true, note_is_source: false };
+  const a = api({ propose: vi.fn(async () => proposal({ existing_wiki: match,
+    next: { ...proposal().next, add_source: { topic: 'Metro Owls', add_source_node_ids: ['n1'] } } })) });
+  a.status.mockResolvedValueOnce(status());
+  a.status.mockResolvedValueOnce(status({ queue: { running: true, depth: 2, current: 'memory-sweep' } }));
+  a.status.mockResolvedValueOnce(building('memory-sweep'));
+  a.status.mockResolvedValue(status({ latest_run: run(1, { outcome: 'error', cost_usd: null, error }) }));
+  await suggested(a);
+  fireEvent.click(screen.getByRole('button', { name: action === 'add' ? 'Add this note to "Metro Owls" (paid)' : 'Create a new wiki anyway (paid)' }));
+  await screen.findByText('It starts when the memory sweep finishes.');
+  await tick();
+  await screen.findByText('It starts when the memory sweep finishes.');
+  await tick();
+  expect((await screen.findByText(words)).textContent).toBe(words); // nothing about a wiki left registered, or a source added
 });
 
 it('needs a name other than the note\'s title, then builds the create arguments itself', async () => {

@@ -49,6 +49,22 @@ describe('BackgroundBuilds', () => {
   });
 });
 
+describe('BackgroundBuilds.follow (#874)', () => {
+  it('shows a waiting request until it settles, without counting as a build', async () => {
+    const kept: Array<Promise<unknown>> = [], log = vi.fn();
+    const builds = new BackgroundBuilds((work) => { kept.push(work); }, log);
+    let fail!: (err: Error) => void;
+    builds.follow(['project:Atlas'], 'a request', new Promise((_, reject) => { fail = reject; }), vi.fn());
+    expect(builds.pending('project:Atlas')).toMatchObject({ since: expect.any(String) });
+    expect(builds.get('project:Atlas')).toBeUndefined();
+    expect(builds.start('project:Atlas', 'first build', 'p-1', async () => {}).started).toBe(true);
+    fail(new Error('engine down'));
+    await Promise.all(kept);
+    expect(log).toHaveBeenCalledWith('a request failed: engine down');
+    expect(builds.pending('project:Atlas')).toBeUndefined();
+  });
+});
+
 describe('BackgroundBuilds interruption (#405)', () => {
   it('records each unfinished build once, under its label, and forgets builds that settled', async () => {
     const kept: Array<[Promise<unknown>, string]> = [];

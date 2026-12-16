@@ -63,7 +63,11 @@ export { FilterStrip, stripField } from './FilterStrip.js';
 export type { ReferenceAutocompleteProps, PickResult } from './ReferenceAutocomplete.js';
 export { ReferenceAutocomplete } from './ReferenceAutocomplete.js';
 export { RefValue } from './RefValue.js';
-export { TaskChip, TaskChipProvider, TaskChipLinks, useTaskChipSource, type TaskChipSource } from './TaskChip.js';
+export { TaskChip, TaskChipProvider, TaskChipLinks, useTaskChipSource, useChipsForEveryType, type TaskChipSource } from './TaskChip.js';
+export {
+  noteChipState, noteChipAttributes, noteTypesByName, fieldDay, typeGlyph, NOTE_CHIP_CLASS, PLAIN_TYPE_ICON,
+  type NoteType, type NoteTypes, type NoteChipState, type ChipDays,
+} from './note-chip-state.js';
 export {
   taskChipState, isTask, isOpenTask, priorityTone, todayKey, dueLabel, dayLabel, dayWord, shiftDay,
   fieldLinks, linkName, openBlockers,

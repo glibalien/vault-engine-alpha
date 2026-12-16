@@ -4,7 +4,8 @@ import type { PreviewRef } from './preview-ref.js';
 import { TaskChip, useTaskChipSource } from './TaskChip.js';
 
 /** A field value rendered as preview link(s) when it's a reference field, else plain text. A link to
- *  a task is a task chip when the host gives chips a source (#564). */
+ *  a task is a task chip when the host gives chips a source (#564), and one to a note of any type
+ *  a chip when the source says so (#869). */
 export function RefValue({ raw, isRef, onOpenPreview, className = 'mono' }: {
   raw: unknown;
   isRef: boolean;

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { VaultSettings } from '@vault/settings-registry';
-import { sameFieldValue, taskKind, TaskWriter, writeTaskFields } from '../../src/tasks/task-writer.js';
+import { NotEditable, sameFieldValue, StaleEdit, taskKind, TaskWriter, writeNoteFields, writeTaskFields } from '../../src/tasks/task-writer.js';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
 import { fakeVault, frontmatterOf } from './fake-vault.js';
-import { TASK_SCHEMA, VAULT } from './fixtures.js';
+import { definedFields, PROJECT, TASK_SCHEMA, TYPES, VAULT } from './fixtures.js';
 
 function writerFor(vault: ReturnType<typeof fakeVault>, options: { schema?: TaskSchema | null; settings?: VaultSettings; typeKey?: string; ready?: boolean } = {}) {
   const notify = vi.fn();
@@ -464,5 +464,56 @@ describe('the writer completes a status change with the completed day (#841)', (
     expect(await make({ status: 'open' })).not.toHaveProperty('completedDate');
     expect(await make({})).not.toHaveProperty('completedDate');
     expect(await make({ status: 'done', completedDate: '2024-03-04' })).toMatchObject({ completedDate: '2024-03-04' });
+  });
+});
+
+describe('writeNoteFields: the fields of a note that is no task (#869)', () => {
+  const NOTE = '---\ntypes:\n  - project\nstatus: open\nsecret: keep\n---\n\nThe plan.\n';
+  const rule = { types: new Map([...TYPES, { ...PROJECT, name: 'task', fields: definedFields(TASK_SCHEMA.fields) }].map(type => [type.name, type])), wikiType: 'wiki', typeKey: 'types' };
+  const setup = (text = NOTE) => {
+    const vault = fakeVault({ 'Projects/Alpha.md': text }, ['Projects']);
+    const file = vault.app.vault.getAbstractFileByPath('Projects/Alpha.md') as never;
+    const write = (fields: Record<string, unknown>, seen: Record<string, unknown>, by = rule) =>
+      writeNoteFields(vault.app as never, file, fields, seen, taskKind('types', VAULT, 'UTC', new Date('2026-12-13T09:05:07Z')), by);
+    return { write, now: () => vault.notes.get('Projects/Alpha.md')! };
+  };
+
+  it('sets the fields its type defines, as they are given, and removes one for a null', async () => {
+    const { write, now } = setup();
+    await write({ status: null, context: ['work'], billable: true, starts: '2026-12-20' }, { status: 'open' });
+    expect(frontmatterOf(now())).toEqual({ types: ['project'], secret: 'keep', context: ['work'], billable: true, starts: '2026-12-20' });
+    expect(now().endsWith('---\n\nThe plan.\n')).toBe(true);
+  });
+
+  it('writes nothing at all when one of the fields is not one its type defines', async () => {
+    const { write, now } = setup();
+    for (const fields of [{ status: 'done', secret: 'x' }, { types: ['task'] }, { title: 'Beta' }]) {
+      await expect(write(fields, { status: 'open', secret: 'keep', types: ['project'] })).rejects.toThrow(NotEditable);
+    }
+    expect(now()).toBe(NOTE);
+  });
+
+  it('writes nothing to a note of no defined type, or one Engine writes, as the note is now', async () => {
+    for (const types of ['  - jotting', '  - wiki', '  - project\n  - wiki']) {
+      const text = NOTE.replace('  - project', types);
+      const { write, now } = setup(text);
+      await expect(write({ status: 'done' }, { status: 'open' })).rejects.toThrow(NotEditable);
+      expect(now()).toBe(text);
+    }
+    const bare = setup('The plan.\n');
+    await expect(bare.write({ status: 'done' }, {})).rejects.toThrow(NotEditable);
+    expect(bare.now()).toBe('The plan.\n');
+  });
+
+  it('writes nothing over a value changed elsewhere', async () => {
+    const { write, now } = setup();
+    await expect(write({ status: 'done' }, { status: 'in-progress' })).rejects.toThrow(StaleEdit);
+    expect(now()).toBe(NOTE);
+  });
+
+  it('a note that became a task meanwhile keeps its completed day, as any write of its status does', async () => {
+    const { write, now } = setup(NOTE.replace('  - project', '  - task'));
+    await write({ status: 'done' }, { status: 'open' });
+    expect(frontmatterOf(now())).toMatchObject({ status: 'done', completedDate: '2026-12-13' });
   });
 });

@@ -21,6 +21,8 @@ export interface InFlightBuild {
  */
 export class BackgroundBuilds {
   private readonly inFlight = new Map<string, InFlightBuild>();
+  /** Requests about a wiki that replied before their turn in the lane came (#874). */
+  private readonly waiting = new Set<{ readonly keys: readonly string[]; readonly build: InFlightBuild }>();
   /** How to record each in-flight build if shutdown cuts it off (#405). */
   private readonly interrupts = new Map<InFlightBuild, { label: string; record?: (detail: string) => void }>();
 
@@ -32,6 +34,25 @@ export class BackgroundBuilds {
   /** The build queued under `key`, if it is still queued or running. */
   get(key: string): InFlightBuild | undefined {
     return this.inFlight.get(key);
+  }
+
+  /** What curator-status shows as in progress under `key`: its build, else a request that still waits. */
+  pending(key: string): InFlightBuild | undefined {
+    return this.inFlight.get(key) ?? [...this.waiting].find(request => request.keys.includes(key))?.build;
+  }
+
+  /** Keep track of a request already queued in the lane whose call has replied (#874), until it settles.
+   *  It is no build and blocks none: the build it leads to is started from inside it. */
+  follow(keys: readonly string[], label: string, work: Promise<unknown>, interrupted: (detail: string) => void): void {
+    const request = { keys, build: { since: new Date().toISOString(), projectId: null } };
+    this.waiting.add(request);
+    this.interrupts.set(request.build, { label, record: interrupted });
+    this.keepAlive(work
+      .catch((err: unknown) => this.log(`${label} failed: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => {
+        this.waiting.delete(request);
+        this.interrupts.delete(request.build);
+      }), label);
   }
 
   /** Start `work` unless a build is already in flight under any of `keys` (every name the

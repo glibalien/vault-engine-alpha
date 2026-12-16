@@ -3614,6 +3614,50 @@ button.ref-list-chip-x:disabled {
   color: var(--st-blocked, var(--color-orange, #d9822b));
   border: 1px solid currentColor;
 }
+.vz-note-chip {
+  display: inline;
+  padding: 0 4px;
+  border-radius: 5px;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  background: var(--panel-2, var(--background-secondary));
+  --link-decoration: none;
+  --link-decoration-hover: none;
+}
+.vz-note-chip:hover {
+  background: var(--hover, var(--background-modifier-hover));
+  text-decoration: none;
+}
+.vz-note-chip > :is(a, button),
+.vz-note-chip > :is(a, button):hover {
+  text-decoration: none !important;
+}
+.vz-note-chip::before,
+.vz-note-chip::after {
+  font-size: 0.85em;
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-dim, var(--text-muted));
+}
+.vz-note-chip::before {
+  content: attr(data-icon) "\a0";
+}
+.vz-note-chip[data-detail]::after {
+  content: "\a0" attr(data-detail);
+}
+span.vz-note-chip {
+  white-space: nowrap;
+}
+span.vz-note-chip > * {
+  white-space: normal;
+}
+.cm-lineWrapping span.vz-note-chip > * {
+  white-space: break-spaces;
+}
 .vz-note-editor .viz-live-dot.is-unsaved {
   background: var(--st-progress);
 }
@@ -4634,13 +4678,17 @@ section.footnotes > h2.sr-only {
 
 /* src/styles.css */
 button.viz-ref,
-button.vz-chip-title {
+button.vz-chip-title,
+.vz-note-chip > button {
   box-shadow: none !important;
   background: transparent !important;
   border: none !important;
   border-radius: 0 !important;
   padding: 0 !important;
   height: auto !important;
+}
+.vz-note-chip > button.wl-ref {
+  color: var(--link) !important;
 }
 .workspace-leaf-content[data-type=vault-engine-view],
 .workspace-leaf-content[data-type=vault-chat-view],
@@ -5784,6 +5832,12 @@ p.ve-wiki-retained-action {
   gap: 14px;
   padding: 12px;
 }
+.vt-panel-name {
+  margin: 0;
+  font-size: var(--font-ui-medium, 1em);
+  font-weight: var(--font-semibold, 600);
+  color: var(--text-normal);
+}
 .vt-panel-own {
   display: flex;
   align-items: center;
@@ -5828,6 +5882,10 @@ p.ve-wiki-retained-action {
 .vt-panel-row {
   min-width: 0;
 }
+.vt-panel-row > .vz-note-chip,
+.vt-panel-row > .internal-link {
+  font-size: 0.92em;
+}
 .vt-panel-row .vz-chip,
 .vt-panel-own .vz-chip {
   max-width: 100%;
@@ -5844,6 +5902,21 @@ p.ve-wiki-retained-action {
 .vt-panel-row .vz-chip-title,
 .vt-panel-own .vz-chip-title {
   flex: 1 1 9em;
+}
+.vt-panel-icon {
+  font-size: 0.9em;
+}
+.vt-panel .vt-panel-more {
+  height: auto;
+  margin-block-start: 6px;
+  padding: 2px 8px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller, 0.8em);
+}
+.vt-panel .vt-panel-more:hover {
+  color: var(--text-normal);
 }
 .vt-panel-none {
   margin: 0;

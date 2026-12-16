@@ -83,6 +83,17 @@ export function fakeVault(initial: Record<string, string> = {}, folders: string[
       const byName = [...notes.keys()].find(path => stubFile(path).basename === clean.replace(/\.md$/, ''));
       return byName ? stubFile(byName) : null;
     },
+    /** As Obsidian: for each note, the notes the `[[links]]` in its text and frontmatter open. */
+    get resolvedLinks(): Record<string, Record<string, number>> {
+      return Object.fromEntries([...notes].map(([path, text]) => {
+        const counts: Record<string, number> = {};
+        for (const [, target] of text.matchAll(/\[\[([^\]|#]+)[^\]]*\]\]/g)) {
+          const opened = metadataCache.getFirstLinkpathDest(target!, path);
+          if (opened !== null) counts[opened.path] = (counts[opened.path] ?? 0) + 1;
+        }
+        return [path, counts];
+      }));
+    },
   };
   return { app: { vault, fileManager, metadataCache }, notes, dirs, unread };
 }

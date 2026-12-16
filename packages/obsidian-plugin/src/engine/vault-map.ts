@@ -3,9 +3,7 @@ import { connectEngine } from './transport.js';
 import { unwrapEnvelope } from './client.js';
 import type { CallFn } from './types.js';
 import type { VaultPluginSettings } from '../settings.js';
-
-/** How long a read of the map is reused, as for the project type (project-wikis.ts). */
-const TTL_MS = 10 * 60_000;
+import { ReadIndex } from './read-index.js';
 
 /** Engine's settings folder when it reports none (an Engine older than the vault map). */
 export const DEFAULT_SETTINGS_DIR = 'Settings';
@@ -60,100 +58,15 @@ export async function readVaultMapOver(settings: Pick<VaultPluginSettings, 'engi
 
 /**
  * The vault map, known without waiting: a reading-view post-processor and a view's presets can't
- * wait for Engine. Read in the background when stale and served as last known; until a read
- * succeeds, the map's defaults (today's names). A failed read keeps the last known map and waits
- * out the same interval. Views subscribe and re-render when a read changes it.
+ * wait for Engine. Read in the background when stale and served as last known (ReadIndex); until a
+ * read succeeds, the map's defaults (today's names). Views subscribe and re-render when a read
+ * changes it. When the Engine connection changes, the last known map stays until the new Engine
+ * answers, so open views keep their names rather than falling back to the defaults.
  */
-export class VaultMapIndex {
-  private map: VaultMap;
-  /** A read has succeeded: a stored copy is no longer taken (seed). */
-  private landed = false;
-  /** A stored copy was put in place (seed) and no read has replaced it. */
-  private seeded = false;
-  private readAt = -Infinity;
-  private loading: Promise<void> | null = null;
-  private generation = 0;
-  private readonly listeners = new Set<() => void>();
-
+export class VaultMapIndex extends ReadIndex<VaultMap> {
   /** `initial` is the map served until the first read lands: the defaults unless given. */
-  constructor(
-    private readonly read: () => Promise<VaultMap>,
-    private readonly now: () => number = Date.now,
-    initial: VaultMap = DEFAULT_VAULT_MAP,
-  ) {
-    this.map = initial;
-  }
-
-  /** The last known map. Pure, so a view can read it during render. */
-  readonly current = (): VaultMap => this.map;
-
-  /** Start a background read if the map is stale. */
-  refresh(): void {
-    void this.load();
-  }
-
-  /** The map, read first when stale. Never rejects: on failure, the last known map. */
-  async load(): Promise<VaultMap> {
-    if (this.now() - this.readAt >= TTL_MS) {
-      this.loading ??= this.fetch();
-      await this.loading;
-    }
-    return this.map;
-  }
-
-  /**
-   * Use a stored map (the plugin's last read, kept across restarts) until a read lands, so the
-   * vault's own names are known at once and when Engine can't be reached. Ignored once a read has
-   * landed: that is newer.
-   */
-  seed(map: VaultMap): void {
-    if (this.landed) return;
-    this.seeded = true;
-    this.set(map);
-  }
-
-  /** Whether the map was read from the current Engine connection (not a default or a stored copy). */
-  isRead(): boolean { return this.landed; }
-
-  /** Whether the map is this Engine's: read from it, or the copy kept from an earlier read. False
-   *  while it is still the defaults, and after the connection changed until the new Engine answers. */
-  isFromEngine(): boolean { return this.landed || this.seeded; }
-
-  /** Called whenever the map changes. Returns the unsubscribe. */
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
-  };
-
-  /**
-   * The Engine connection changed: read the map again now. A read still in flight from the old
-   * connection is dropped. Until the new read lands, the last known map stays, so open views keep
-   * their names rather than falling back to the defaults.
-   */
-  reset(): void {
-    this.generation++;
-    this.landed = false;
-    this.seeded = false;
-    this.readAt = -Infinity;
-    this.loading = null;
-    this.refresh();
-  }
-
-  private async fetch(): Promise<void> {
-    const generation = this.generation;
-    try {
-      const map = await this.read();
-      if (generation === this.generation) { this.landed = true; this.set(map); }
-    } catch { /* Keep the last known map. */ } finally {
-      // Success and failure both wait out the TTL: no hammering an unreachable Engine.
-      if (generation === this.generation) { this.readAt = this.now(); this.loading = null; }
-    }
-  }
-
-  private set(map: VaultMap): void {
-    if (JSON.stringify(map) === JSON.stringify(this.map)) return;
-    this.map = map;
-    for (const listener of [...this.listeners]) listener();
+  constructor(read: () => Promise<VaultMap>, now: () => number = Date.now, initial: VaultMap = DEFAULT_VAULT_MAP) {
+    super(read, initial, now);
   }
 }
 

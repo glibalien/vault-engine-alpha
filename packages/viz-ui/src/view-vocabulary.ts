@@ -1,8 +1,8 @@
 import type { Schema } from '@vault/query-core';
 
 /**
- * The names in Engine's vault map (`Settings/Vault.md`) that views read: the task kind, its status
- * field and values, and the date and priority fields. It is the subset of `VaultSettings`
+ * The names in Engine's vault map (`Settings/Vault.md`) that views read: the task, project and
+ * meeting kinds, their status fields and values, and the date and priority fields. It is the subset of `VaultSettings`
  * (@vault/settings-registry) the views need, so a host passes `vaultSettingsFrom(...)` as is.
  *
  * A kind or field that is null is none: what depends on it is off (no query, no write). A host
@@ -10,6 +10,8 @@ import type { Schema } from '@vault/query-core';
  */
 export interface ViewVocabulary {
   taskType: string | null;
+  projectType: string | null;
+  meetingType: string | null;
   taskStatusField: string | null;
   taskActiveStatuses: readonly string[];
   taskDoneStatuses: readonly string[];
@@ -20,6 +22,7 @@ export interface ViewVocabulary {
   taskTickStatus: string;
   /** The value unticking a task writes to its status field. */
   taskUntickStatus: string;
+  projectStatusField: string | null;
   projectActiveStatuses: readonly string[];
   projectDoneStatuses: readonly string[];
   projectBlockedStatuses: readonly string[];
@@ -40,6 +43,8 @@ export interface ViewVocabulary {
 /** The vault map's defaults: the names the views used before the map existed. */
 export const DEFAULT_VIEW_VOCABULARY: ViewVocabulary = {
   taskType: 'task',
+  projectType: 'project',
+  meetingType: 'meeting',
   taskStatusField: 'status',
   taskActiveStatuses: ['open', 'in-progress'],
   taskDoneStatuses: ['done'],
@@ -48,6 +53,7 @@ export const DEFAULT_VIEW_VOCABULARY: ViewVocabulary = {
   taskIgnoredStatuses: ['dropped'],
   taskTickStatus: 'done',
   taskUntickStatus: 'open',
+  projectStatusField: 'status',
   projectActiveStatuses: ['open', 'in-progress'],
   projectDoneStatuses: ['done'],
   projectBlockedStatuses: ['blocked'],

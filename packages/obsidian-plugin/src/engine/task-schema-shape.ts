@@ -5,6 +5,9 @@ import type { CallFn } from './types.js';
  * The task kind's schema as the plugin's task tools read it (#814): the fields a task has, in
  * Engine's order, with what each takes and its default. Read with `describe-schema`, the tool an
  * AI caller has, and kept as last known so a task can be made while Engine can't be reached.
+ *
+ * The fields of every other type are read the same way (#869, note-types.ts), so a field is one
+ * thing whatever note it is on.
  */
 
 export type TaskFieldType = 'string' | 'number' | 'date' | 'boolean' | 'reference' | 'enum' | 'list';
@@ -75,11 +78,11 @@ export function taskSchemaFrom(type: string, data: unknown): TaskSchema {
   };
 }
 
-/** A schema as the plugin stored it (last-known.ts), checked field by field; null when it is not one. */
-export function storedTaskSchema(raw: unknown): TaskSchema | null {
-  if (!isRecord(raw) || typeof raw['type'] !== 'string' || raw['type'] === '' || !Array.isArray(raw['fields'])) return null;
+/** A list of fields as the plugin stored it (last-known.ts), checked one by one; null when it is not one. */
+export function storedFields(raw: unknown): TaskField[] | null {
+  if (!Array.isArray(raw)) return null;
   const fields: TaskField[] = [];
-  for (const item of raw['fields']) {
+  for (const item of raw) {
     if (!isRecord(item) || typeof item['name'] !== 'string' || item['name'] === '') return null;
     const type = fieldType(item['type']);
     if (type === null) return null;
@@ -95,6 +98,14 @@ export function storedTaskSchema(raw: unknown): TaskSchema | null {
       label: textOrNull(item['label']),
     });
   }
+  return fields;
+}
+
+/** A schema as the plugin stored it (last-known.ts), checked field by field; null when it is not one. */
+export function storedTaskSchema(raw: unknown): TaskSchema | null {
+  if (!isRecord(raw) || typeof raw['type'] !== 'string' || raw['type'] === '') return null;
+  const fields = storedFields(raw['fields']);
+  if (fields === null) return null;
   return { type: raw['type'], directory: textOrNull(raw['directory']), filenameTemplate: textOrNull(raw['filenameTemplate']), fields };
 }
 

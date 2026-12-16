@@ -18,8 +18,10 @@ export type WikiCreateCheck =
   | WikiCreateRefusal;
 
 export type WikiCreateStart =
-  /** Registered, and its first build is queued; or a build was already queued or running. */
-  | { status: 'queued' | 'in_progress' }
+  /** Registered, and its first build is queued; or a build was already queued or running.
+   *  `waiting` (#874): other work holds the Curator, so nothing has been checked or registered yet. */
+  | { status: 'queued'; waiting?: true }
+  | { status: 'in_progress' }
   /** Registered, and no first build was needed: its pages were built before. */
   | { status: 'registered' }
   /** It already had a wiki and needed no build. After a `renamed` check, its registration has moved
@@ -35,8 +37,8 @@ export type WikiCreateApi = {
   /** Free: a dry run, with no writes or model calls. `ref` names the project note: its title, path
    *  or node id. A path or id can't be mistaken for a namesake in another folder. */
   check(ref: string): Promise<WikiCreateCheck>;
-  /** Registers the wiki (free) and queues its first build (paid). A repeat while that build is
-   *  queued or running starts nothing. */
+  /** Registers the wiki (free) and queues its first build (paid), of a paused wiki too, which stays
+   *  paused. A repeat while that build is queued or running starts nothing. */
   start(ref: string): Promise<WikiCreateStart>;
 };
 

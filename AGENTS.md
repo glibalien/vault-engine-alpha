@@ -79,18 +79,26 @@ shared library when it is genuinely shared. Do not introduce a new package for o
   extraction where its package guidance explicitly permits it.
 - Curator and other clients mutate vault state only through Engine MCP tools, never by
   editing vault Markdown or the Engine SQLite database directly. One exception, the owner's
-  (2026-12-12, #564; widened 2026-12-13, #814): the Obsidian plugin runs inside Obsidian, and
-  its task tools write task notes there (as task plugins do) so tasks work when Engine can't be
-  reached. They make a task note, edit a task note's frontmatter and text, rename it, and put a
-  link where a converted line was. Engine indexes those as ordinary note edits. Every one of
-  those file writes is in one module, `packages/obsidian-plugin/src/tasks/task-writer.ts`, and
-  a test (`test/writes.test.ts`) fails when another module of the plugin writes to the vault.
-  Nothing else in the plugin writes Markdown, and task tools write nothing but task notes: the
-  writer checks the note is a task as it writes, and leaves one that is not. The exception is
+  (2026-12-12, #564; widened 2026-12-13, #814, and 2026-12-15, #869): the Obsidian plugin runs
+  inside Obsidian, and writes two things there (as task plugins do) so they work when Engine
+  can't be reached.
+  - **Task notes.** Its task tools make a task note, edit a task note's frontmatter and text,
+    rename it, and put a link where a converted line was.
+  - **The fields of any other note**, from a chip in a note or in the related-notes panel beside
+    it: only the fields the schemas of the
+    note's types define, on a note that exists and has such a type. Never its text, its name or
+    its types, never a new note, and nothing on a page Engine writes (a wiki page, or any type
+    whose schema is marked `engine_managed`).
+
+  Engine indexes those as ordinary note edits. Every one of those file writes is in one module,
+  `packages/obsidian-plugin/src/tasks/task-writer.ts`, and a test (`test/writes.test.ts`) fails
+  when another module of the plugin writes to the vault. Nothing else in the plugin writes
+  Markdown: the writer checks what the note is as it writes, leaves one that is not a task (or
+  has no such field) alone, and never writes over a value its caller did not see. The exception is
   for the editor and its side tools only (the owner's line, 2026-12-13, #840: what reads the
   note writes the note, what reads Engine writes through Engine). A pane that shows Engine's
-  data, such as Boards and chat, changes a task through Engine's tools, the task chips drawn in
-  it included; the same test fails when such a pane is handed the chips that write the note.
+  data, such as Boards and chat, changes a note through Engine's tools, the chips drawn in it
+  included; the same test fails when such a pane is handed the chips that write the note.
 - Preserve public MCP contracts across Engine, Contract, Curator, Obsidian, and shared UI.
   When changing a wire type or tool envelope, trace and test every consumer.
 - Do not use the deprecated standalone `<owner-home>/projects/vault-curator` or

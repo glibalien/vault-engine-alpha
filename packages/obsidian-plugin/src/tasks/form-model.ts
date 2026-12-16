@@ -1,4 +1,7 @@
 import type { VaultSettings } from '@vault/settings-registry';
+import { choicesStandTogether } from '@vault/contract';
+import { linkName, parseDayKey, type ViewVocabulary } from '@vault/viz-ui';
+import type { EditableField } from '../engine/note-types.js';
 import type { TaskField, TaskSchema } from '../engine/task-schema.js';
 import { resolveDefault, type DayTimeParts } from './day-time.js';
 import { isEmptyValue, taskFileName, writtenValue } from './new-task.js';
@@ -7,13 +10,18 @@ import { isEmptyValue, taskFileName, writtenValue } from './new-task.js';
  * The task dialog's form (#814), worked out from the task kind's schema so it fits any vault's
  * task fields: which control each field gets, what a new task starts with, what stops a save, and
  * which fields an edit changed. Pure; TaskForm.tsx draws it and task-modal.ts saves it.
+ *
+ * A note of any other type has the same form of its own type's fields (#869, noteFormModel), which
+ * the "Edit fields" dialog draws and a chip's menu takes its quick choices from.
  */
 
 /** Every control says whether its field is required: one that is cannot be saved empty. */
 export type FormControl = { field: string; label: string; required: boolean } & (
   | { kind: 'choice'; options: string[] }
-  | { kind: 'choices'; options: string[] }
-  | { kind: 'day' }
+  /** `sets`: the options that can stand together, when not all of them can (EditableField). */
+  | { kind: 'choices'; options: string[]; sets?: ReadonlyArray<readonly string[]> }
+  /** `linked`: the day is held as a link to its daily note (`[[2026-12-15]]`). */
+  | { kind: 'day'; linked?: true }
   | { kind: 'link'; target: string | null; many: boolean }
   | { kind: 'words' }
   | { kind: 'text' | 'number' | 'yesno' }
@@ -37,16 +45,31 @@ export function fieldLabel(field: Pick<TaskField, 'name' | 'label'>): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function controlFor(field: TaskField): FormControl {
+/** Whether a link field links to the daily note of a day: its schema fills it in with today's, by
+ *  name (`$now`, or `$now:YYYY-MM-DD`, which is the same). To a person such a field is a day. */
+const isLinkedDay = (field: TaskField): boolean => field.type === 'reference' && (field.defaultValue === '$now' || field.defaultValue === '$now:YYYY-MM-DD');
+
+/** A day's daily note as a link field holds it: `[[2026-12-15]]`. */
+export const dayLink = (day: string): string => `[[${day}]]`;
+
+/** The day a linked-day field holds, YYYY-MM-DD: a link to the note a day names, or the day as text.
+ *  Null for nothing, and for a link to any other note. */
+export function linkedDay(raw: unknown): string | null {
+  const text = asText(raw).trim();
+  const name = linkName((/^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(text)?.[1] ?? text).trim());
+  return /^\d{4}-\d{2}-\d{2}$/.test(name) ? parseDayKey(name) : null;
+}
+
+function controlFor(field: EditableField): FormControl {
   const base = { field: field.name, label: fieldLabel(field), required: field.required };
   switch (field.type) {
     case 'enum': return { kind: 'choice', ...base, options: field.enumValues ?? [] };
     case 'date': return { kind: 'day', ...base };
-    case 'reference': return { kind: 'link', ...base, target: field.referenceTarget, many: false };
+    case 'reference': return isLinkedDay(field) ? { kind: 'day', ...base, linked: true } : { kind: 'link', ...base, target: field.referenceTarget, many: false };
     case 'boolean': return { kind: 'yesno', ...base };
     case 'number': return { kind: 'number', ...base };
     case 'list':
-      if (field.listItemType === 'enum') return { kind: 'choices', ...base, options: field.enumValues ?? [] };
+      if (field.listItemType === 'enum') return { kind: 'choices', ...base, options: field.enumValues ?? [], ...(field.choiceSets ? { sets: field.choiceSets } : {}) };
       if (field.listItemType === 'reference') return { kind: 'link', ...base, target: field.referenceTarget, many: true };
       return { kind: 'words', ...base };
     default: return { kind: 'text', ...base };
@@ -73,6 +96,28 @@ export function taskFormModel(schema: TaskSchema, v: VaultSettings): TaskFormMod
   return { top, rest };
 }
 
+/** A default that says when a note was made or its file changed: a time of day, or the file's own
+ *  times. A field filled in with today alone is not one: a meeting's day starts as today too. */
+function isMadeStamp(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  return /^\$(?:ctime|mtime)(?::|$)/.test(value) || (value.startsWith('$now:') && /HH|mm|ss/.test(value.replace(/\[[^\]]*\]/g, '')));
+}
+
+/**
+ * The form for a note that is no task (#869), from the fields its types define. On top, the ones the
+ * vault map has a meaning for: the status, the priority and the days. Then the others in the
+ * schema's order, without the time stamps nobody fills in by hand.
+ */
+export function noteFormModel(fields: readonly EditableField[], v: ViewVocabulary): TaskFormModel {
+  const byName = new Map(fields.map(field => [field.name, field]));
+  const topNames = [...new Set([v.projectStatusField, v.taskStatusField, v.priorityField, v.dateField, v.scheduledField, v.dueField]
+    .filter((name): name is string => name !== null && byName.has(name) && !isMadeStamp(byName.get(name)!.defaultValue)))];
+  return {
+    top: topNames.map(name => controlFor(byName.get(name)!)),
+    rest: fields.filter(field => !topNames.includes(field.name) && !isMadeStamp(field.defaultValue)).map(controlFor),
+  };
+}
+
 export const formControls = (model: TaskFormModel): FormControl[] => [...model.top, ...model.rest];
 
 /** An unquoted `[[A]]` as YAML reads it: a one-item list holding a one-item list of text. */
@@ -97,13 +142,19 @@ function asYesNo(raw: unknown): 'yes' | 'no' | '' {
 }
 
 /** A control's value read from a note's field, as the form holds it. */
-function formValue(control: FormControl, raw: unknown): unknown {
+export function formValue(control: FormControl, raw: unknown): unknown {
   switch (control.kind) {
     case 'choices': case 'words': return asList(raw);
     case 'link': return control.many ? asList(raw) : asText(raw);
     case 'yesno': return asYesNo(raw);
     default: return asText(raw);
   }
+}
+
+/** Whether a choice can be added to the ones picked. Not when they could stand together before and
+ *  would not after: Engine refuses such a list. A list that is wrong already is the user's to mend. */
+export function canAdd(control: FormControl & { kind: 'choices' }, picked: readonly string[], choice: string): boolean {
+  return control.sets === undefined || !choicesStandTogether(picked, control.sets) || choicesStandTogether([...picked, choice], control.sets);
 }
 
 /** The form's values for an existing note, from its frontmatter. */
@@ -141,12 +192,19 @@ export function givenFields(model: TaskFormModel, values: FormValues): Record<st
 
 /** What stops a save, in words; empty when nothing does. */
 export function formProblems(title: string, values: FormValues, model: TaskFormModel): string[] {
+  return [...(taskFileName(title) === '' ? ['A task needs a title.'] : []), ...fieldProblems(values, model)];
+}
+
+/**
+ * What stops a save of the fields alone. Engine refuses a note without a field its kind requires,
+ * so the form does first. With `before`, the values the note had, only for a field this form
+ * emptied: a note that never had it can still have its other fields set.
+ */
+export function fieldProblems(values: FormValues, model: TaskFormModel, before?: FormValues): string[] {
   const problems: string[] = [];
-  if (taskFileName(title) === '') problems.push('A task needs a title.');
   for (const control of formControls(model)) {
     const value = values[control.field];
-    // Engine refuses a note without a field its kind requires, so the form does first.
-    if (control.required && isEmptyValue(value)) problems.push(`${control.label} needs a value.`);
+    if (control.required && isEmptyValue(value) && !(before && isEmptyValue(before[control.field]))) problems.push(`${control.label} needs a value.`);
     if (control.kind === 'number' && !isEmptyValue(value) && !Number.isFinite(Number(value))) problems.push(`${control.label} needs a number.`);
   }
   return problems;
@@ -165,7 +223,7 @@ function comparable(control: FormControl, value: unknown): string {
  * an untouched form writes nothing.
  */
 export function changedFields(
-  schema: TaskSchema, model: TaskFormModel, before: FormValues, after: FormValues,
+  schema: { readonly fields: readonly TaskField[] }, model: TaskFormModel, before: FormValues, after: FormValues,
 ): Record<string, unknown> {
   const byName = new Map(schema.fields.map(field => [field.name, field]));
   const changed: Record<string, unknown> = {};

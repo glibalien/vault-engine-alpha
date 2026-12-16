@@ -62,6 +62,7 @@ import { runOrgSweep } from '../src/org-sweep.js';
 import { runReconcile } from '../src/reconcile.js';
 import { runSweep, curateOne, curateTopicTimed, requestWikiPage, triggerCuration, createProjectWiki, createOrUpdateWiki, removeWiki, startOnDemandCuration } from '../src/core.js';
 import { BackgroundBuilds } from '../src/background-builds.js';
+import { makeCuratorStatusHandler } from '../src/tools/curator-status.js';
 import { resolveWikiOutputPolicy, wikiOutputPolicyHash } from '../src/wiki-output-policy.js';
 import type { LlmClient } from '../src/llm/types.js';
 import { CurationQueue } from '../src/queue.js';
@@ -769,6 +770,116 @@ describe('project wiki enrollment', () => {
     expect(readDeferredCreates(db, 'Atlas')).toBeNull();
     expect(getWikiRoot(db, 'Atlas')).toBeUndefined();
     db.close();
+  });
+
+  describe('a create behind other work replies that it is queued (#874)', () => {
+    /** The nightly memory sweep holds the lane until released. */
+    function busyLane() {
+      const base = enrollmentDeps();
+      // As the Engine does: the home one create writes is there for the next.
+      base.engine.wikiCreateHome.mockImplementation(async () => {
+        base.engine.projectEvidence.mockImplementation(async () => projectEvidence({ id: 'home-1', version: 1 }));
+        return { node_id: 'home-1', created: true };
+      });
+      const kept: Promise<unknown>[] = [];
+      const builds = new BackgroundBuilds((work) => { kept.push(work); });
+      const d: CoreDeps = { ...base.d, builds, replyWaitMs: 5 };
+      let release!: () => void;
+      const sweep = d.queue.enqueue('memory-sweep', () => new Promise<void>((r) => { release = r; }));
+      const finish = async () => {
+        await Promise.resolve();
+        release();
+        await sweep;
+        for (let i = 0; i < kept.length; i++) await kept[i];
+      };
+      return { ...base, d, builds, finish };
+    }
+    const errors = (db: Database.Database) => db.prepare("SELECT project, error FROM runs WHERE outcome = 'error'").all();
+
+    it('names the work ahead, shows as in progress, and registers and builds on its turn', async () => {
+      const { db, engine, d, finish } = busyLane();
+      expect(await createProjectWiki(d, { project: 'Projects/Atlas.md', dryRun: false, by: 'client-1' })).toEqual({ ok: true, project: 'Atlas',
+        project_id: null, dry_run: false, created: false, home_created: false, first_build: 'queued', waiting_for: 'memory-sweep',
+        detail: expect.stringMatching(/^queued behind other work in the Curator \(now: memory-sweep\)\. Nothing has been checked or changed yet/) });
+      expect(getWikiRoot(db, 'Atlas')).toBeUndefined();
+      expect(engine.projectEvidence).not.toHaveBeenCalled(); // a slow Engine can't hold the reply up
+      // What the dialog reads when it is opened again: by the title, though the call gave the path.
+      const status = await makeCuratorStatusHandler(d, new Date())({ project: 'Atlas', limit: 1, window_hours: 1 } as never,
+        { authInfo: { scopes: ['curate:read'] } } as never);
+      expect(JSON.parse(status.content[0]!.text)).toMatchObject({ kind: null, in_progress: { since: expect.any(String) }, queue: { current: 'memory-sweep' } });
+      await finish();
+      expect(getWikiRoot(db, 'Atlas')).toMatchObject({ kind: 'project', root_node_id: 'p-1', created_by: 'client-1' });
+      expect(engine.wikiCreateHome).toHaveBeenCalledTimes(1);
+      expect(curateProject).toHaveBeenCalledTimes(1);
+      expect(d.builds!.pending('project:Atlas')).toBeUndefined();
+      db.close();
+    });
+
+    it('builds a paused wiki once when asked to with the create, and says so when it wasn\'t', async () => {
+      for (const buildIfPaused of [true, false]) {
+        (curateProject as Mock).mockClear();
+        const { db, d, finish } = busyLane();
+        setPaused(db, 'Atlas', true, 'tester', '2026-10-31T00:00:00Z');
+        expect(await createProjectWiki(d, { project: 'Atlas', dryRun: false, buildIfPaused })).toMatchObject({ ok: true, waiting_for: 'memory-sweep' });
+        await finish();
+        expect(getWikiRoot(db, 'Atlas')?.kind).toBe('project');
+        expect(isPaused(db, 'Atlas')).toBe(true);
+        expect(curateProject).toHaveBeenCalledTimes(buildIfPaused ? 1 : 0);
+        expect(errors(db)).toEqual(buildIfPaused ? [] : [{ project: 'Atlas', error: 'the wiki is registered, but its first build did not run: paused' }]);
+        db.close();
+      }
+    });
+
+    it('records what goes wrong on its turn, since its caller has gone', async () => {
+      const taken = busyLane();
+      registerWikiRoot(taken.db, { root_title: 'Atlas', root_node_id: 'topic-1', kind: 'topic', source: 'vault', cadence: null,
+        brief: null, created_at: '2026-10-01T00:00:00Z', created_by: null });
+      expect(await createProjectWiki(taken.d, { project: 'Atlas', dryRun: false })).toMatchObject({ ok: true, waiting_for: 'memory-sweep' });
+      await taken.finish();
+      expect(errors(taken.db)).toEqual([{ project: 'Atlas', error: 'NOT_APPLIED: "Atlas" is already a topic wiki' }]);
+
+      const homeless = busyLane();
+      homeless.engine.wikiCreateHome.mockRejectedValueOnce(new Error('engine busy'));
+      await createProjectWiki(homeless.d, { project: 'Atlas', dryRun: false });
+      await homeless.finish();
+      expect(errors(homeless.db)).toEqual([{ project: 'Atlas', error: expect.stringMatching(/^"Atlas" is registered, but its empty home could not be written/) }]);
+
+      const unknown = busyLane();
+      unknown.engine.projectEvidence.mockRejectedValue(new Error('not found'));
+      await createProjectWiki(unknown.d, { project: 'Projects/Ghost.md', dryRun: false });
+      await unknown.finish();
+      expect(errors(unknown.db)).toEqual([{ project: 'Ghost', error: 'NOT_APPLIED: No project note matches "Projects/Ghost.md": not found' }]);
+
+      const cut = busyLane();
+      await createProjectWiki(cut.d, { project: 'Atlas', dryRun: false });
+      expect(cut.builds.interruptAll('interrupted: the Curator shut down')).toEqual(['queued request for the wiki of Atlas']);
+      expect(errors(cut.db)).toEqual([{ project: 'Atlas', error: 'NOT_APPLIED: interrupted: the Curator shut down' }]);
+      await cut.finish();
+      for (const f of [taken, homeless, unknown, cut]) f.db.close();
+    });
+
+    it('keeps the order of requests: a removal between two creates, and one build of both', async () => {
+      const { db, d, finish } = busyLane();
+      await createProjectWiki(d, { project: 'Atlas', dryRun: false });
+      const removal = removeWiki(d, { topic: 'Atlas' });
+      await createProjectWiki(d, { project: 'p-1', dryRun: false });
+      await finish();
+      expect(await removal).toMatchObject({ ok: true, removed: true });
+      expect(projectWikiRoots(db).map(root => root.root_title)).toEqual(['Atlas']);
+      expect(curateProject).toHaveBeenCalledTimes(1);
+      db.close();
+    });
+
+    it('gives its own answer when its turn comes soon', async () => {
+      const { db, d, finish } = busyLane();
+      d.replyWaitMs = 2_000;
+      const pending = createProjectWiki(d, { project: 'Atlas', dryRun: false });
+      await finish();
+      const res = await pending;
+      expect(res).toMatchObject({ ok: true, created: true, first_build: 'queued' });
+      expect(res).not.toHaveProperty('waiting_for');
+      db.close();
+    });
   });
 
   describe('builds that run after the reply (#284)', () => {

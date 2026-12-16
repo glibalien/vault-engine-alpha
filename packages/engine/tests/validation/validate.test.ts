@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { choicesStandTogether } from '@vault/contract';
 import { validateProposedState } from '../../src/validation/validate.js';
 import type {
   GlobalFieldDefinition,
@@ -884,5 +885,21 @@ describe('validateProposedState', () => {
     const details = issue.details as TypeMismatchDetails;
     expect(details.expected_type).toBe('boolean');
     expect(details.provided_type).toBe('string');
+  });
+});
+
+// ── Choices on a note of several types ───────────────────────────────────
+
+describe('a list of choices whose types each list their own', () => {
+  it('is accepted exactly when the choices can stand together by the shared rule the Obsidian plugin offers them by (#869)', () => {
+    const perType = [['a', 'b', 'shared'], ['c', 'shared']];
+    const claims = new Map(perType.map((enum_values_override, i) => [`t${i}`, [claim({ schema_name: `t${i}`, field: 'context', enum_values_override })]]));
+    const fields = new Map([['context', gf({ name: 'context', field_type: 'list', list_item_type: 'enum', enum_values: ['a'], overrides_allowed: { enum_values: true } })]]);
+    const all = ['a', 'b', 'c', 'shared', 'x'];
+    for (let picked = 1; picked < 2 ** all.length; picked++) {
+      const choices = all.filter((_, i) => picked & (1 << i));
+      const accepted = validateProposedState({ context: choices }, ['t0', 't1'], claims, fields).valid;
+      expect([choices, accepted]).toEqual([choices, choicesStandTogether(choices, perType)]);
+    }
   });
 });

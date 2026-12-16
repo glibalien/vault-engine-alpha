@@ -88,8 +88,17 @@ This registers the project, writes an empty home page with its live task section
 call), then runs the first curation within the daily budget. If the budget is already spent, or
 the wiki was already paused (a pause is kept by title, so it outlives a removed wiki), the empty
 home stays; build it later with `curate-project-wiki` and `force: true`, which leaves a paused
-wiki paused. Scheduled sweeps build it only while `wikiReconciliationMode` is `live` and the
+wiki paused. The MCP tool's `build_if_paused` runs that first build with the create, and the wiki
+stays paused. Scheduled sweeps build it only while `wikiReconciliationMode` is `live` and the
 wiki isn't paused. Add `--dry-run` to see what would happen.
+
+Curator does one thing at a time, so the tool's create can come while other work runs: another
+wiki's build, or the nightly memory sweep. The call then replies within a couple of seconds that it
+is queued, and `waiting_for` names that work (#874). Nothing is checked or registered until its turn
+comes; `dry_run` checks at any time. Until then `curator-status` with `project` shows it in progress.
+If it is refused or fails on its turn, that is recorded as a run whose error starts with
+`NOT_APPLIED`. A queued create is kept in memory, so a crash loses it (#873).
+`create-or-update-wiki` works the same way.
 
 You can also ask for one in the project note itself, with no tool or CLI: add `wiki: true` to
 its frontmatter.
@@ -187,10 +196,10 @@ Curator exposes these tools:
 | Tool | Scope | Purpose |
 | --- | --- | --- |
 | `curator-status` | `curate:read` | Read run history, queue state, wiki controls, topics, spend, silent fallbacks (`fallbacks`), and server health. A run's `topology` is large, so ask for one with `topology_run_id`. `project` returns just that wiki, small enough to poll while it rebuilds, with `kind` (`project`, `topic` or null), `root_node_id` and a topic's `source` |
-| `create-project-wiki` | `curate:trigger` | Start keeping a wiki for a project: empty home, then its first curation, queued so the call replies at once. `wiki: true` on the project note does the same within 15 minutes |
+| `create-project-wiki` | `curate:trigger` | Start keeping a wiki for a project: empty home, then its first curation, queued so the call replies at once. `waiting_for` in the reply: the create itself is queued behind that work. `build_if_paused` runs a paused wiki's first build. `wiki: true` on the project note does the same within 15 minutes |
 | `curate-project-wiki` | `curate:trigger` | Preview or curate one project wiki or one topic wiki (by its name), or process all active project wikis. Live runs are queued and the call replies at once; `curator-status` shows the outcome |
 | `reconcile-wiki-pages` | `curate:trigger` | Audit or reconcile the page topology for one exact project or registered topic; defaults to dry-run |
-| `create-or-update-wiki` | `curate:trigger` | Create or update a standalone topic wiki with vault or `vault+web` evidence. A create, or a change that rebuilds the wiki, is queued so the call replies at once; `curator-status` shows the outcome. `paused: true` on a create builds it once, then keeps it paused |
+| `create-or-update-wiki` | `curate:trigger` | Create or update a standalone topic wiki with vault or `vault+web` evidence. A create, or a change that rebuilds the wiki, is queued so the call replies at once; `curator-status` shows the outcome. `waiting_for` in the reply: the create or change itself is queued behind that work. `paused: true` on a create builds it once, then keeps it paused |
 | `propose-topic-wiki` | `curate:trigger` | Propose a topic wiki from one note: the topic it implies, a brief, a confidence, alternatives and any matching wiki, with ready `create-or-update-wiki` arguments. One paid call on the wiki planning model; creates nothing |
 | `remove-wiki` | `curate:trigger` | Stop curating a topic or project wiki without deleting its vault pages. For a project, also removes `wiki: true` from its note |
 | `request-wiki-page` | `curate:trigger` | Create a named sub-page immediately or queue it for the next full run |

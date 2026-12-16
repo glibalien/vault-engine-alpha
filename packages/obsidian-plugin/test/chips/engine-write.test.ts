@@ -48,4 +48,22 @@ describe('a chip\'s change through Engine, in two steps (#840)', () => {
     await expect(refused.writer.write(NOTE, { status: 'maybe' })).rejects.toThrow('status must be one of open, done');
     await expect(engine({ ok: false, warnings: [] }).writer.write(NOTE, { status: 'x' })).rejects.toThrow('Engine refused the change');
   });
+
+  it("says which value Engine refused, and why, when it names them", async () => {
+    const details = { issues: [
+      { code: 'REQUIRED_MISSING', field: 'context', message: 'Required field "context" is missing', severity: 'error' },
+      { code: 'UNKNOWN_FIELD', field: 'x', message: 'a note about x', severity: 'warning' },
+      { code: 'ENUM_INVALID', field: 'size', message: 'size must be small or large', severity: 'error' },
+    ] };
+    const refused = engine({ ok: false, error: { code: 'VALIDATION_FAILED', message: 'Validation failed with 2 error(s)', details }, warnings: [] });
+    await expect(refused.writer.write(NOTE, { size: 'huge' })).rejects.toThrow('Required field "context" is missing. size must be small or large');
+    const bare = engine({ ok: false, error: { code: 'VALIDATION_FAILED', message: 'Validation failed', details: { issues: [] } }, warnings: [] });
+    await expect(bare.writer.write(NOTE, { size: 'huge' })).rejects.toThrow('Validation failed');
+  });
+
+  it('writes a list and a yes/no as they are', async () => {
+    const { call, writer } = engine({ ok: true, data: {}, warnings: [] });
+    await writer.write(NOTE, { context: ['work'], billable: false });
+    expect(call.mock.calls[0]![0].arguments['set_fields']).toEqual({ context: ['work'], billable: false });
+  });
 });

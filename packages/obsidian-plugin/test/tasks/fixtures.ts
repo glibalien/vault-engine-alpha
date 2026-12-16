@@ -1,4 +1,5 @@
 import { vaultSettingsFrom, type VaultSettings } from '@vault/settings-registry';
+import type { DefinedField, DefinedType } from '../../src/engine/note-types.js';
 import type { TaskField, TaskSchema } from '../../src/engine/task-schema.js';
 
 const field = (name: string, type: TaskField['type'], more: Partial<TaskField> = {}): TaskField =>
@@ -24,6 +25,34 @@ export const TASK_SCHEMA: TaskSchema = {
     field('blockedBy', 'list', { listItemType: 'reference', referenceTarget: 'task' }),
   ],
 };
+
+/** Fields as a type has them that says nothing of its own over the vault's. */
+export const definedFields = (fields: readonly TaskField[]): DefinedField[] =>
+  fields.map(of => ({ ...of, requiredOverride: null, requiredByDefault: of.required }));
+
+const type = (name: string, icon: string, fields: TaskField[], managed = false): DefinedType =>
+  ({ name, label: name.charAt(0).toUpperCase() + name.slice(1), icon, managed, fields: definedFields(fields) });
+
+/** Other types as such a vault defines them (#869): one with every kind of field, one with its day a
+ *  link to a daily note, one with no fields, and one Engine writes. */
+export const PROJECT = type('project', '🎯', [
+  field('people', 'list', { listItemType: 'reference', referenceTarget: 'person' }),
+  field('status', 'enum', { defaultValue: 'open', enumValues: ['open', 'in-progress', 'done'] }),
+  field('context', 'list', { required: true, listItemType: 'enum', enumValues: ['work', 'personal'] }),
+  field('size', 'enum', { enumValues: ['small', 'large'] }),
+  field('billable', 'boolean'),
+  field('starts', 'date'),
+  field('budget', 'number'),
+  field('created', 'date', { defaultValue: '$ctime' }),
+  field('tags', 'list', { listItemType: 'string' }),
+]);
+export const MEETING = type('meeting', '📅', [
+  field('project', 'list', { listItemType: 'reference', referenceTarget: 'project' }),
+  field('date', 'reference', { required: true, defaultValue: '$now:YYYY-MM-DD', referenceTarget: 'daily-note' }),
+]);
+export const PERSON = type('person', '👤', []);
+export const WIKI = type('wiki', '◇', [], true);
+export const TYPES: DefinedType[] = [PROJECT, MEETING, PERSON, WIKI];
 
 /** The same kind as `describe-schema` answers it. */
 export const DESCRIBE_TASK = {

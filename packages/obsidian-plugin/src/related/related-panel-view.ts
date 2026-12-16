@@ -2,12 +2,14 @@ import { ItemView, TFile, type WorkspaceLeaf } from 'obsidian';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type VaultEnginePlugin from '../main.js';
-import { TaskPanel } from './TaskPanel.js';
+import { RelatedPanel } from './RelatedPanel.js';
 
-export const VIEW_TYPE_TASK_PANEL = 'vault-task-panel';
+/** Its name from when it listed only tasks (#814): saved layouts hold the panel under it. */
+export const VIEW_TYPE_RELATED_PANEL = 'vault-task-panel';
 
-/** The task panel's sidebar view (#814). It follows the note being edited, as the wiki panel does. */
-export class TaskPanelView extends ItemView {
+/** The related-notes panel's sidebar view (#814, #870). It follows the note being edited, as the wiki
+ *  panel does. */
+export class RelatedPanelView extends ItemView {
   private root: Root | null = null;
   private path: string | null = null;
 
@@ -15,9 +17,9 @@ export class TaskPanelView extends ItemView {
     super(leaf);
   }
 
-  getViewType(): string { return VIEW_TYPE_TASK_PANEL; }
-  getDisplayText(): string { return 'Tasks'; }
-  getIcon(): string { return 'list-checks'; }
+  getViewType(): string { return VIEW_TYPE_RELATED_PANEL; }
+  getDisplayText(): string { return 'Related notes'; }
+  getIcon(): string { return 'network'; }
 
   async onOpen(): Promise<void> {
     this.contentEl.classList.add('vt-panel-view');
@@ -28,6 +30,8 @@ export class TaskPanelView extends ItemView {
       if (oldPath === this.path) { this.path = file.path; this.draw(); }
     }));
     this.path = this.plugin.activeNotePath() ?? this.path;
+    // The lists are by type, whatever the setting for chips says: what the types are is read for them.
+    this.plugin.noteTypes.refresh();
     this.draw();
   }
 
@@ -36,7 +40,7 @@ export class TaskPanelView extends ItemView {
     this.root = null;
   }
 
-  /** Show the tasks of the note now being edited. Focusing a sidebar changes nothing. */
+  /** Show the notes related to the note now being edited. Focusing a sidebar changes nothing. */
   follow(path: string | null): void {
     if (!path || path === this.path) return;
     this.path = path;
@@ -48,13 +52,15 @@ export class TaskPanelView extends ItemView {
     return file instanceof TFile ? file : null;
   }
 
-  private draw(): void {
+  /** Draw again: the note, or a setting the panel reads, changed. */
+  draw(): void {
     const plugin = this.plugin;
     const shown = this.path === null ? null : this.file(this.path);
-    this.root?.render(createElement(TaskPanel, {
+    this.root?.render(createElement(RelatedPanel, {
       note: shown ? { path: shown.path, title: shown.basename } : null,
       chips: plugin.taskChips,
-      relations: plugin.taskRelations,
+      relations: plugin.noteRelations,
+      tools: plugin.settings.taskTools,
       onEdit: (path) => { const file = this.file(path); if (file) plugin.openTask({ mode: 'edit', file }); },
       onNew: (parentPath) => {
         const parent = this.file(parentPath);

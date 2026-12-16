@@ -1,5 +1,6 @@
 // src/validation/merge.ts
 
+import { requiredByTypes } from '@vault/contract';
 import type {
   GlobalFieldDefinition,
   FieldClaim,
@@ -75,13 +76,8 @@ export function mergeFieldClaims(
     }
 
     // --- Resolve required: cancellation on conflict ---
-    let resolvedRequired = globalField.required;
-    const requiredOverrides = claimEntries.filter(e => e.claim.required_override !== null);
-    if (requiredOverrides.length > 0) {
-      const values = requiredOverrides.map(e => e.claim.required_override);
-      const allAgree = values.every(v => v === values[0]);
-      resolvedRequired = allAgree ? values[0]! : globalField.required;
-    }
+    // The rule is `@vault/contract`'s: the Obsidian plugin goes by it too.
+    const resolvedRequired = requiredByTypes(globalField.required, claimEntries.map(e => e.claim.required_override));
 
     // --- Resolve ai_guessable: cancellation on conflict ---
     let resolvedAiGuessable = globalField.ai_guessable;

@@ -221,6 +221,14 @@ contracts to provide:
   to do (`openBlockers`). A source that has `pathOf` (the path of the note a link names) has
   a task's blockers looked up from the task's own note, so the mark is the same wherever the
   chip is drawn. Without `details()` a chip is drawn exactly as before.
+- Chips for every type (#869): when the source answers `types()` with the types the vault defines
+  (`NoteType`: name, display name, icon), a link to a note of any of them is a chip too. It is the
+  plain link with the type's icon before it, and after it a project's status or a meeting's day by
+  the vault map (`noteChipState`). The chip is attributes (`noteChipAttributes`) that the
+  stylesheet draws, on the link or an element around it, so a host that draws its own links (the
+  Obsidian plugin, in a rendered note and in the editor) gets the same chip without a component for
+  each. The One note view's field links are chips then as well. With `types` absent or null, only
+  links to tasks are chips.
 - A task's status change sends the status alone (#841). What follows from it, the completed day
   the vault map may name (`taskCompletedField`), is not decided in a view: a chip's tick hands
   its host the status, and a list's checkbox and a kanban drop send it in one `update-node`
@@ -356,6 +364,7 @@ direct dependency coverage.
 | `src/VizCard.tsx` | Integrated live card and view composition |
 | `src/VizTable.tsx`, `VizKanban.tsx`, `VizTaskList.tsx`, `VizCalendar.tsx` | Visualization renderers |
 | `src/TaskChip.tsx`, `src/task-chip-state.ts` | Task chips: the chip, its host source and provider, and what it shows by the vault map |
+| `src/note-chip-state.ts` | Chips for notes of every other type: what one shows, and the attributes that draw it |
 | `src/ProvenanceInspector.tsx`, `src/provenance-inspector.ts`, `src/provenance-sources.ts`, `src/use-provenance-inspector.ts` | The wiki panel: the note's wiki lookup, retained-input inspection state, reader-facing grouping, and UI |
 | `src/WikiSection.tsx` | The wiki panel's wiki: its live status from Curator, its state on the status board, and its controls (scheduled builds, last build, budget) |
 | `src/DossierSection.tsx`, `src/DossierBuild.tsx`, `src/use-dossier-build.ts` | The wiki panel's dossier: its status, what is new since its build, its controls (nightly rebuilds, last build, budget), and building or rebuilding it in the host's dialog |

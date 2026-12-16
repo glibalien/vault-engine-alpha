@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { WikiCreateApi, WikiRebuildApi, WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
+import type { WikiCreateApi, WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
 import { baselineRun, POLL_MS } from './use-wiki-rebuild.js';
 import { createRefusal, plainWikiDetail } from './wiki-build-text.js';
 
@@ -15,10 +15,6 @@ export type WikiCreateProps = {
   onRegistered?: () => void;
   /** Open the wiki's home page. */
   onOpenWiki?: () => void;
-  /** Whole-wiki builds (curate-project-wiki with force, as the inspector's rebuild uses). With it, a
-   *  first build that a pause from before the create stopped (#544) runs right after the create, on
-   *  the same confirm: the panel says so before it, and the wiki stays paused. */
-  rebuild?: WikiRebuildApi;
 };
 
 export type WikiCreatePhase =
@@ -30,7 +26,7 @@ export type WikiCreatePhase =
   /** The check or the Curator says it can't be created. */
   | 'blocked'
   | 'starting'
-  /** Its first build is queued or running. */
+  /** The create, or the first build it leads to, is queued or running. */
   | 'running'
   /** The create request got no clear reply: it may or may not have started. */
   | 'unconfirmed'
@@ -46,14 +42,15 @@ export type WikiCreateEnd =
   | { kind: 'not_started'; outcome: string; detail: string | null };
 
 const NO_SIGN_YET = 'No sign of it yet: no build is running and none is recorded. Check again shortly. To try again, close this window and run the command again.';
-const BUILD_UNCONFIRMED = 'The wiki was created, but Curator didn\'t confirm its first build started. Check its status before trying again.';
 
 /** The Curator answered the first build at once because a pause from before this create still holds. */
 export const pausedFirstBuild = (outcome: string, detail: string | null): boolean => outcome === 'skipped' && detail === 'paused';
 
 /** A project wiki's create panel. The check is free; creating registers the wiki and queues its
- *  first build, which the Curator tracks by project, so the panel follows it by status. A paid
- *  start is never repeated automatically, and a lost reply is settled by reading status. */
+ *  first build, which the Curator tracks by project, so the panel follows it by status. When other
+ *  work holds the Curator, the create itself is queued (#874) and followed the same way, so closing the
+ *  panel after the start loses nothing. A paid start is never repeated automatically, and a lost reply
+ *  is settled by reading status. */
 export function useWikiCreate(props: WikiCreateProps) {
   const { api, project } = props;
   const ref = props.projectRef ?? project;
@@ -70,19 +67,36 @@ export function useWikiCreate(props: WikiCreateProps) {
   const epoch = useRef(0);
   /** The newest run before this build: a newer one is its result. */
   const baseline = useRef(0);
-  const markRegistered = (): void => { registered.current?.(); };
+  /** How a create that waited its turn ends when it needed no build, since that leaves no run. */
+  const unbuilt = useRef<WikiCreateEnd | null>(null);
+  /** Told once a panel: every poll of a running build sees the wiki again. */
+  const told = useRef(false);
+  const markRegistered = useCallback((): void => {
+    if (told.current) return;
+    told.current = true;
+    registered.current?.();
+  }, []);
+  /** A create still waiting its turn has no wiki yet, so it isn't one the project "has": the command
+   *  stays on offer, and reopens this panel on it. Nor is a topic wiki that took the title meanwhile.
+   *  A Curator older than #425 doesn't say. */
+  const markIfRegistered = useCallback((seen: WikiRebuildStatus): void => {
+    if (seen.kind === 'project' || seen.kind === undefined) markRegistered();
+  }, [markRegistered]);
 
   const follow = useCallback((next: WikiRebuildStatus, turn: number): void => {
     if (turn !== epoch.current) return;
     setStatus(next);
+    markIfRegistered(next);
     if (next.in_progress) { setPhase('running'); return; }
     const latest = next.latest_run;
-    setEnded({ kind: 'run', run: latest && latest.id > baseline.current ? latest : null });
+    const run = latest && latest.id > baseline.current ? latest : null;
+    setEnded(run === null && unbuilt.current && next.kind === 'project' ? unbuilt.current : { kind: 'run', run });
     setPhase('finished');
-  }, []);
+  }, [markIfRegistered]);
 
   useEffect(() => {
     const turn = ++epoch.current;
+    unbuilt.current = null; told.current = false;
     setPhase('checking'); setStatus(null); setHomeMissing(true); setRenamedFrom(null); setEnded(null); setBlocked(null); setError(null);
     void (async () => {
       try {
@@ -90,12 +104,12 @@ export function useWikiCreate(props: WikiCreateProps) {
         if (turn !== epoch.current) return;
         setStatus(current);
         baseline.current = baselineRun(current);
-        // Only a registered wiki has a build in flight.
-        if (current.in_progress) { markRegistered(); setPhase('running'); return; }
+        // In flight: its build, or a create that still waits its turn.
+        if (current.in_progress) { markIfRegistered(current); setPhase('running'); return; }
         const result = await api.check(ref);
         if (turn !== epoch.current) return;
         switch (result.status) {
-          case 'in_progress': markRegistered(); setPhase('running'); return;
+          case 'in_progress': markIfRegistered(current); setPhase('running'); return;
           case 'exists': markRegistered(); setPhase('exists'); return;
           case 'renamed': setRenamedFrom(result.from); setHomeMissing(false); setPhase('ready'); return;
           case 'refused': setBlocked(createRefusal(project, result.code, result.message)); setPhase('blocked'); return;
@@ -108,7 +122,7 @@ export function useWikiCreate(props: WikiCreateProps) {
       }
     })();
     return () => { epoch.current++; };
-  }, [api, project, ref]);
+  }, [api, project, ref, markRegistered, markIfRegistered]);
 
   useEffect(() => {
     if (phase !== 'running' || error) return;
@@ -140,32 +154,17 @@ export function useWikiCreate(props: WikiCreateProps) {
         case 'registered': markRegistered(); setEnded({ kind: 'registered' }); setPhase('finished'); return;
         case 'not_started':
           markRegistered();
-          if (props.rebuild && pausedFirstBuild(started.outcome, started.detail)) { await buildPaused(props.rebuild, turn); return; }
           setEnded({ kind: 'not_started', outcome: started.outcome, detail: started.detail }); setPhase('finished'); return;
-        case 'queued': case 'in_progress': markRegistered(); setPhase('running'); return;
+        case 'queued':
+          if (started.waiting) unbuilt.current = renamedFrom !== null ? { kind: 'moved', from: renamedFrom } : { kind: 'registered' };
+          else markRegistered();
+          setPhase('running'); return;
+        // The next status read says whether the wiki is registered yet.
+        case 'in_progress': setPhase('running'); return;
       }
     } catch {
       if (turn !== epoch.current) return;
       setError('Couldn\'t confirm it started. Check its status before trying again.');
-      setPhase('unconfirmed');
-    }
-  };
-
-  /** The forced first build of a wiki a pause kept from building: the one the create's confirm promised.
-   *  A paid start, so a lost reply is settled by reading status, never by sending it again. */
-  const buildPaused = async (rebuild: WikiRebuildApi, turn: number): Promise<void> => {
-    try {
-      const built = await rebuild.start(project);
-      if (turn !== epoch.current) return;
-      if (built.status === 'refused') {
-        setBlocked(`The wiki is registered, but its first build didn't start: ${plainWikiDetail(project, built.detail)}`);
-        setPhase('blocked');
-        return;
-      }
-      setPhase('running');
-    } catch {
-      if (turn !== epoch.current) return;
-      setError(BUILD_UNCONFIRMED);
       setPhase('unconfirmed');
     }
   };
@@ -178,8 +177,8 @@ export function useWikiCreate(props: WikiCreateProps) {
       const next = await api.status(project);
       if (turn !== epoch.current) return;
       setStatus(next);
-      if (next.in_progress) { markRegistered(); setPhase('running'); return; }
-      if ((next.latest_run?.id ?? 0) > baseline.current) { markRegistered(); follow(next, turn); return; }
+      if (next.in_progress) { markIfRegistered(next); setPhase('running'); return; }
+      if ((next.latest_run?.id ?? 0) > baseline.current) { follow(next, turn); return; }
       // No sign of it doesn't prove it never started, so a paid start isn't offered again from here.
       if (phase === 'unconfirmed') { setError(NO_SIGN_YET); return; }
       follow(next, turn);

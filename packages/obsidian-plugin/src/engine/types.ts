@@ -7,7 +7,7 @@ export type CallFn = (tc: { name: string; arguments: Record<string, unknown> }) 
 export interface Envelope<T> {
   ok: boolean;
   data?: T;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; details?: unknown };
   warnings?: unknown[];
 }
 

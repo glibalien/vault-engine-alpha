@@ -1227,6 +1227,30 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
   border: 1px solid currentColor;
 }
 
+/* Chips for notes that are no task (#869): the link as it was, with its type's icon before it and a
+   project's status or a meeting's day after it. Inline, so it wraps with the sentence it is in and
+   leaves the line's height alone: no padding or border above or below, and the icon and the detail
+   are drawn smaller, never larger, than the text. The chip is the link itself in a rendered note, and
+   an element around it elsewhere; the background says it is a link, so there is no underline. */
+.vz-note-chip {
+  display: inline; padding: 0 4px; border-radius: 5px; text-decoration: none; cursor: pointer;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  background: var(--panel-2, var(--background-secondary));
+  /* Obsidian underlines its own links by these, on the link itself or on an element inside it. */
+  --link-decoration: none; --link-decoration-hover: none;
+}
+.vz-note-chip:hover { background: var(--hover, var(--background-modifier-hover)); text-decoration: none; }
+/* Whatever the place it is in does with links (a note's body underlines them). */
+.vz-note-chip > :is(a, button), .vz-note-chip > :is(a, button):hover { text-decoration: none !important; }
+.vz-note-chip::before, .vz-note-chip::after { font-size: 0.85em; font-weight: normal; font-style: normal; line-height: 1; white-space: nowrap; color: var(--text-dim, var(--text-muted)); }
+.vz-note-chip::before { content: attr(data-icon) "\00a0"; }
+.vz-note-chip[data-detail]::after { content: "\00a0" attr(data-detail); }
+/* Around a link, the icon keeps to the link's first word and the detail to its last: only the link's
+   own text wraps. */
+span.vz-note-chip { white-space: nowrap; }
+span.vz-note-chip > * { white-space: normal; }
+.cm-lineWrapping span.vz-note-chip > * { white-space: break-spaces; }
+
 /* ---- NoteEditor (#802): one note, editable in place ----
    Drawn as a query-nodes card (.viz): title row, Bases toolbar (Edit · Preview … Save), then the
    properties as Bases property rows and the body flush beneath them. Tokens only. */

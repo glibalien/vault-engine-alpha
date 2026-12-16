@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { Menu, stringifyYaml } from 'obsidian';
-import { DEFAULT_VIEW_VOCABULARY, type ViewVocabulary } from '@vault/viz-ui';
+import { DEFAULT_VIEW_VOCABULARY, noteTypesByName, type ViewVocabulary } from '@vault/viz-ui';
 import { ObsidianTaskChips } from '../../src/chips/task-chips.js';
 import type { EngineNote } from '../../src/chips/engine-write.js';
-import { writeTaskFields, taskKind } from '../../src/tasks/task-writer.js';
+import { writeNoteFields, writeTaskFields, taskKind } from '../../src/tasks/task-writer.js';
+import { FieldsModal } from '../../src/chips/fields-modal.js';
+import { TYPES } from '../tasks/fixtures.js';
 
 type Frontmatter = Record<string, unknown>;
 
 /** The test stub's menu (test/__stubs__/obsidian.ts): what it would show. */
-interface StubItem { title: string; checked: boolean | null; isLabel: boolean; click: (() => void) | null }
+interface StubItem { title: string; checked: boolean | null; isLabel: boolean; disabled: boolean; section: string; click: (() => void) | null }
 interface StubMenu { items: Array<StubItem | 'separator'>; at: { x: number; y: number } | null }
 const lastMenu = (): StubMenu => (Menu as unknown as { last: StubMenu }).last;
 
@@ -490,5 +492,249 @@ describe('chips in a pane that shows Engine\'s data write through Engine (#840)'
     expect(noteWrite).toHaveBeenCalledTimes(1);
     expect(engine.read).not.toHaveBeenCalled();
     expect(engine.write).not.toHaveBeenCalled();
+  });
+});
+
+describe('ObsidianTaskChips: chips for every type (#869)', () => {
+  const PERSON = { name: 'person', label: 'Person', icon: '👤' };
+  const withTypes = (on: boolean, write = vi.fn(async () => {})) => {
+    const app = fakeApp(FILES());
+    const chips = new ObsidianTaskChips(app as never, {
+      vault: () => ({ vocabulary: DEFAULT_VIEW_VOCABULARY, timeZone: 'UTC' }), typeKey: () => 'types', notify: vi.fn(), write,
+      types: () => noteTypesByName([PERSON]), everyType: () => on, tools: () => true, edit: vi.fn(),
+    });
+    return { app, chips, write };
+  };
+
+  it('says which types have chips while the setting is on, to panes of both sides, and none while it is off', () => {
+    const on = withTypes(true).chips, off = withTypes(false).chips;
+    const pane = (chips: ObsidianTaskChips) => chips.throughEngine({ read: vi.fn(), write: vi.fn() });
+    expect(on.types()?.get('person')).toEqual(PERSON);
+    expect(pane(on).types!()?.get('person')).toEqual(PERSON);
+    expect([off.types(), pane(off).types!(), off.noteChips()]).toEqual([null, null, null]);
+    // A task has its own chip, so it gets none of these.
+    const chipOf = on.noteChips()!;
+    expect(chipOf(on.facts('Avery')!)).toEqual({ icon: '👤', type: 'Person', detail: null });
+    expect(chipOf(on.facts('Call the buyer')!)).toBeNull();
+  });
+
+  it('a chip for a note with no fields to edit only opens it, in a pane of either side', () => {
+    const { app, chips } = withTypes(true);
+    for (const source of [chips, chips.throughEngine({ read: vi.fn(), write: vi.fn() })]) {
+      source.openMenu!({ x: 1, y: 2 }, 'Avery', 'Notes/Today.md', chips.facts('Avery')!);
+      expect(lastMenu().items.map(i => i === 'separator' ? '—' : i.title)).toEqual(['Open note', 'Open in new tab']);
+    }
+    (lastMenu().items[1] as StubItem).click!();
+    expect(app.workspace.openLinkText).toHaveBeenCalledWith('Avery', 'Notes/Today.md', true);
+  });
+});
+
+describe("the menu of a note that is no task: its type's fields (#869)", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-13T12:00:00Z')); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  const TEXT: Record<string, Frontmatter> = {
+    'Projects/Alpha.md': { types: ['project'], status: 'open', context: ['work'], size: 'huge', starts: '2026-12-13T15:30', people: ['[[Avery]]'] },
+    'Meetings/Kickoff.md': { types: ['meeting'], date: '[[2026-12-13]]' },
+    'Wikis/Alpha Wiki.md': { types: ['wiki'], status: 'open' },
+    'People/Avery.md': { types: ['person'] },
+    'Tasks/Call the buyer.md': { types: ['task'], status: 'open' },
+  };
+  function setup(more: { on?: boolean; pickDay?: () => Promise<string | null> } = {}) {
+    const files: Record<string, Frontmatter> = structuredClone(TEXT);
+    const text = (path: string) => `---\n${stringifyYaml(files[path])}---\n`;
+    const base = fakeApp(files);
+    const app = { ...base, vault: { ...base.vault, read: vi.fn(async (file: { path: string }) => text(file.path)) } };
+    const address = { url: 'https://engine/mcp' };
+    const notify = vi.fn();
+    const rule = { types: noteTypesByName(TYPES), wikiType: 'wiki', typeKey: 'types' };
+    const kind = taskKind('types', DEFAULT_VIEW_VOCABULARY, 'UTC');
+    const chips = new ObsidianTaskChips(app as never, {
+      vault: () => ({ vocabulary: DEFAULT_VIEW_VOCABULARY, timeZone: 'UTC' }), typeKey: () => 'types', notify,
+      types: () => rule.types, everyType: () => more.on !== false, rule: () => rule, engine: () => address.url,
+      write: (file, fields, seen) => writeTaskFields(app as never, file, fields, seen, kind),
+      writeNote: (file, fields, seen, by) => writeNoteFields(app as never, file, fields, seen, kind, by),
+      ...(more.pickDay ? { pickDay: more.pickDay } : {}),
+    });
+    const held = new Map<string, EngineNote>();
+    const engine = {
+      read: vi.fn(async (path: string): Promise<EngineNote> => held.get(path)
+        ?? { id: path, version: 1, contentHash: createHash('sha256').update(text(path)).digest('hex'), types: files[path]!['types'] as string[] }),
+      write: vi.fn(async () => {}),
+    };
+    const pane = chips.throughEngine(engine);
+    const open = (source: Pick<ObsidianTaskChips, 'openMenu'> | typeof pane, link: string) => source.openMenu!({ x: 5, y: 6 }, link, undefined, chips.facts(link)!);
+    return { files, app, chips, pane, engine, held, notify, address, open };
+  }
+  const item = (title: string) => lastMenu().items.find((i): i is StubItem => i !== 'separator' && i.title === title)!;
+  const shown = (menu = lastMenu()) => menu.items.map(i => i === 'separator' ? '—' : `${i.title}${i.checked ? ' ✓' : ''}${i.isLabel ? ':' : ''}${i.disabled ? ' (off)' : ''}`);
+
+  it('is built from the fields: the status at once, the others a click away, then opening the note', () => {
+    const { chips, open } = setup();
+    open(chips, 'Alpha');
+    expect(shown()).toEqual([
+      'Edit fields…', '—', 'Status:', 'open ✓', 'in-progress', 'done', '—',
+      'Context…', 'Size…', 'Billable', 'Starts…', '—', 'Open note', 'Open in new tab',
+    ]);
+    // People, the budget and the tags take more than a click: they are in the dialog.
+    open(chips, 'Kickoff');
+    expect(shown()).toEqual(['Edit fields…', '—', 'Date…', '—', 'Open note', 'Open in new tab']);
+  });
+
+  it('only opens the note when there is nothing to edit: no fields, a page Engine writes, or the setting off', () => {
+    const { chips, pane, open } = setup();
+    const off = setup({ on: false });
+    for (const [source, link] of [[chips, 'Avery'], [chips, 'Alpha Wiki'], [pane, 'Alpha Wiki'], [off.chips, 'Alpha'], [off.pane, 'Alpha']] as const) {
+      open(source, link);
+      expect(shown()).toEqual(['Open note', 'Open in new tab']);
+    }
+  });
+
+  it('in a note, each change writes the note: a status, a list ticked on and off, a yes/no, a choice', async () => {
+    const { chips, files, engine, notify, open } = setup();
+    const alpha = () => files['Projects/Alpha.md']!;
+    open(chips, 'Alpha');
+    item('done').click!();
+    // Shown at once, before Obsidian has read the file back.
+    expect(chips.facts('Alpha')!.fields['status']).toBe('done');
+    await vi.waitFor(() => expect(alpha()['status']).toBe('done'));
+
+    open(chips, 'Alpha');
+    item('Context…').click!();
+    expect(lastMenu().at).toEqual({ x: 5, y: 6 });
+    // Its type requires one: the last cannot be ticked off here.
+    expect(shown()).toEqual(['Context:', 'work ✓ (off)', 'personal']);
+    item('work').click!();
+    item('personal').click!();
+    await vi.waitFor(() => expect(alpha()['context']).toEqual(['work', 'personal']));
+    chips.fileChanged('Projects/Alpha.md');
+    open(chips, 'Alpha');
+    item('Context…').click!();
+    item('work').click!();
+    await vi.waitFor(() => expect(alpha()['context']).toEqual(['personal']));
+
+    open(chips, 'Alpha');
+    item('Billable').click!();
+    await vi.waitFor(() => expect(alpha()['billable']).toBe(true));
+    chips.fileChanged('Projects/Alpha.md');
+    open(chips, 'Alpha');
+    expect(item('Billable').checked).toBe(true);
+    item('Billable').click!();
+    await vi.waitFor(() => expect(alpha()['billable']).toBe(false));
+
+    open(chips, 'Alpha');
+    item('Size…').click!();
+    // The note holds a size its type no longer lists: shown, and kept until another is picked.
+    expect(shown()).toEqual(['Size:', 'small', 'large', 'huge ✓', '—', 'Clear']);
+    item('Clear').click!();
+    await vi.waitFor(() => expect(alpha()).not.toHaveProperty('size'));
+    expect(engine.read).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('a day keeps the time written after it, and a daily-note link stays a link', async () => {
+    const { chips, files, open } = setup({ pickDay: async () => '2026-12-24' });
+    open(chips, 'Alpha');
+    item('Starts…').click!();
+    expect(shown()).toEqual(['Starts:', 'Today ✓', 'Tomorrow', 'In a week', 'Pick a day…', '—', 'Clear']);
+    item('Tomorrow').click!();
+    await vi.waitFor(() => expect(files['Projects/Alpha.md']!['starts']).toBe('2026-12-14T15:30'));
+    open(chips, 'Kickoff');
+    item('Date…').click!();
+    // Its type requires a date, so there is no Clear.
+    expect(shown()).toEqual(['Date:', 'Today ✓', 'Tomorrow', 'In a week', 'Pick a day…']);
+    item('Pick a day…').click!();
+    await vi.waitFor(() => expect(files['Meetings/Kickoff.md']!['date']).toBe('[[2026-12-24]]'));
+  });
+
+  it('a time written with its zone is left to the note', () => {
+    const { chips, files, open } = setup();
+    files['Projects/Alpha.md']!['starts'] = '2026-12-13T23:30:00Z';
+    open(chips, 'Alpha');
+    expect(shown()).not.toContain('Starts…');
+  });
+
+  it('in a pane that shows Engine\'s data, the same change goes through Engine and not to the note', async () => {
+    const { app, pane, engine, open } = setup();
+    open(pane, 'Alpha');
+    item('Context…').click!();
+    item('personal').click!();
+    await vi.waitFor(() => expect(engine.write).toHaveBeenCalledWith(expect.objectContaining({ id: 'Projects/Alpha.md' }), { context: ['work', 'personal'] }));
+    expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing to a note that stopped being of that type, in the file or as Engine holds it', async () => {
+    const { chips, pane, files, engine, held, notify, open } = setup();
+    open(pane, 'Alpha');
+    held.set('Projects/Alpha.md', { id: 'n', version: 2, contentHash: null, types: ['person'] });
+    item('done').click!();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith('“Alpha” changed elsewhere: its type has no field “status” now. Nothing was changed.'));
+    open(chips, 'Alpha');
+    files['Projects/Alpha.md'] = { ...files['Projects/Alpha.md'], types: ['person'] };
+    item('in-progress').click!();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+    expect(files['Projects/Alpha.md']!['status']).toBe('open');
+    expect(engine.write).not.toHaveBeenCalled();
+  });
+
+  it('a pane of an Engine the plugin has left does not write by the new one\'s types', async () => {
+    const { pane, engine, address, notify, open } = setup();
+    open(pane, 'Alpha');
+    const done = item('done');
+    address.url = 'https://other/mcp';
+    done.click!();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith("Couldn't update “Alpha”: the fields of its type are not known here any more"));
+    expect(engine.write).not.toHaveBeenCalled();
+    open(pane, 'Alpha');
+    expect(shown()).toEqual(['Open note', 'Open in new tab']);
+  });
+
+  it("joins Obsidian's own link menu for a note, in one section and without lines; a task and a note with no fields add nothing", async () => {
+    const { chips, files } = setup();
+    const menu = new Menu();
+    const file = (path: string) => ({ path, basename: path.replace(/^.*\/|\.md$/g, ''), extension: 'md' }) as never;
+    for (const path of ['Tasks/Call the buyer.md', 'People/Avery.md', 'Wikis/Alpha Wiki.md']) chips.addToLinkMenu(menu, file(path), { x: 1, y: 2 });
+    const stub = menu as unknown as StubMenu;
+    expect(stub.items).toEqual([]);
+    chips.addToLinkMenu(menu, file('Projects/Alpha.md'), { x: 40, y: 60, doc: document });
+    // The status is a click away too: Obsidian's menu in a note is long already.
+    expect(shown(stub)).toEqual(['Edit fields…', 'Status…', 'Context…', 'Size…', 'Billable', 'Starts…']);
+    expect(new Set(stub.items.map(i => i === 'separator' ? '—' : i.section))).toEqual(new Set(['action']));
+    // The second menu opens where Obsidian's was, in the same window.
+    (stub.items[2] as StubItem).click!();
+    expect(lastMenu()).toMatchObject({ at: { x: 40, y: 60 }, doc: document });
+    item('personal').click!();
+    await vi.waitFor(() => expect(files['Projects/Alpha.md']!['context']).toEqual(['work', 'personal']));
+  });
+
+  it('"Edit fields…" opens the dialog, which saves on the side it was opened from', async () => {
+    const opened: FieldsModal[] = [];
+    vi.spyOn(FieldsModal.prototype, 'open').mockImplementation(function (this: FieldsModal) { opened.push(this); });
+    const { chips, pane, app, engine, files, open } = setup();
+    const save = (modal: FieldsModal) => (modal as unknown as { deps: { write(...args: unknown[]): Promise<void> } }).deps
+      .write({ path: 'Projects/Alpha.md', basename: 'Alpha' }, { budget: 7 }, files['Projects/Alpha.md']!);
+    open(pane, 'Alpha');
+    item('Edit fields…').click!();
+    await save(opened[0]!);
+    expect(engine.write).toHaveBeenCalledWith(expect.anything(), { budget: 7 });
+    expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+    open(chips, 'Alpha');
+    item('Edit fields…').click!();
+    await save(opened[1]!);
+    expect(files['Projects/Alpha.md']!['budget']).toBe(7);
+    expect(engine.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('beside the note (the related-notes panel), every type has its chip and its menu whatever the setting says, writing the note (#870)', async () => {
+    const { chips, files, engine, open } = setup({ on: false });
+    expect(chips.types()).toBeNull();
+    expect(chips.beside.types!()?.get('project')?.label).toBe('Project');
+    open(chips.beside, 'Alpha');
+    item('done').click!();
+    await vi.waitFor(() => expect(files['Projects/Alpha.md']!['status']).toBe('done'));
+    expect(engine.read).not.toHaveBeenCalled();
+    // A link in a note keeps to the setting.
+    const menu = new Menu();
+    chips.addToLinkMenu(menu, { path: 'Projects/Alpha.md', basename: 'Alpha', extension: 'md' } as never, { x: 1, y: 2 });
+    expect((menu as unknown as StubMenu).items).toEqual([]);
   });
 });
